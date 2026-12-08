@@ -81,11 +81,11 @@ While waiting, identify the missing information or decision and the contribution
 
 ## Intervention and reassessment
 
-Record this case's evidence and decision links under the placement division in `02_protocol/impacts-method.md#identify` at the recorded protocol source and revision. Link the definition's decided objectives, guardrails and acceptance limits.
+Record evidence, `T0` baseline (counts and ratios, or labelled heuristic/sample), early case-check batch, maturity window, falsifier, and follow-up cadence for `continue` (re-baseline `T1` as new `T0` and re-locate constraint), `revise` or `stop` under `02_protocol/impacts-method.md#identify` and `#pre-post-measurement` at the recorded protocol revision. Link the definition's objectives, guardrails and acceptance limits.
 
 ## Throughput and lead time
 
-Expected throughput, work in progress and elapsed time. Define start and end; distinguish active work, waiting, handoffs and rework. Name the source or reported range; leave unknowns open.
+Expected throughput, work in progress (open cases and age) and elapsed time (typical/median and tail) across fixed start and end. Separate active object work, waiting for missing inputs and in queues, handoffs and rework (including off-tool shadow rework); pair ratios with case counts. Name source or range; keep unknowns open, not zero.
 
 ## Bottleneck
 

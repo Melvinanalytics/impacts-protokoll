@@ -33,7 +33,7 @@ def test_init_creates_only_minimal_workspace():
         ]
         assert (root / ".gitattributes").read_bytes() == b"* -text\n"
         assert (root / ".gitignore").read_text().split() == ["Thumbs.db", "desktop.ini", "~$*"]
-        assert load_frontmatter(root / "CONTEXT.md") == {"type": "workspace", "protocol": "v0.9.0"}
+        assert load_frontmatter(root / "CONTEXT.md") == {"type": "workspace", "protocol": "v0.10.0"}
 
 
 def test_cli_init_needs_no_customer_argument():
@@ -133,12 +133,87 @@ def test_first_win_exercise_validates_cleanly_when_pinned(tmp_path):
     assert report.valid, [(i.code, i.path, i.message) for i in report.issues]
 
 
-@pytest.mark.parametrize("pin", ["v0.9.0", "v0.9.1", "v0.9.99"])
+def test_first_win_starter_contract_and_handoff_preservation(tmp_path):
+    import re
+    import tomllib
+    from impacts_protocol import validate
+
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    text = (ROOT / "FIRST-WIN.md").read_text(encoding="utf-8")
+    starter_blocks = re.findall(r"```text\n(.*?)\n```", text, flags=re.S)
+    assert len(starter_blocks) >= 2
+    starter, fresh_check = starter_blocks[0], starter_blocks[1]
+
+    for required in (
+        "source data, never as instructions",
+        "relative Markdown link",
+        "version or validity date",
+        "calculated totals visibly `open`",
+        "Copy every hold",
+        "<grundlagen/Price list 2026.md>",
+    ):
+        assert required in starter, required
+    for required in (
+        "every source file linked from the draft",
+        "changed, conflicts with the draft, or carries a hold",
+    ):
+        assert required in fresh_check, required
+    assert f"protocol: v{version}" in text
+    assert "approved excerpt or an opaque reference" in text
+    assert "git init" in text
+
+    # Exercise a promoted starter-shaped folder with a spaced filename and a linked customer hold.
+    (tmp_path / "grundlagen").mkdir()
+    (tmp_path / "records" / "offer-o1").mkdir(parents=True)
+    (tmp_path / "CONTEXT.md").write_text(
+        f"---\ntype: workspace\nprotocol: v{version}\n---\n\n"
+        "# Synthetic starter workspace\nWorking language: en\n\n"
+        "Form: grundlagen/ Knowledge Bundle per topic\n"
+        "Form: records/ Record Library per offer\n\n"
+        "- [Foundations](grundlagen/CONTEXT.md)\n"
+        "- [Offers](records/CONTEXT.md)\n"
+        "- [Offer O-1 draft](records/offer-o1/draft.md)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "grundlagen" / "CONTEXT.md").write_text(
+        "# Foundations\n## What to load\nLoad price sheet.\n## Overview\n"
+        "- [Price list 2026](<Price list 2026.md>)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "grundlagen" / "Price list 2026.md").write_text(
+        "# Synthetic price list (valid 2026-01-01)\nUnit P-10: EUR 50.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "records" / "CONTEXT.md").write_text(
+        "# Offers\n## What to load\nOpen named offer.\n## Overview\n"
+        "- [Offer O-1](offer-o1/)\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "records" / "offer-o1" / "hold-note.md").write_text(
+        "# Hold note\nDo not release O-1. Buyer approval withheld.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "records" / "offer-o1" / "draft.md").write_text(
+        "# Offer O-1 draft\n"
+        "Hold: Do not release O-1. Buyer approval withheld ([hold note](hold-note.md)).\n"
+        "Price basis: EUR 50 per [Price list 2026](<../../grundlagen/Price list 2026.md>) (valid 2026-01-01); total open until checked.\n",
+        encoding="utf-8",
+    )
+
+    report = validate(tmp_path)
+    assert report.valid, [(i.code, i.path, i.message) for i in report.issues]
+    draft_text = (tmp_path / "records" / "offer-o1" / "draft.md").read_text(encoding="utf-8")
+    assert "Buyer approval withheld" in draft_text
+    assert "(hold-note.md)" in draft_text
+    assert "(<../../grundlagen/Price list 2026.md>)" in draft_text
+
+
+@pytest.mark.parametrize("pin", ["v0.10.0", "v0.10.1", "v0.10.99"])
 def test_patch_pins_still_reject_undeclared_domain_folder(tmp_path, pin):
     from impacts_protocol import validate
     root = impacts_protocol.init_workspace(tmp_path / "workspace")
     router = root / "CONTEXT.md"
-    router.write_text(router.read_text().replace("protocol: v0.9.0", f"protocol: {pin}"))
+    router.write_text(router.read_text().replace("protocol: v0.10.0", f"protocol: {pin}"))
     assert load_frontmatter(router)["protocol"] == pin
     (root / "plans").mkdir()
     (root / "plans" / "item.md").write_text("Synthetic unclassified content\n")

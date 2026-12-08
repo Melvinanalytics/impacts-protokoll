@@ -265,7 +265,9 @@ def _validate_workspace(root: Path, issues: list[Issue], not_judged: list[NotJud
     # Definitions are immutable; Vorgang files and Git refs are rechecked on every call.
     definitions: dict[str, Hauptprozess | str] = {}
     successors: dict[str, Path] = {}
+    conflicting_successors: dict[str, list[Path]] = {}
     legacy_successors: dict[str, Path] = {}
+    attempt_deps: dict[tuple[str, str, int], set[tuple[str, str, int]]] = {}
     reachable = _ReachableHauptprozesse(workspace=root)
     with ExitStack() as snapshots:
         snapshots.callback(reachable.close)
@@ -275,16 +277,23 @@ def _validate_workspace(root: Path, issues: list[Issue], not_judged: list[NotJud
                     _add(issues, "structure.symlink", path, root, "Vorgang is a symlink; use a regular Vorgang directory")
                 elif path.is_dir():
                     before = len(issues)
-                    _validate_vorgang(path, root, issues, definitions, snapshots, reachable, not_judged, release, workspace_pin, successors, legacy_successors, external_references, judged)
+                    _validate_vorgang(path, root, issues, definitions, snapshots, reachable, not_judged, release, workspace_pin, successors, conflicting_successors, legacy_successors, external_references, judged, attempt_deps)
                     router = (path / "CONTEXT.md").relative_to(root).as_posix()
                     issues[before:] = [replace(issue, path=router, message=f"{issue.path}: {issue.message}")
                                        if issue.path != router else issue for issue in issues[before:]]
                 else:
                     _add(issues, "structure.level", path, root, "Vorgaenge contains a non-directory")
+    for predecessor, group in conflicting_successors.items():
+        names = ", ".join(item.name for item in group)
+        for successor in group:
+            _add(issues, "execution.attempt", successor / "CONTEXT.md", root,
+                 f"Predecessor has conflicting judged successors ({names}); resolve the fork so only one continuing Vorgang references it")
     for predecessor, successor in successors.items():
         if predecessor in legacy_successors:
             _add(issues, "execution.attempt", successor / "CONTEXT.md", root,
                  f"Predecessor already has a successor not judged under this release: {legacy_successors[predecessor].name}; reference the continuing Vorgang instead of creating a second successor")
+    _check_vorgaenger_cycles(successors, legacy_successors, root, issues)
+    _check_attempt_dependency_cycles(attempt_deps, root, issues)
 
     _, body = load_frontmatter_and_body(root / "CONTEXT.md", root)
     stores = _declared_stores(body)
@@ -299,9 +308,10 @@ def _validate_workspace(root: Path, issues: list[Issue], not_judged: list[NotJud
     if any(blocks_vorgaenge(issue) for issue in issues):
         return ()
     return tuple(sorted(predecessor for predecessor, successor in successors.items()
-                        if not any(issue.path == successor.relative_to(root).as_posix()
-                                   or issue.path.startswith(successor.relative_to(root).as_posix() + "/")
-                                   for issue in issues)))
+                        if predecessor not in conflicting_successors
+                        and not any(issue.path == successor.relative_to(root).as_posix()
+                                    or issue.path.startswith(successor.relative_to(root).as_posix() + "/")
+                                    for issue in issues)))
 
 
 def _validate_hauptprozess(
@@ -515,7 +525,9 @@ def _validate_vorgang(
     definitions: dict[str, Hauptprozess | str], snapshots: ExitStack,
     reachable: "_ReachableHauptprozesse",
     not_judged: list[NotJudged], release: str, workspace_pin: str, successors: dict[str, Path],
+    conflicting_successors: dict[str, list[Path]],
     legacy_successors: dict[str, Path], external_references: list[dict], judged: dict[str, int],
+    attempt_deps: dict[tuple[str, str, int], set[tuple[str, str, int]]] | None = None,
 ) -> None:
     judged["vorgang"] += 1
     document = _load_context(
@@ -560,8 +572,8 @@ def _validate_vorgang(
     predecessor = document.get("vorgaenger")
     if isinstance(predecessor, str):
         if predecessor in successors:
-            _add(issues, "execution.attempt", vorgang_root / "CONTEXT.md", workspace,
-                 f"Predecessor already has a judged successor: {successors[predecessor].name}; reference the continuing Vorgang instead of creating a second successor")
+            group = conflicting_successors.setdefault(predecessor, [successors[predecessor]])
+            group.append(vorgang_root)
         else:
             successors[predecessor] = vorgang_root
     _reject_symlinks(vorgang_root, workspace, issues)
@@ -591,7 +603,8 @@ def _validate_vorgang(
     entry_refs = {hauptprozess.hauptprozess.get("einstieg_ref")}
     if "vorgaenger" in document:
         entry_refs.add(_predecessor_position(document["vorgaenger"], vorgang_root, workspace, hauptprozess, issues, release, reachable))
-    if not isinstance(entries[0], dict) or entries[0].get("arbeitsschritt_ref") not in entry_refs:
+    first_step = entries[0].get("arbeitsschritt_ref") if isinstance(entries[0], dict) else None
+    if not isinstance(first_step, str) or first_step not in entry_refs:
         _add(issues, "execution.attempt", vorgang_root / "CONTEXT.md", workspace, "Laufpfad starts outside permitted positions; start at Hauptprozess entry or the continuing predecessor position")
 
     seen_attempts: set[tuple[str, int]] = set()
@@ -611,7 +624,8 @@ def _validate_vorgang(
             _add(issues, "execution.attempt", vorgang_root / "CONTEXT.md", workspace, prefix + "Versuch must be a positive integer")
             continue
         key = (step_id, attempt_number)
-        if key in seen_attempts:
+        is_duplicate = key in seen_attempts
+        if is_duplicate:
             _add(issues, "execution.attempt_duplicate", vorgang_root / "CONTEXT.md", workspace, prefix + f"Duplicate attempt: {key}; record each Arbeitsschritt and nummer pair once, preserving earlier bound work")
         elif attempt_number > 999:
             _add(issues, "execution.attempt_limit", vorgang_root / "CONTEXT.md", workspace, prefix + "Attempt limit is 999")
@@ -625,8 +639,9 @@ def _validate_vorgang(
             / step_id.removeprefix("arbeitsschritt:")
             / f"{attempt_number:03d}"
         )
+        entry_status = entry.get("status")
         if (attempt_root.is_symlink() or (attempt_root.exists() and not attempt_root.is_dir())
-                or (not attempt_root.exists() and entry.get("status") not in {"aktiv", "wartend"})):
+                or (not attempt_root.exists() and (not isinstance(entry_status, str) or entry_status not in {"aktiv", "wartend"}))):
             _add(issues, "execution.attempt", attempt_root, workspace, prefix + "Attempt directory is missing or unsafe; restore the regular directory and its required output files")
             continue
         if attempt_root.exists():
@@ -717,8 +732,21 @@ def _validate_vorgang(
             for missing in sorted(set(step["eingaben"]) - covered):
                 _add(issues, "binding.reference_missing", vorgang_root / "CONTEXT.md", workspace,
                      prefix + f"gelesen does not cover eingaben slot: {missing}; add one gelesen reference with eingabe {missing!r} and its pfad, revision and sha256")
+        current_node = (vorgang_root.name, step_id.removeprefix("arbeitsschritt:"), attempt_number)
+        if attempt_deps is not None and not is_duplicate:
+            deps = attempt_deps.setdefault(current_node, set())
+            if index > 0 and isinstance(entries[index - 1], dict):
+                prev_step = entries[index - 1].get("arbeitsschritt_ref")
+                prev_num = entries[index - 1].get("nummer")
+                if isinstance(prev_step, str) and isinstance(prev_num, int) and not isinstance(prev_num, bool):
+                    prev_node = (vorgang_root.name, prev_step.removeprefix("arbeitsschritt:"), prev_num)
+                    if prev_node != current_node:
+                        deps.add(prev_node)
         for reference in entry.get("gelesen", []) if isinstance(entry.get("gelesen"), list) else []:
-            _validate_reference(reference, workspace, vorgang_root, issues, prefix, reachable, entries[:index])
+            _validate_reference(
+                reference, workspace, vorgang_root, issues, prefix, reachable, entries[:index],
+                attempt_deps=attempt_deps, consumer_node=current_node,
+            )
         if status in ("abgeschlossen", "abgebrochen"):
             written = entry.get("geschrieben")
             if status == "abgeschlossen" and not isinstance(written, list) and isinstance(step.get("ausgaben"), list):
@@ -1245,7 +1273,102 @@ def _predecessor_position(value, vorgang_root, workspace, hauptprozess, issues, 
         return None
 
 
-def _validate_reference(reference, workspace, vorgang_root, issues, prefix, reachable, prior=(), output_root=None):
+def _check_vorgaenger_cycles(
+    successors: dict[str, Path],
+    legacy_successors: dict[str, Path],
+    root: Path,
+    issues: list[Issue],
+) -> None:
+    """Reject mutual or multi-node vorgaenger cycles so active cases cannot erase each other."""
+    pred_of: dict[str, str] = {}
+    judged_path: dict[str, Path] = {}
+    for predecessor, successor in legacy_successors.items():
+        pred_of[(successor / "CONTEXT.md").relative_to(root).as_posix()] = predecessor
+    for predecessor, successor in successors.items():
+        succ_router = (successor / "CONTEXT.md").relative_to(root).as_posix()
+        pred_of[succ_router] = predecessor
+        judged_path[succ_router] = successor
+    reported: set[str] = set()
+    for start in sorted(judged_path):
+        if start in reported:
+            continue
+        seen_idx: dict[str, int] = {}
+        chain: list[str] = []
+        node: str | None = start
+        while node is not None and node in pred_of:
+            if node in seen_idx:
+                cycle = chain[seen_idx[node]:] + [node]
+                label = " -> ".join(cycle)
+                for member in cycle[:-1]:
+                    if member in judged_path and member not in reported:
+                        reported.add(member)
+                        _add(issues, "execution.attempt", judged_path[member] / "CONTEXT.md", root,
+                             f"Cyclic vorgaenger chain detected: {label}; break the cycle so each continuing Vorgang has an acyclic predecessor chain")
+                break
+            seen_idx[node] = len(chain)
+            chain.append(node)
+            node = pred_of.get(node)
+
+
+def _check_attempt_dependency_cycles(
+    attempt_deps: dict[tuple[str, str, int], set[tuple[str, str, int]]],
+    root: Path,
+    issues: list[Issue],
+) -> None:
+    """Reject cross-case causal cycles where completed attempts mutually supply each other's inputs."""
+    state: dict[tuple[str, str, int], int] = {}
+    reported_vorgaenge: set[str] = set()
+
+    def _fmt(node: tuple[str, str, int]) -> str:
+        return f"{node[0]}/{node[1]}/{node[2]:03d}"
+
+    for start in sorted(attempt_deps):
+        if state.get(start, 0) != 0:
+            continue
+        stack: list[tuple[tuple[str, str, int], list[tuple[str, str, int]]]] = [
+            (start, sorted(attempt_deps.get(start, ())))
+        ]
+        path: list[tuple[str, str, int]] = [start]
+        path_idx: dict[tuple[str, str, int], int] = {start: 0}
+        state[start] = 1
+        while stack:
+            node, neighbors = stack[-1]
+            if not neighbors:
+                stack.pop()
+                path.pop()
+                path_idx.pop(node, None)
+                state[node] = 2
+                continue
+            nxt = neighbors.pop()
+            if nxt in path_idx:
+                cycle = path[path_idx[nxt]:] + [nxt]
+                if len({v_name for v_name, _, _ in cycle[:-1]}) < 2:
+                    continue
+                label = " -> ".join(_fmt(item) for item in cycle)
+                for v_name, _, _ in cycle[:-1]:
+                    if v_name not in reported_vorgaenge:
+                        reported_vorgaenge.add(v_name)
+                        _add(issues, "binding.reference_missing", root / "vorgaenge" / v_name / "CONTEXT.md", root,
+                             f"Cyclic cross-case evidence dependency detected: {label}; a completed attempt cannot depend on evidence produced in a cycle")
+            elif state.get(nxt, 0) == 0 and nxt in attempt_deps:
+                state[nxt] = 1
+                path_idx[nxt] = len(path)
+                path.append(nxt)
+                stack.append((nxt, sorted(attempt_deps.get(nxt, ()))))
+
+
+def _validate_reference(
+    reference,
+    workspace,
+    vorgang_root,
+    issues,
+    prefix,
+    reachable,
+    prior=(),
+    output_root=None,
+    attempt_deps: dict[tuple[str, str, int], set[tuple[str, str, int]]] | None = None,
+    consumer_node: tuple[str, str, int] | None = None,
+):
     if not isinstance(reference, dict):
         return  # Schema owns malformed reference shapes.
     if "ablage" in reference:
@@ -1305,6 +1428,8 @@ def _validate_reference(reference, workspace, vorgang_root, issues, prefix, reac
                 if not any(isinstance(item, dict) and item.get("arbeitsschritt_ref") == f"arbeitsschritt:{slug}"
                            and item.get("nummer", item.get("versuch")) == int(number) and item.get("status") == "abgeschlossen" for item in producers):
                     raise ValueError("Reference producer must be a preceding completed attempt")
+                if attempt_deps is not None and consumer_node is not None and producer_name != vorgang_root.name:
+                    attempt_deps.setdefault(consumer_node, set()).add((producer_name, slug, int(number)))
             if not path.is_file():
                 raise ValueError("Reference has no regular file")
             actual = file_sha256(path)

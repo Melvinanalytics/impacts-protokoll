@@ -16,7 +16,7 @@ touchpoint: standard
 evidence_status: reported
 ---
 
-<!-- Translation source: 02_protocol/impacts-architect/templates/ist-prozess.md; sha256: 82a262a46d1e7b6ccb69578859bf8583785ccef81743a634a597f254bc21b4fd -->
+<!-- Translation source: 02_protocol/impacts-architect/templates/ist-prozess.md; sha256: cb42ee69a45fe836fdfe9df6ae42fdca58d4cddd5248e44d0b21d3fb65adf4cc -->
 
 # Antrag prüfen und entscheiden
 
@@ -93,11 +93,11 @@ Welche Information oder Entscheidung fehlt beim Warten tatsächlich? Welche Beit
 
 ## Intervention und Neubewertung
 
-Evidenz und Entscheidungsverweise dieses Falls nach der Aufteilung in `02_protocol/impacts-method.md#identify` an der festgehaltenen Protokollquelle und Revision erfassen. Entschiedene Ziele, Leitplanken und Abnahmegrenzen der Definition verlinken.
+Evidenz, `T0`-Ausgangswert (Zahlen und Quotienten oder Heuristik/Stichprobe mit Label), frühen Fall-Check, Reifefenster, Widerlegungskriterium und Follow-up-Takt für `Fortsetzen` (`T1` als neues `T0` setzen und nächsten Engpass prüfen), `Anpassen` oder `Beenden` nach `02_protocol/impacts-method.md#identify` und `#pre-post-measurement` der Protokollrevision erfassen. Ziele, Leitplanken und Abnahmegrenzen verlinken.
 
 ## Durchsatz und Durchlaufzeit
 
-Erwarteter Durchsatz, Work in Progress und Durchlaufzeit. Für den Zeitvergleich Start und Ende festlegen; aktive Bearbeitung von Warten, Übergaben und Nacharbeit unterscheiden. Quelle oder berichtete Spanne nennen, Unbekanntes offenlassen.
+Erwarteter Durchsatz, Work in Progress (offene Fälle samt Alter) und Durchlaufzeit (Normalfall/Median und obere 10 %) über feste Start- und Endgrenze. Aktive Arbeit an Fachobjekten, Warten auf fehlende Eingaben und in Warteschlangen, Übergaben und Nacharbeit (inkl. Schatten-Nacharbeit außerhalb des Tools) trennen; Quotienten mit Fallzahlen führen. Quelle oder Spanne nennen, Unbekanntes offenlassen, nie Null.
 
 ## Engpass
 
