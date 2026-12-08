@@ -8,8 +8,8 @@
 <style>
 /* Shared approved mockup tokens, including the route map. */
 :root {
- --bg:#ffffff;--ink:#121212;--muted:#6b6b6b;--soft:#f3f3f1;--line:#e3e3df;
- --open:#c2410c;--open-bg:#fff4ed;--derived:#8a6d1d;--gate:#3346a8;--gate-bg:#eef0fb;
+ --bg:#ffffff;--ink:#121212;--muted:#57564f;--soft:#f3f3f1;--line:#e3e3df;
+ --open:#c2410c;--open-bg:#fff4ed;--derived:#78590d;--gate:#3346a8;--gate-bg:#eef0fb;
  --go:#2f7d32;--go-ink:#ffffff;--shadow:0 1px 2px rgba(0,0,0,.04);
  --panel:var(--soft);--hair:var(--line);--strong:var(--muted);--action:var(--ink);--action-ink:var(--bg);
  --done:var(--muted);--done-tint:var(--soft);--now:var(--go);--now-ink:var(--go-ink);
@@ -79,7 +79,7 @@ aside h2{font-size:17px;margin:0}
 .page{max-width:1280px;margin:0 auto;padding:20px 28px 64px}
 .levels{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:22px}
 .levels>a,.levels>button,.levels>span.crumb{display:inline-flex;align-items:center;gap:8px;color:var(--muted);border:1px solid var(--hair);border-radius:999px;padding:6px 14px 6px 6px;font:13px -apple-system,BlinkMacSystemFont,"Inter",sans-serif;text-decoration:none;min-height:24px}
-.levels b{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 4px;border-radius:13px;background:var(--soft);color:var(--ink);font-size:11px}
+.levels b{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 4px;border-radius:13px;background:var(--soft);color:var(--ink);font-size:12px}
 .levels [aria-current="page"]{color:var(--ink);border-color:var(--ink)}
 .levels [aria-current="page"] b{background:var(--ink);color:var(--bg)}
 .levels .sep{color:var(--line);font-size:18px}
@@ -87,7 +87,7 @@ aside h2{font-size:17px;margin:0}
 .head{display:grid;grid-template-columns:190px minmax(0,1fr);border-bottom:2px solid var(--ink);padding-bottom:18px}
 .mark{padding-right:24px}
 .mark .big{font-size:32px;line-height:1;font-weight:700;letter-spacing:-.02em}
-.mark .sub{margin-top:8px;font-size:12px;letter-spacing:.08em;font-weight:600;text-transform:uppercase}
+.mark .sub{margin-top:8px;font-size:13px;letter-spacing:.04em;font-weight:600;color:var(--muted)}
 .headmain{border-left:1px solid var(--hair);padding-left:24px;display:grid;gap:10px;align-content:center;min-width:0}
 .headmain h1{margin:0;font-size:34px;line-height:1.2;overflow-wrap:anywhere}
 .headmain p{margin:0}
@@ -107,11 +107,11 @@ aside h2{font-size:17px;margin:0}
 .b-gate{color:var(--gate);background:var(--gate-bg);border-color:var(--gate-bg)}
 .b-source{border:1px dashed var(--strong);color:var(--muted)}
 .kv{display:grid;grid-template-columns:150px minmax(0,1fr);align-items:start;gap:12px}
-.kv>span{font-size:12px;letter-spacing:.12em;text-transform:uppercase;font-weight:600;color:var(--muted);padding-top:9px}
-.kv>span small{display:block;text-transform:none;letter-spacing:0;font-weight:400}
+.kv>span{font-size:13px;font-weight:600;color:var(--muted);padding-top:9px}
+.kv>span small{display:block;font-weight:400}
 .kv>div{background:var(--soft);border-radius:6px;padding:8px 12px;min-height:38px;overflow-wrap:break-word;min-width:0}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));column-gap:24px}
-.stack{display:grid}
+.stack{display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
 .sec{padding:22px 0;min-width:0;border-bottom:1px solid var(--hair)}
 .sec.wide,.lead{grid-column:1/-1}
 .lead{padding:18px 0 0;font-size:16px}
@@ -119,23 +119,26 @@ aside h2{font-size:17px;margin:0}
 .stitle{display:flex;align-items:baseline;gap:6px 14px;flex-wrap:wrap}
 .stitle h2{flex:1 1 12em;min-width:0}
 .stitle .no{font-size:22px;font-weight:700;min-width:30px}
-.stitle h2{margin:0;font-size:19px;letter-spacing:.06em;text-transform:uppercase;font-weight:800;display:inline-flex;gap:8px;align-items:center}
+.stitle h2{margin:0;font-size:19px;letter-spacing:-.01em;font-weight:700;display:inline-flex;gap:8px;align-items:center}
 .ssub{margin:2px 0 12px 44px;color:var(--muted);font-size:14px}
-.origin{display:block;font-size:12px;color:var(--muted);letter-spacing:.02em;margin-top:2px;overflow-wrap:anywhere}
-.box{background:var(--soft);border-radius:10px;padding:14px 16px;overflow-wrap:break-word}
+.sec:not(:has(>.stitle>.no))>.ssub{margin-left:0}
+.origin{display:block;font-size:12.5px;color:var(--muted);margin-top:3px;overflow-wrap:anywhere}
+.box{background:var(--soft);border-radius:10px;padding:14px 16px;overflow-wrap:break-word;min-width:0}
+.box:has(.tablewrap){background:transparent;padding:0}
 .box>:first-child{margin-top:0}.box>:last-child{margin-bottom:0}
+.box>details{margin-top:8px}
 .box p{margin:0 0 8px}
-.box h4{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);font-weight:700;margin:14px 0 6px}
+.box h4{font-size:13px;color:var(--muted);font-weight:700;margin:14px 0 6px}
 .box ul{margin:0 0 8px;padding-left:20px}
 .box pre{background:var(--bg);border:1px solid var(--hair);border-radius:6px;padding:8px 10px;overflow:auto;font-size:12.5px;white-space:pre-wrap}
 ul.list{list-style:none;padding-left:0}.list li{display:flex;gap:8px}.list .marker{color:var(--muted);min-width:1.4em;text-align:right;flex:none}
 .list li>span:last-child{white-space:pre-line}.list .d1{margin-left:22px}.list .d2{margin-left:44px}.list .d3{margin-left:66px}
-.tablewrap{overflow-x:auto;border:1px solid var(--hair);border-radius:10px;margin:0 0 8px;background:var(--bg)}
+.tablewrap{overflow-x:auto;border:1px solid var(--hair);border-radius:10px;margin:0 0 8px;background:var(--bg);max-width:100%}
 table.t{width:100%;border-collapse:collapse;font-size:14px}
-table.t th{text-align:left;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700;padding:10px 12px;background:var(--soft);vertical-align:bottom}
+table.t th{text-align:left;font-size:13px;color:var(--muted);font-weight:600;padding:10px 12px;background:var(--soft);vertical-align:bottom}
 table.t td{padding:10px 12px;border-top:1px solid var(--hair);vertical-align:top}
 tr.chosen td{background:var(--done-tint)}
-.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:1px 8px;margin:2px 6px 2px 0;border:1px solid var(--hair);color:var(--muted)}
+.tag{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;font-size:12px;font-weight:600;border-radius:999px;padding:1px 8px;margin:2px 6px 2px 0;border:1px solid var(--hair);color:var(--muted)}
 .issues{color:var(--open)}
 .note{color:var(--muted);font-size:13px;margin:8px 0 0}
 .warnline{color:var(--open)}
@@ -157,7 +160,7 @@ ul.plain{margin:0;padding-left:18px}
 /* Herkunft, Bedeutung, Grund */
 .triad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:18px 0 6px}
 .triad>div{background:var(--soft);border-radius:10px;padding:12px 14px;min-width:0}
-.triad dt{display:flex;gap:8px;align-items:center;font-size:12px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;color:var(--muted);margin-bottom:6px}
+.triad dt{display:flex;gap:8px;align-items:center;font-size:13px;font-weight:700;color:var(--muted);margin-bottom:6px}
 .triad dd{margin:0;display:grid;gap:6px;font-size:14px;align-content:start}
 .triad dd p{margin:0}
 aside .triad,.why .triad,tr.why .triad{grid-template-columns:1fr}
@@ -165,7 +168,7 @@ aside .triad,.why .triad,tr.why .triad{grid-template-columns:1fr}
 .missing{color:var(--open);display:inline-flex;gap:6px;align-items:center}
 details.why{margin-top:6px}
 details.why>summary{color:var(--muted);font-size:12px;display:inline-flex;gap:6px;align-items:center;min-height:24px}
-.ev{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;border-radius:999px;padding:0 8px;margin:0 4px;border:1px solid var(--muted);color:var(--muted);vertical-align:1px;white-space:nowrap}
+.ev{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;border-radius:999px;padding:0 8px;margin:0 4px;border:1px solid var(--muted);color:var(--muted);vertical-align:1px;white-space:nowrap}
 .ev-verified{border-color:var(--ink);color:var(--ink)}
 .ev-hypothesis{border:1px dashed var(--derived);color:var(--derived)}
 .ev-open{border-color:var(--open-bg);background:var(--open-bg);color:var(--open)}
@@ -179,7 +182,7 @@ details.why>summary{color:var(--muted);font-size:12px;display:inline-flex;gap:6p
 
 /* Notwendigkeit */
 .nec{border:1px solid var(--hair);border-radius:12px;padding:16px;background:var(--bg);margin:10px 0 14px}
-.nec .stitle h3{margin:0;font-size:17px;letter-spacing:.06em;text-transform:uppercase;font-weight:800}
+.nec .stitle h3{margin:0;font-size:17px;letter-spacing:-.01em;font-weight:700}
 .nec .ssub{margin-left:0}
 .legendline{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);margin:6px 0 10px}
 .legendline span{display:inline-flex;gap:5px;align-items:center}
@@ -198,7 +201,7 @@ table.nt td.c{text-align:center;width:1%}
 .cond .ctext{color:var(--muted);min-width:12em}
 .whyb{flex-direction:row;gap:2px;margin-top:6px;padding:2px 6px;border-color:var(--hair);color:var(--muted)}
 .qline small.q{display:block;margin:0 0 2px}
-.pill{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;border-radius:999px;padding:1px 8px;margin:4px 4px 0 0;color:var(--open);background:var(--open-bg)}
+.pill{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;border-radius:999px;padding:1px 8px;margin:4px 4px 0 0;color:var(--open);background:var(--open-bg)}
 tr.why>td{background:var(--soft)}
 .qline{display:flex;gap:6px;align-items:flex-start;padding:4px 6px;border-radius:6px}
 .qline.hit{outline:1px solid var(--ink)}
@@ -210,17 +213,17 @@ tr.why>td{background:var(--soft)}
 .zstep{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .zlist{border:1px solid var(--hair);border-radius:10px;background:var(--bg)}
 .zhead,.zrow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px;padding:10px 12px}
-.zhead{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--hair)}
+.zhead{font-size:13px;font-weight:600;color:var(--muted);border-bottom:1px solid var(--hair)}
 .zrow+.zrow{border-top:1px solid var(--hair)}
 .zist,.zziel{display:grid;gap:4px;align-content:start;min-width:0}
 .zmove{color:var(--muted)}
 .z-gone .zist .act{color:var(--muted)}
 .zgone{border-style:dashed}
-.xk{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:0 8px;margin:0 4px 2px 0;color:var(--ink);white-space:nowrap}
+.xk{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:0 8px;margin:0 4px 2px 0;color:var(--ink);white-space:nowrap}
 @media (max-width:960px){
- .head{grid-template-columns:1fr;gap:14px}.headmain{border-left:0;padding-left:0}
- .grid{grid-template-columns:1fr}.page{padding:16px}.mark{display:flex;gap:10px;align-items:baseline;padding:0}.mark .big{font-size:22px}.mark .sub{margin:0}.headmain h1{font-size:28px}.ssub{margin-left:0}
- .triad{grid-template-columns:1fr}
+ .head{grid-template-columns:minmax(0,1fr);gap:14px}.headmain{border-left:0;padding-left:0}
+ .grid{grid-template-columns:minmax(0,1fr)}.page{padding:16px}.mark{display:flex;gap:10px;align-items:baseline;padding:0}.mark .big{font-size:22px}.mark .sub{margin:0}.headmain h1{font-size:28px}.ssub{margin-left:0}
+ .triad{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:700px){
 .zhead{display:none}.zrow{grid-template-columns:minmax(0,1fr);gap:6px}
@@ -234,7 +237,7 @@ tr.why>td{background:var(--soft)}
  table.nt .mk .w{display:none}
  table.nt .mk .full{display:inline}
  table.nt td.c::before{display:none}
- .kv{grid-template-columns:1fr;gap:4px}.kv>span{padding-top:0}
+ .kv{grid-template-columns:minmax(0,1fr);gap:4px}.kv>span{padding-top:0}
 }
 @media (max-width:640px){
  .legend>summary{display:list-item}
@@ -246,11 +249,11 @@ tr.why>td{background:var(--soft)}
 .sheet.mock-sheet{min-height:100vh}
 .mock-sheet .head{grid-template-columns:300px minmax(0,1fr) minmax(0,1fr)}
 .mock-sheet .mark .big{font-size:88px;line-height:.9;font-weight:800;letter-spacing:-.04em}
-.mock-sheet .mark .sub{margin-top:10px;font-size:13px;letter-spacing:.28em}
+.mock-sheet .mark .sub{margin-top:10px;font-size:13px;letter-spacing:.06em;color:var(--muted)}
 .mock-sheet .meta{border-left:1px solid var(--line);padding-left:24px;display:grid;gap:8px;align-content:center;min-width:0}
 .mock-sheet .meta+.meta{margin-left:24px}
 .mock-sheet .kv{grid-template-columns:120px minmax(0,1fr);align-items:center}
-.mock-sheet .kv>span{font-size:11px;letter-spacing:.14em;padding-top:0}
+.mock-sheet .kv>span{font-size:12.5px;padding-top:0}
 .mock-sheet .kv h1{font-size:15px;line-height:1.45;margin:0;font-weight:600}
 .mock-sheet .evidence-legend{margin-left:auto;display:flex;gap:14px;font-size:12px;color:var(--muted);flex-wrap:wrap}
 .evidence-legend .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
@@ -267,12 +270,11 @@ tr.why>td{background:var(--soft)}
 .mock-sheet .sec.wide{grid-column:span 2}
 .mock-sheet .sec.full{grid-column:1/-1}
 .mock-sheet .stitle{flex-wrap:nowrap;gap:14px}.mock-sheet .stitle h2{flex:1;min-width:0}.mock-sheet .stitle .no{flex:none}
-.mock-sheet .origin{font-size:11px;letter-spacing:.04em;opacity:.8}
-.mock-sheet table.t th{font-size:11px;letter-spacing:.12em;white-space:nowrap}
+.mock-sheet .origin{font-size:12.5px}
+.mock-sheet table.t th{font-size:12.5px;white-space:nowrap}
 .mock-sheet table.t td small{display:block;margin-top:2px}
 .mock-sheet table.nt th.c,.mock-sheet table.nt td.c{width:34px;text-align:center;padding-left:4px;padding-right:4px}
 .mock-sheet .nt{min-width:760px}
-.mock-sheet .box:has(.tablewrap){background:transparent;padding:0}
 .mock-sheet .answer{position:relative}
 .mock-sheet .answer>summary{list-style:none;display:inline-grid;place-items:center;width:20px;height:20px;cursor:pointer}
 .mock-sheet .answer>summary::-webkit-details-marker{display:none}
@@ -292,13 +294,17 @@ tr.why>td{background:var(--soft)}
 .mock-sheet .tablewrap table.rt td::before{display:none}
 .mock-sheet .tablewrap table.rt td.c{padding-left:4px;padding-right:4px;text-align:center;width:34px}
 @media(max-width:960px){
- .mock-sheet .head{grid-template-columns:1fr;gap:14px}.mock-sheet .meta{border-left:0;padding-left:0}.mock-sheet .meta+.meta{margin-left:0}
+ .mock-sheet .head{grid-template-columns:minmax(0,1fr);gap:14px}.mock-sheet .meta{border-left:0;padding-left:0}.mock-sheet .meta+.meta{margin-left:0}
  .mock-sheet .mark{display:block}.mock-sheet .mark .big{font-size:64px}
- .mock-sheet .row{grid-template-columns:1fr}.mock-sheet .sec,.mock-sheet .sec+.sec,.mock-sheet .stack .sec,.mock-sheet .row>.stack{padding:18px 0;border-left:0}
+ .mock-sheet .row{grid-template-columns:minmax(0,1fr)}.mock-sheet .sec,.mock-sheet .sec+.sec,.mock-sheet .stack .sec,.mock-sheet .row>.stack{padding:18px 0;border-left:0}
  .mock-sheet .sec+.sec,.mock-sheet .row>.stack,.mock-sheet .stack .sec+.sec{border-top:1px solid var(--line)}
  .mock-sheet .sec.wide,.mock-sheet .sec.full{grid-column:auto}.mock-sheet .evidence-legend{margin-left:0;width:100%}
 }
-.file-stand{display:block;font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;margin-top:4px}
+@media(max-width:700px){
+ .mock-sheet .kv{grid-template-columns:minmax(0,1fr);gap:4px;align-items:start}
+ .mock-sheet .stitle{flex-wrap:wrap}
+}
+.file-stand{display:block;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere;margin-top:4px}
 .file-stand code{font:inherit}
 .origin .source-ref{display:inline}
 .more-sources,.more-sources>summary{display:inline}.more-sources>summary{margin-left:6px;text-decoration:underline}
@@ -307,6 +313,7 @@ tr.why>td{background:var(--soft)}
 .expandable{margin-bottom:8px}
 .collapse-body{position:relative;max-height:5.8em;overflow:hidden}.collapse-body.tall{max-height:16em}
 .expandable:not(.expanded) .collapse-body::after{content:"";position:absolute;inset:auto 0 0;height:1.5em;background:linear-gradient(transparent,var(--soft));pointer-events:none}
+.box:has(.tablewrap) .expandable:not(.expanded) .collapse-body::after{background:linear-gradient(transparent,var(--bg))}
 .expandable.expanded>.collapse-body{max-height:none;overflow:visible}
 .collapse-toggle{margin-top:4px;font-size:12px;color:var(--muted);border-color:var(--line);border-radius:999px}
 @media print{
@@ -921,7 +928,7 @@ const WORDS = {
     "ist_beendet_ende": " has ended: end ",
     "erreicht_uber_die_route": ", reached via route ",
     "aus_2": " from ",
-    "eintrag_2": "“ (entry ",
+    "eintrag_2": "” (entry ",
     "von": " of ",
     "ein_ende_ist_ein_fakt_kein": "). An end is a fact, not a success.",
     "in_fassung": " in version ",
@@ -947,7 +954,7 @@ const WORDS = {
     "die_definition_nennt_dazu_keinen_eigenen": "The definition has no separate section for this.",
     "tragt_bei_zu": "Contributes to",
     "laufpfad_eintrag": "laufpfad entry ",
-    "der_schritt_sagt_uber_sich": "The step says about itself: „",
+    "der_schritt_sagt_uber_sich": "The step says about itself: “",
     "der_schritt_sagt_uber_sich_2": "The step says about itself:",
     "ob_jede_deklarierte_eingabe_vorliegt_pruft": "The view does not check whether every declared input is present.",
     "ergebnis_dieses_teilprozesses": "Result of this Teilprozess: ",
@@ -1110,7 +1117,8 @@ const own = (table, key) => Object.hasOwn(table, key) ? table[key] : undefined;
 const site = MODEL.site || null;
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const motion = () => REDUCED ? "auto" : "smooth";
-const quote = t => "„" + t + "“";
+const QO = MODEL.language === "en" ? "“" : "„", QC = MODEL.language === "en" ? "”" : "“";
+const quote = t => QO + t + QC;
 const pad = n => String(n).padStart(2, "0");
 const plain = spans => (spans || []).map(x => x[1]).join("");
 const rev8 = rev => {
@@ -1137,7 +1145,7 @@ const ICON = {
   stop: [["rect", {x: 3, y: 3, width: 14, height: 14, rx: 3}], ["rect", {x: 7, y: 7, width: 6, height: 6, fill: "currentColor", stroke: "none"}]],
   arrow: [["path", {d: "M4 10h11M11 5l5 5-5 5"}]],
   back: [["path", {d: "M15 6H8a4 4 0 0 0 0 8h6M11 3L8 6l3 3"}]],
-  user: [["circle", {cx: 10, cy: 7, r: 3.2, stroke: "var(--gate)"}], ["path", {d: "M4 17c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5", stroke: "var(--gate)"}]],
+  user: [["circle", {cx: 10, cy: 7, r: 3.2}], ["path", {d: "M4 17c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"}]],
   shield: [["path", {d: "M10 2l6 2.5v4.5c0 4-2.7 7-6 8.5-3.3-1.5-6-4.5-6-8.5V4.5z"}]],
   hourglass: [["path", {d: "M6 3h8M6 17h8M7 3c0 4 6 4 6 7s-6 3-6 7M13 3c0 4-6 4-6 7s6 3 6 7"}]],
   doc: [["path", {d: "M5 2h7l4 4v12H5zM12 2v4h4M8 11h5M8 14h5"}]],
@@ -1155,7 +1163,7 @@ const ICON = {
   tree: [["circle", {cx: 4, cy: 5, r: 2}], ["circle", {cx: 4, cy: 15, r: 2}], ["circle", {cx: 15, cy: 10, r: 2}], ["path", {d: "M6 5h3v10H6M9 10h4"}]],
 };
 const icon = (name, size = 16, extra) => s("svg", {class: "ic", viewBox: "0 0 20 20", width: size, height: size, fill: "none",
-  stroke: "currentColor", "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", ...extra},
+  stroke: "currentColor", color: name === "user" ? "var(--gate)" : null, "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", ...extra},
   ICON[name].map(([tag, attrs]) => s(tag, attrs)));
 const DIR_ICON = {forward: "arrow", back: "back", end: "stop"};
 
@@ -1830,7 +1838,7 @@ function istPage() {
       : k === "touchpoint" && meta[k] === "standard" ? h("span", {title: meta[k], text: W.menschlich_standard}) : value(meta[k]))));
   put(sheetNav(crumbs([crumb("IST", name)])),
     sheetHead("IST", W.ist_prozess, [meta.name || n.title ? kv(W.name, h("h1", {text: name, title: file + W.zeile_3 + (meta.name ? own(n.meta_field_lines || {}, "name") || n.meta_lines.join("–") : n.title_line || 1)})) : null, shown.slice(0, 4)],
-      [shown.slice(4), kv(W.stand, fileStand(n)), kv(W.schicht, [W.ist_chip, h("span", {class: "tag", text: W.aufnahme_nicht_von_core_gepruft})])]),
+      [shown.slice(4), kv(W.stand, fileStand(n)), kv(W.schicht, [W.ist_chip, " ", h("span", {class: "tag", text: W.aufnahme_nicht_von_core_gepruft})])]),
     nec.status === "table" ? h("div", {class: "row"}, sheetSection(null, W.notwendigkeit, W.von_der_leistung_ruckwarts_vom_prozess,
       originOf(n, n.sections[nec.at[0]].heading + " › " + plain(n.sections[nec.at[0]].blocks.find(b => b.line === nec.heading_line).spans), nec.heading_line),
       [renderNec(main), necessityLegend(), h("p", {class: "note", text: W.proposal_note})], "full", "notwendigkeit")) : null,
@@ -1878,7 +1886,7 @@ function selectionPage() {
   /* The Stand sentence, from the fixed copy table; step names open their sheets. */
   function standSentence(st) {
     const vorgangName = quote(vorgangTitle);
-    const step = () => ["„", stepButton(st.step, st.step_title), "“"];
+    const step = () => [QO, stepButton(st.step, st.step_title), QC];
     if (st.kind === "stopped" || st.kind === "superseded") return [h("p", null, vorgangName + ": " + PHASE[st.kind][0])];
     if (st.kind === "definition") return [h("p", {text: W.definition_ohne_vorgang_aufgeklappt_zeigt_die})];
     if (st.kind === "current") return [h("p", null, vorgangName + W.steht_bei, step(), " (" + st.part_title + W.versuch_2 + st.nummer
@@ -1894,7 +1902,7 @@ function selectionPage() {
       st.continuation_ref ? h("p", {class: "muted", text: W.fortsetzung_in_2 + st.continuation_ref}) : null,
       ...timeLines(st).map(text => h("p", {class: "muted", text}))];
     return [h("p", null, vorgangName + W.ist_beendet_ende + quote(st.end) + W.erreicht_uber_die_route + quote(st.route) + W.aus_2,
-      "„", stepButton(st.from_step, st.from_title), W.eintrag_2 + st.entry + W.von + st.entries + W.ein_ende_ist_ein_fakt_kein)];
+      QO, stepButton(st.from_step, st.from_title), W.eintrag_2 + st.entry + W.von + st.entries + W.ein_ende_ist_ein_fakt_kein)];
   }
   const standBadge = st => st.kind === "ended" ? h("span", {class: "badge b-reached"}, icon("stop", 14), W.ende + quote(st.end)) : Object.hasOwn(PHASE, st.kind) ? badge(st.kind) : null;
 
@@ -1935,14 +1943,14 @@ function selectionPage() {
       n.meta.pruefung == null ? line(W.prufung, missing()) : h("p", null, W.prufung_2, value(n.meta.pruefung)),
       gate ? h("p", {text: W.bis_ein_mensch_entscheidet_bleiben + listWords(n.routes.map(row => quote(row[2]))) + W.offen_4}) : null,
       phaseOf(id) === "waiting" ? h("p", {text: W.bis_dahin_bleiben + listWords(n.routes.map(row => row[3] === "end" ? W.ende + quote(row[2]) : quote(row[2]))) + W.laut_routen_moglich_2}) : null,
-      gate && n.authority ? h("p", null, W.wer_entscheidet_steht_in_abschnitt, sectionButton(id, n.authority), n.authority.spans ? [": „", inline(n.authority.spans), "“"] : ".") : null,
+      gate && n.authority ? h("p", null, W.wer_entscheidet_steht_in_abschnitt, sectionButton(id, n.authority), n.authority.spans ? [": " + QO, inline(n.authority.spans), QC] : ".") : null,
       gate && !n.authority ? h("p", {text: W.die_definition_nennt_dazu_keinen_eigenen}) : null,
       h("p", null, W.tragt_bei_zu, part.meta.ergebnis == null ? missing() : String(part.meta.ergebnis), " → ", leistungRef())];
   }
   function stepTriad(id) {
     const n = nodes.get(id), phase = phaseOf(id);
     return triad([line(where(n)), vorgang ? line(entriesOf(id).map(([, i]) => src(W.laufpfad_eintrag + i + W.von + entries.length))) : null],
-      [h("div", null, stepPhaseSentence(id)), n.job ? h("p", null, W.der_schritt_sagt_uber_sich, inline(n.job), "“") : line(W.der_schritt_sagt_uber_sich_2, missing()),
+      [h("div", null, stepPhaseSentence(id)), n.job ? h("p", null, W.der_schritt_sagt_uber_sich, inline(n.job), QC) : line(W.der_schritt_sagt_uber_sich_2, missing()),
        phase === "current" || phase === "waiting" ? h("p", {text: W.ob_jede_deklarierte_eingabe_vorliegt_pruft}) : null],
       stepWhy(id));
   }
@@ -2076,7 +2084,7 @@ function selectionPage() {
       x += 28;
       for (const flag of (n.flags || []).slice().reverse()) {
         right -= 18;
-        parts.push(s("svg", {x: right, y: n.y - 8, width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", color: flag === "gate" ? "var(--gate)" : st.ink,
+        parts.push(s("svg", {x: right, y: n.y - 8, width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", color: flag === "gate" ? (n.phase === "current" ? st.ink : "var(--gate)") : st.ink,
           "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round"}, ICON[flag === "gate" ? "user" : "shield"].map(([tag, attrs]) => s(tag, attrs))));
       }
       if (n.kind === "as" && n.phase && PHASE[n.phase][1]) addIcon(PHASE[n.phase][1], n.phase === "done" ? "var(--done)" : st.ink);
@@ -2189,10 +2197,10 @@ function selectionPage() {
       draw();
     });
     const SVG_TOKENS = {
-      "--bg": "#ffffff", "--ink": "#121212", "--muted": "#6b6b6b", "--soft": "#f3f3f1", "--line": "#e3e3df",
-      "--open": "#c2410c", "--open-bg": "#fff4ed", "--derived": "#8a6d1d", "--gate": "#3346a8", "--gate-bg": "#eef0fb",
-      "--go": "#2f7d32", "--go-ink": "#ffffff", "--panel": "#f3f3f1", "--hair": "#e3e3df", "--strong": "#6b6b6b",
-      "--action": "#121212", "--action-ink": "#ffffff", "--done": "#6b6b6b", "--done-tint": "#f3f3f1",
+      "--bg": "#ffffff", "--ink": "#121212", "--muted": "#57564f", "--soft": "#f3f3f1", "--line": "#e3e3df",
+      "--open": "#c2410c", "--open-bg": "#fff4ed", "--derived": "#78590d", "--gate": "#3346a8", "--gate-bg": "#eef0fb",
+      "--go": "#2f7d32", "--go-ink": "#ffffff", "--panel": "#f3f3f1", "--hair": "#e3e3df", "--strong": "#57564f",
+      "--action": "#121212", "--action-ink": "#ffffff", "--done": "#57564f", "--done-tint": "#f3f3f1",
       "--now": "#2f7d32", "--now-ink": "#ffffff"
     };
     function standaloneMapSvg() {
@@ -2393,7 +2401,7 @@ function selectionPage() {
           part ? kv(W.gehort_zu, [stepButton(part.id), " · ", stepButton(hp.id)]) : null],
         [owner, kv(vorgang ? W.fortschritt : W.stand, [vorgang ? sourced(vorgang, vorgang.meta_lines ? vorgang.meta_lines[0] : 1, [standBadge(stand), stagePill(stand), leistungPill(stand),
           stand.step ? stepButton(stand.step, stand.step_title) : null, stand.nummer ? h("small", {text: W.versuch_2 + stand.nummer}) : null]) : h("small", {text: rev8(revision), title: String(revision)}), fileStand(n)]),
-          kv(W.schicht, [vorgang ? W.vorgang : W.definition, h("span", {class: "tag", text: vorgang ? W.vorgang_chip : W.definition_chip})])]),
+          kv(W.schicht, [vorgang ? W.vorgang : W.definition, " ", h("span", {class: "tag", text: vorgang ? W.vorgang_chip : W.definition_chip})])]),
         row(section("job"), section("inputs"), section("processing")),
       areaContent("handgrips").length ? row(section("handgrips", "wide"), h("div", {class: "stack"}, section("outputs"), section("check")))
         : row(section("outputs"), section("check")),

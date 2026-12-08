@@ -1,6 +1,6 @@
 ---
 type: workspace
-protocol: v0.9.0
+protocol: v0.10.0
 ---
 
 # Synthetic run-external-list-item

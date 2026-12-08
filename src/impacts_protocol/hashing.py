@@ -45,6 +45,17 @@ def file_references(attempt_root: Path, declared: Sequence[str]) -> list[dict[st
                         attempt_root,
                         f"Hash surface path is not valid UTF-8: {normalized!r}",
                     ) from error
+                if (
+                    "\\" in normalized
+                    or "\n" in normalized
+                    or "\r" in normalized
+                    or ":" in normalized.split("/")[0]
+                ):
+                    raise HashSurfaceError(
+                        "binding.reference_missing",
+                        path,
+                        f"Hash surface path {normalized!r} has invalid reference spelling; omit colons in the first path segment, backslashes, and line breaks",
+                    )
                 with path.open("rb") as content:
                     files[normalized] = hashlib.file_digest(content, "sha256").hexdigest()
         except HashSurfaceError:

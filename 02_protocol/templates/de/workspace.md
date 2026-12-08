@@ -1,9 +1,9 @@
 ---
 type: workspace
-protocol: v0.9.0
+protocol: v0.10.0
 ---
 
-<!-- Translation source: 02_protocol/templates/workspace.md; sha256: 55a550f3a9c01af2b9849446d8ee2c7d4ee736ba69ec50290c2a0f7ca2593960 -->
+<!-- Translation source: 02_protocol/templates/workspace.md; sha256: 3ac7b65a7df6a008c11d3a6a6acb7d92cee2863c09e41bd7756d744b95e2fb4b -->
 
 Working language: de
 

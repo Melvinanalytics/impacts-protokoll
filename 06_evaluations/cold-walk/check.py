@@ -117,6 +117,7 @@ class SourceRef:
     path: str
     revision: str
     minimum_control: str
+    data_kind: str | None = None
 
     @property
     def provenance_input(self) -> str:
@@ -384,7 +385,7 @@ class Harness:
 
     def _preflight_vorgang(self, entries: list[dict]) -> None:
         metadata = {
-            "type": "vorgang", "protocol": "v0.9.0",
+            "type": "vorgang", "protocol": "v0.10.0",
             "id": f"vorgang:{VORGANG}",
             "hauptprozess_revision": f"git-tree:{self.revision}",
             "laufpfad": entries,
@@ -481,7 +482,7 @@ class Harness:
         if not self.laufpfad or self.laufpfad[-1] is not entry or entry.get("status") not in {"aktiv", "wartend"}:
             raise ProofError("Transition requires the current unresolved entry")
         persisted = load_frontmatter(self.vorgang_root / "CONTEXT.md")
-        binding = {"type": "vorgang", "protocol": "v0.9.0", "id": f"vorgang:{VORGANG}", "hauptprozess_revision": f"git-tree:{self.revision}"}
+        binding = {"type": "vorgang", "protocol": "v0.10.0", "id": f"vorgang:{VORGANG}", "hauptprozess_revision": f"git-tree:{self.revision}"}
         if any(persisted.get(key) != value for key, value in binding.items()):
             raise ProofError("Vorgang binding differs from the current harness binding")
         if persisted.get("laufpfad") != self.laufpfad:
@@ -521,7 +522,7 @@ class Harness:
 
     def _write(self) -> None:
         metadata = {
-            "type": "vorgang", "protocol": "v0.9.0",
+            "type": "vorgang", "protocol": "v0.10.0",
             "id": f"vorgang:{VORGANG}",
             "hauptprozess_revision": f"git-tree:{self.revision}",
             "laufpfad": self.laufpfad,
@@ -1094,7 +1095,7 @@ def _hauptprozess_call(root: Path, hauptprozess_revision: str) -> CapabilityCall
             raise ProofError(f"Hauptprozess call lacks {name}")
         values[name] = match.group(1).strip()
     revision = values["Capability-Revision"]
-    if not re.fullmatch(r"git-tree:[0-9a-f]{40}", revision):
+    if not re.fullmatch(r"git-tree:(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
         raise ProofError("Capability revision is not a Git tree")
     return CapabilityCall(
         call_id=values["Aufruf-ID"],
@@ -1121,12 +1122,14 @@ def _hauptprozess_source(root: Path, hauptprozess_revision: str) -> SourceRef:
     stand = values["Stand"]
     if not stand.startswith("git:"):
         raise ProofError("Hauptprozess source revision is not Git-bound")
+    data_kind_match = re.search(r"(?m)^- Datenart:\s*`?([^`\n]+)`?$", text)
     return SourceRef(
         input_path=values["Quell-Eingabe"],
         source=values["Herkunft"],
         path=values["Ursprung"],
         revision=stand.removeprefix("git:"),
         minimum_control=values["Erforderliche Kontrolle"],
+        data_kind=data_kind_match.group(1).strip() if data_kind_match else None,
     )
 
 
@@ -1213,7 +1216,7 @@ def _check_capability_revisions(body: str) -> None:
     named = set(re.findall(r"\bcapabilities/([a-zA-Z0-9_-]+)", body))
     bound = set(re.findall(
         r"(?m)^- Capability-Pfad:[ \t]*`?capabilities/([a-zA-Z0-9_-]+)/CONTEXT\.md`?[ \t]*\n"
-        r"- Capability-Revision:[ \t]*`?git-tree:[0-9a-f]{40}`?[ \t]*$",
+        r"- Capability-Revision:[ \t]*`?git-tree:(?:[0-9a-f]{40}|[0-9a-f]{64})`?[ \t]*$",
         body,
     ))
     if missing := named - bound:
@@ -1311,6 +1314,11 @@ def _execute_capability(
 def _render_report(call: CapabilityCall, workspace_revision: str, result: dict) -> str:
     missing = ", ".join(result["missing"]) or "keine"
     status = "vollständig" if not result["missing"] else f"fehlt: {missing}"
+    present_set = set(result.get("present", ()))
+    per_field = ", ".join(
+        f"{field}={'vorhanden' if field in present_set else 'fehlt'}"
+        for field in result.get("required", ())
+    )
     return (
         "# Prüfbericht\n\n"
         f"Aufruf-ID: {call.call_id}\n"
@@ -1320,6 +1328,7 @@ def _render_report(call: CapabilityCall, workspace_revision: str, result: dict) 
         f"Operation: {call.operation}\n"
         f"Rechensentinel: {result['sentinel']}\n"
         "Rechenregel: vorhandene Pflichtfelder / alle Pflichtfelder * 100\n"
+        f"Pflichtfelder-Befund: {per_field}\n"
         f"Vollständigkeitsgrad: {result['percent']} Prozent\n"
         f"Befund: {status}\n"
         "Prüfung: Ergebnis zwischen 0 und 100\n"

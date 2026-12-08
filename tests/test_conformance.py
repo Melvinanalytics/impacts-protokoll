@@ -601,7 +601,7 @@ def test_runner_rejects_workspace_judged_that_contradicts_the_root_skip(workspac
     report = {"report_version": 3, "command": "validate", "tool": {
         "name": "synthetic", "version": None, "version_source": "test"},
         "root": "/synthetic", "valid": True, "not_judged": skipped, "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
-        "external_references_not_verified": 0, "release": "v0.9.0", "pin": "v0.3.31", "preview_pin": False,
+        "external_references_not_verified": 0, "release": "v0.10.0", "pin": "v0.3.31", "preview_pin": False,
         "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": {}, "superseded": [],
         "external_references": [], "workspace_judged": workspace_judged, "issues": []}
     with pytest.raises(runner.ConformanceError, match="workspace_judged"):
@@ -622,7 +622,7 @@ def test_runner_rejects_malformed_top_level_forms(bad_forms, expected_error):
     report = {"report_version": 3, "command": "validate", "tool": {
         "name": "synthetic", "version": None, "version_source": "test"},
         "root": "/synthetic", "valid": True, "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
-        "external_references_not_verified": 0, "release": "v0.9.0", "pin": "v0.9.0", "preview_pin": False,
+        "external_references_not_verified": 0, "release": "v0.10.0", "pin": "v0.10.0", "preview_pin": False,
         "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": bad_forms, "superseded": [],
         "external_references": [], "workspace_judged": True, "issues": []}
     with pytest.raises(runner.ConformanceError, match=expected_error):
@@ -637,7 +637,7 @@ def test_runner_rejects_nonempty_top_level_forms_when_workspace_not_judged():
     report = {"report_version": 3, "command": "validate", "tool": {
         "name": "synthetic", "version": None, "version_source": "test"},
         "root": "/synthetic", "valid": True, "not_judged": skipped, "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
-        "external_references_not_verified": 0, "release": "v0.9.0", "pin": "v0.3.31", "preview_pin": False,
+        "external_references_not_verified": 0, "release": "v0.10.0", "pin": "v0.3.31", "preview_pin": False,
         "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": {"records": "Record Library"}, "superseded": [],
         "external_references": [], "workspace_judged": False, "issues": []}
     with pytest.raises(runner.ConformanceError, match="top_level_forms must be empty"):
@@ -652,7 +652,7 @@ def test_runner_rejects_unexpected_preview_pin(bad_preview):
     report = {"report_version": 3, "command": "validate", "tool": {
         "name": "synthetic", "version": None, "version_source": "test"},
         "root": "/synthetic", "valid": True, "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
-        "external_references_not_verified": 0, "release": "v0.9.0", "pin": "v0.9.0", "preview_pin": bad_preview,
+        "external_references_not_verified": 0, "release": "v0.10.0", "pin": "v0.10.0", "preview_pin": bad_preview,
         "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": {}, "superseded": [],
         "external_references": [], "workspace_judged": True, "issues": []}
     with pytest.raises(runner.ConformanceError, match="preview_pin"):

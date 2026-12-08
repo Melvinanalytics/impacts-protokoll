@@ -665,7 +665,7 @@
         "not_judged": [
           {
             "path": "vorgaenge/approval-001/CONTEXT.md",
-            "protocol": "v0.10.0"
+            "protocol": "v0.11.0"
           }
         ]
       }
@@ -731,6 +731,7 @@
         "exit_code": 1,
         "valid": false,
         "issue_codes": [
+          "execution.attempt",
           "execution.attempt"
         ],
         "not_judged": [
@@ -1592,6 +1593,36 @@
         "Link 'Our Core Rules.md' contains spaces without angle brackets; wrap the path in '<...>' or encode spaces as '%20'",
         "Our Core Rules.md is not linked from grundlagen/CONTEXT.md; link it"
       ]
+    },
+    {
+      "id": "run-vorgaenger-cycle",
+      "command": "validate",
+      "fixture": "fixtures/cases/run-vorgaenger-cycle",
+      "git_binding": true,
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "execution.attempt",
+          "execution.attempt"
+        ],
+        "not_judged": []
+      }
+    },
+    {
+      "id": "run-cross-case-gelesen-cycle",
+      "command": "validate",
+      "fixture": "fixtures/cases/run-cross-case-gelesen-cycle",
+      "git_binding": true,
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "binding.reference_missing",
+          "binding.reference_missing"
+        ],
+        "not_judged": []
+      }
     }
   ]
 }

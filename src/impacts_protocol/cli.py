@@ -95,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Arbeitsbereich angelegt. Nächster Schritt: {target / 'CONTEXT.md'} lesen und prüfen:")
         else:
             print(f"Workspace created. Next: read {target / 'CONTEXT.md'} and validate:")
-        print(f"impacts validate {shlex.quote(str(target))}")
+        print(f"impacts validate {shlex.quote(str(target))} --require-judged")
         return 0
     if args.command == "view":
         if args.json_stdout and args.out is not None:

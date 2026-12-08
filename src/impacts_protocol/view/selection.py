@@ -282,7 +282,8 @@ def vorgang_page(path: Path, workspace: Path, report, before: dict | Exception, 
         skipped = [item for item in report.not_judged if item.path == "CONTEXT.md" and not item.reason]
     if skipped:
         item = skipped[0]
-        model = {"format": FORMAT, "kind": "vorgang", "selection": selection, "issues": [],
+        direct_issues = vorgang_issues(report, vorgang_rel)
+        model = {"format": FORMAT, "kind": "vorgang", "selection": selection, "issues": direct_issues,
                  "not_judged": {"path": item.path, "protocol": item.protocol,
                                 "validator_protocol": item.validator_protocol, "message": item.message}}
         legacy = legacy_vorgang_projection(path, workspace)
@@ -296,6 +297,9 @@ def vorgang_page(path: Path, workspace: Path, report, before: dict | Exception, 
         if isinstance(before, Exception):
             raise before
         vorgang = read_vorgang(path, f"{vorgang_rel}/CONTEXT.md")
+        upstream_issues = _upstream_producer_issues(report, vorgang["meta"], vorgang_rel)
+        if upstream_issues:
+            return refused("vorgang", selection, upstream_issues)
         if before.get("CONTEXT.md") != vorgang["sha256"] or capture(path.parent) != before:
             raise Unreadable(f"{vorgang_rel} changed during generation; generate the view again")
         revision = TREE.fullmatch(str(vorgang["meta"]["hauptprozess_revision"]))
@@ -339,15 +343,71 @@ def subject_record(path: Path, workspace: Path) -> dict | None:
         if not target.is_relative_to(workspace.resolve()) or not target.is_file() or _has_symlink_component(original, workspace):
             return None
         text = target.read_text(encoding="utf-8")
-        stage = record_stages(text).get(anchor, "open")
+        stages = record_stages(text)
+        if anchor and anchor not in stages:
+            return None
+        stage = stages.get(anchor, "open")
     except (OSError, UnicodeError, RuntimeError):
         return None
     return {"record": target.relative_to(workspace.resolve()).as_posix() + ("#" + anchor if anchor else ""),
             "stage": stage}
 
 
+def _upstream_producer_issues(report, meta: dict, vorgang_rel: str) -> list[dict]:
+    """Propagate producer binding/execution/structure failures to any consumer reading its output."""
+    producers: set[str] = set()
+    entries = meta.get("laufpfad")
+    if isinstance(entries, list):
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            gelesen = entry.get("gelesen")
+            if not isinstance(gelesen, list):
+                continue
+            for ref in gelesen:
+                if not isinstance(ref, dict):
+                    continue
+                pfad = ref.get("pfad")
+                if isinstance(pfad, str) and pfad.startswith("vorgaenge/"):
+                    parts = pfad.split("/")
+                    if len(parts) >= 2:
+                        producer_rel = f"vorgaenge/{parts[1]}"
+                        if producer_rel != vorgang_rel:
+                            producers.add(producer_rel)
+    if not producers:
+        return []
+    matched = [
+        i for i in report.issues
+        if i.code not in NAVIGATION
+        and any(i.path == p or i.path.startswith(p + "/") for p in producers)
+    ]
+    return issue_list(matched)
+
+
+def _strip_fenced_blocks(text: str) -> str:
+    """Return text with fenced Markdown code blocks (``` / ~~~) omitted."""
+    kept: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if not fence_char:
+            match = re.match(r"^(`{3,}|~{3,})", stripped)
+            if match:
+                fence_char = match.group(1)[0]
+                fence_len = len(match.group(1))
+                continue
+            kept.append(line)
+        else:
+            if re.match(rf"^{re.escape(fence_char)}{{{fence_len},}}\s*$", stripped):
+                fence_char = ""
+                fence_len = 0
+    return "\n".join(kept)
+
+
 def record_stages(text: str) -> dict[str, str]:
     """W4's Stage/Stufe line or anchored Stage/Stufe column; repeated declarations stay open."""
+    text = _strip_fenced_blocks(text)
     found = {}
     lines = re.findall(r"(?m)^(?:Stage|Stufe):(.*?)$", text)
     if lines:
@@ -727,9 +787,17 @@ def workspace_site(workspace: Path, only: set[str] | None = None) -> dict[str, d
                          "nothing was written")
     if only is None:
         known = {f"{folder}/{name}" for folder in WORKSPACE_FOLDERS for name, _ in first[0][folder]}
-        workspace_issues = [i for i in issue_list(report.issues)
-                            if not i["path"].startswith(tuple(f + "/" for f in WORKSPACE_FOLDERS))
-                            or "/".join(i["path"].split("/")[:2]) not in known]
+        not_judged_vorgaenge = {
+            "/".join(item.path.split("/")[:2])
+            for item in report.not_judged
+            if item.path.startswith("vorgaenge/")
+        }
+        workspace_issues = [
+            i for i in issue_list(report.issues)
+            if not i["path"].startswith(tuple(f + "/" for f in WORKSPACE_FOLDERS))
+            or "/".join(i["path"].split("/")[:2]) not in known
+            or "/".join(i["path"].split("/")[:2]) in not_judged_vorgaenge
+        ]
         project.link_ist(pages)
         pages["index.html"] = project.overview(workspace.name, pages, heads, workspace_issues, bool(first[1]), skipped,
                                                SCHEMA_REGISTRY.schemas(), records=first[2], system_views=system_views)

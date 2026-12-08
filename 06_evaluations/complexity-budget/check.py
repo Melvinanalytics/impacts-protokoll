@@ -57,7 +57,7 @@ def accepted_limits(budget: dict) -> dict[str, int]:
     """Read the immutable prior release boundary or the approved V0.2 bootstrap."""
     initial = budget["initial_release"]
     baseline_tag = _baseline_tag()
-    if baseline_tag is None or _version_key(baseline_tag) < _version_key(initial["tag"]):
+    if baseline_tag is None:
         return dict(initial["limits"])
     relative = "06_evaluations/complexity-budget/budget.yaml"
     previous = load_yaml_strict(_git("show", f"{baseline_tag}:{relative}"))
@@ -96,7 +96,8 @@ def main() -> int:
         if not isinstance(by, str) or HUMAN_ATTRIBUTION.fullmatch(by) is None:
             print(f"VIOLATION: approval requires approved_by human:<id>: {approval}")
             return 1
-        if approval.get("field") not in METRICS or not str(approval.get("reason", "")).strip():
+        reason = approval.get("reason")
+        if approval.get("field") not in METRICS or not isinstance(reason, str) or not reason.strip():
             print(f"VIOLATION: approval requires a metric and reason: {approval}")
             return 1
     for field in METRICS:
@@ -106,7 +107,11 @@ def main() -> int:
         if not matching:
             print(f"VIOLATION: Budget increase without documented human: attribution: {field} {baseline_limits[field]} -> {limits[field]}")
             return 1
-    actual = measure()
+    try:
+        actual = measure()
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        print(f"VIOLATION: Cannot measure schemas: {error}")
+        return 1
     failures = []
     for field in METRICS:
         value, limit = actual[field], limits[field]
@@ -175,7 +180,7 @@ def _validate_initial_release(value) -> None:
     _validate_limits(value["limits"], "initial_release limits")
     if HUMAN_ATTRIBUTION.fullmatch(str(value["approved_by"])) is None:
         raise ValueError("initial_release requires approved_by human:<id>")
-    if not str(value["reason"]).strip():
+    if not isinstance(value["reason"], str) or not value["reason"].strip():
         raise ValueError("initial_release requires a reason")
 
 
@@ -194,10 +199,17 @@ def _ignored_root(name: str) -> bool:
     return name in IGNORED_ROOT or name.endswith(".egg-info")
 
 
+NON_CONSTRAINT_KEYS = frozenset({"examples", "default", "const"})
+
+
 def _required_count(value) -> int:
     if isinstance(value, dict):
         own = len(value.get("required", [])) if isinstance(value.get("required", []), list) else 0
-        return own + sum(_required_count(child) for child in value.values())
+        return own + sum(
+            _required_count(child)
+            for key, child in value.items()
+            if key not in NON_CONSTRAINT_KEYS
+        )
     if isinstance(value, list):
         return sum(_required_count(child) for child in value)
     return 0

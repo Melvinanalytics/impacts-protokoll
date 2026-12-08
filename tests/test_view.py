@@ -377,7 +377,7 @@ def _workspace(base: Path, hauptprozesse=("video",), vorgaenge=(("video-001", "v
                 (attempt / "output" / "ergebnis.md").write_text("fertig", encoding="utf-8")
                 entry |= {"gewaehlte_route": "weiter", "geschrieben": fixture_references(attempt, ["output/ergebnis.md"])}
             entries.append(entry)
-        write_context(vorgang / "CONTEXT.md", {"type": "vorgang", "protocol": "v0.9.0", "id": f"vorgang:{slug}",
+        write_context(vorgang / "CONTEXT.md", {"type": "vorgang", "protocol": "v0.10.0", "id": f"vorgang:{slug}",
                                            "hauptprozess_revision": f"git-tree:{revision}", "laufpfad": entries}, f"# {slug}")
     return root
 
@@ -1888,3 +1888,23 @@ def test_german_template_output_heading_lands_in_the_outputs_area():
     _, _, sections = blocks.document(template.split("---\n", 2)[2], 1)
     areas = {part["heading"]: part["area"] for part in project.sheet_parts({"sections": sections})}
     assert areas["Ausgaben und Eingriffe"] == "outputs"
+
+
+def test_english_quotes_active_gate_icon_contrast_and_mobile_rules(tmp_path):
+    root = _workspace(tmp_path)
+    model = selection.workspace_site(root)["v-video-001.html"]
+    en = render_page(tmp_path, write.page_html({**model, "language": "en"}))
+    en_head = text_content(en["head"])
+    assert "“video-001”" in en_head and "“pruefen”" in en_head and "„" not in en_head
+    de = render_page(tmp_path, write.page_html({**model, "language": "de"}))
+    de_head = text_content(de["head"])
+    assert "„video-001“" in de_head and "„pruefen“" in de_head
+    active = next(e for e in elements(en["map"]) if e["attrs"].get("aria-current") == "step")
+    svgs = [e for e in elements(active) if e["tagName"].lower() == "svg"]
+    assert len(svgs) == 2 and all(s["attrs"].get("color") == "var(--now-ink)" for s in svgs)
+    assert all(c["attrs"].get("stroke") != "var(--gate)" for s in svgs for c in s["children"])
+    page = write.TEMPLATE.read_text(encoding="utf-8")
+    assert "--muted:#57564f" in page and '"--muted": "#57564f"' in page
+    assert "--derived:#78590d" in page and '"--derived": "#78590d"' in page
+    assert ".mock-sheet .row{grid-template-columns:minmax(0,1fr)}" in page
+    assert ".mock-sheet .kv{grid-template-columns:minmax(0,1fr);gap:4px;align-items:start}" in page
