@@ -292,13 +292,13 @@ def test_same_blank_fills_an_independent_second_vorgang(offer):
     second["items"][0]["quantity"] = "1"
     second["items"][1]["quantity"] = "3"
     result = fill_offer(template, second)
-    assert "Angebot O-2" in result and "Kunde: C-2" in result and "340.00 EUR" in result
+    assert "Angebot O-2" in result and "Kunde: C-2" in result and "340.00 CU" in result
     assert fill_offer(template, first) == first_result
     assert "{{offer_id}}" in template
 
 
 @pytest.mark.parametrize("change,error", [
-    ({"currency": "USD"}, "incompatible unit or currency"),
+    ({"currency": "ALT"}, "incompatible unit or currency"),
     ({"unit_price": ""}, "missing quantity or price"),
     ({"price_source": ""}, "missing or duplicate position identity/source"),
     ({"quantity": "NaN"}, "invalid quantity or price"),

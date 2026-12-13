@@ -8,7 +8,7 @@ import os
 import re
 import subprocess
 import unicodedata
-from typing import Callable, Iterable
+from typing import Iterable
 from urllib.parse import unquote
 
 from yaml import YAMLError
@@ -16,6 +16,7 @@ from yaml import YAMLError
 from .generator import WORKSPACE_FOLDERS
 from .io import load_frontmatter_and_body
 from .model import Issue
+from .plan import read_plan
 
 LEVEL_FORMS = ("Record Library", "Knowledge Bundle", "Context Map")
 CODE_FORMS = ("Capability", "Tool", "Check")
@@ -24,9 +25,7 @@ ROOT_STANDARD_DOCS = frozenset({"agents.md", "claude.md", "gemini.md", "context.
 DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:", re.IGNORECASE)
 ROUTER = "CONTEXT.md"
-# Navigation and router-shape findings concern routes between files and the shape of a
-# router; Core still reads and checks every Vorgang and Hauptprozess, so they never refuse
-# a page. Structure findings may mean a level or definition was not read where it belongs.
+# Navigation notes within a definition are shown on its page.
 NAVIGATION = frozenset({"topology.link_missing", "topology.link_broken", "topology.link_unindexed",
                         "topology.router_sections", "topology.router_size", "topology.table_contract"})
 SECTIONS = (("Overview", "Übersicht"), ("What to load", "Was laden"))
@@ -38,79 +37,237 @@ CONTRACT_FIELD = re.compile(r'\s+(heading|columns)="([^"\n]+)"')
 
 def body_lines(body: str) -> Iterable[str]:
     """Yield visible Markdown outside comments and code, preserving indentation."""
-    return _visible(body, mask_code=True).split("\n")
+    return _visible(body, mask_code=" ").split("\n")
 
 
-def _visible(body: str, *, mask_code: bool) -> str:
-    """Text outside fences and comments; inline code is masked with spaces or kept as written.
-    Masking keeps column-zero rules; a comment keeps only its line breaks."""
+def visible_lines(body: str) -> list[str]:
+    """Return visible Markdown lines outside fences, indented code, comments and HTML raw/code
+    containers, preserving inline code spans."""
+    return _visible(body, mask_code=None).split("\n")
+
+
+def _visible(body: str, *, mask_code: str | None) -> str:
+    """Text outside fences, indented code blocks, comments and HTML raw/code containers;
+    inline code is masked or kept as written. Masking keeps column-zero rules; a comment
+    or raw HTML block keeps its line breaks or a space so split tokens never glue."""
     parts = []
     for kind, text in _segments(body):
         if kind == "text" or kind == "code" and not mask_code:
             parts.append(text)
         elif kind == "code":
-            parts.append(re.sub(r"[^\n]", " ", text))
-        elif kind == "comment":
-            parts.append("\n" * text.count("\n"))
+            parts.append(re.sub(r"[^\n]", mask_code, text))
+        elif kind in ("comment", "html_raw"):
+            parts.append("\n" * text.count("\n") or " ")
     return "".join(parts)
 
 
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
-SPECIAL = re.compile(r"`+|<!--|\n")
+FENCE = re.compile(r"([ \t]*)(`{3,}|~{3,})(.*)")
+ATX_HEADING = re.compile(r"#{1,6}(?:[ \t]+.*|[ \t]*)$")
+THEMATIC_BREAK = re.compile(r"(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
+SETEXT_UNDERLINE = re.compile(r"(?:=+|-+)[ \t]*$")
+LIST_ITEM = re.compile(r"([ \t]*)(?:[-+*]|\d{1,9}[.)])([ \t]+)")
+HTML_RAW_OPEN = re.compile(r"<(pre|code|script|style|textarea)(?:[\s/][^>]*)?>", re.IGNORECASE | re.DOTALL)
+SPECIAL = re.compile(r"`+|<!--|<(?:pre|code|script|style|textarea)(?=[\s/>])|\n", re.IGNORECASE)
 # A code span stays in its paragraph: a blank line, a fence or a heading line ends it.
 PARAGRAPH_END = re.compile(r"\n(?=[ \t]*(?:\n|\Z)| {0,3}(?:`{3,}|~{3,}|#{1,6}(?:[ \t]|\n|\Z)))")
 
 
+def _col_width(text: str, start: int = 0) -> int:
+    """Advance column position across `text`, expanding tabs to 4-column stops."""
+    col = start
+    for ch in text:
+        col = (col // 4 + 1) * 4 if ch == "\t" else col + 1
+    return col
+
+
+def _leading_indent(line: str) -> tuple[int, int]:
+    """Return (column_width, char_index) of leading spaces/tabs on `line`."""
+    col = 0
+    idx = 0
+    n = len(line)
+    while idx < n and line[idx] in " \t":
+        col = (col // 4 + 1) * 4 if line[idx] == "\t" else col + 1
+        idx += 1
+    return col, idx
+
+
 def _segments(body: str) -> list[tuple[str, str]]:
-    """Split Markdown in one document-order pass into text, inline code, comment and fence
-    segments. Whatever opens first wins: a `<!--` inside a fence or a code span (also one that
-    crosses lines) opens no comment, and a fence inside a comment opens no fence. A code span
-    closes within its paragraph or not at all."""
+    """Split Markdown in one document-order pass into text, inline code, comment, html_raw
+    and fence segments. Whatever opens first wins: a `<!--` or `<pre>` inside a fence or
+    inline code span opens nothing, and a `<!--` inside `<pre>` opens no comment. A code
+    span closes within its paragraph or not at all. Indented code blocks require a preceding
+    blank line or block boundary (ATX heading, thematic break, Setext heading, fence) and
+    indentation >= 4 columns past any active list item's content column."""
     body = re.sub(r"\r\n?", "\n", body)
     segments: list[tuple[str, str]] = []
     index, size = 0, len(body)
+    can_indent_code = True
+    line_has_content = False
+    line_ends_block = False
+    list_indents: list[int] = []
     while index < size:
         if index == 0 or body[index - 1] == "\n":
             line_end = body.find("\n", index)
             line_end = size if line_end < 0 else line_end + 1
-            opener = FENCE.match(body, index, line_end)
-            if opener:
-                fence, close = opener[1], line_end
-                while close < size:
-                    end = body.find("\n", close)
-                    end = size if end < 0 else end + 1
-                    marker = FENCE.match(body, close, end)
-                    close = end
-                    if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
-                        break
-                segments.append(("fence", body[index:close]))
-                index = close
-                continue
+            raw_line = body[index:line_end].rstrip("\n")
+            if raw_line.strip():
+                indent, first_nonws = _leading_indent(raw_line)
+                if can_indent_code:
+                    while list_indents and indent < list_indents[-1]:
+                        list_indents.pop()
+                base = list_indents[-1] if list_indents else 0
+                opener = FENCE.match(raw_line) if indent <= base + 3 else None
+                if opener and not (opener[2][0] == "`" and "`" in opener[3]):
+                    fence_indent, fence, close = indent, opener[2], line_end
+                    while close < size:
+                        end = body.find("\n", close)
+                        end = size if end < 0 else end + 1
+                        close_raw = body[close:end].rstrip("\n")
+                        close_indent, _ = _leading_indent(close_raw)
+                        marker = FENCE.match(close_raw) if close_indent <= fence_indent + 3 else None
+                        close = end
+                        if marker and marker[2][0] == fence[0] and len(marker[2]) >= len(fence) and not marker[3].strip():
+                            break
+                    segments.append(("fence", body[index:close]))
+                    index = close
+                    can_indent_code = True
+                    line_has_content = False
+                    line_ends_block = False
+                    continue
+                if can_indent_code and indent >= base + 4:
+                    segments.append(("fence", body[index:line_end]))
+                    index = line_end
+                    can_indent_code = True
+                    line_has_content = False
+                    line_ends_block = False
+                    continue
+                rest = raw_line[first_nonws:]
+                if indent <= base + 3 and (
+                    THEMATIC_BREAK.fullmatch(rest)
+                    or ATX_HEADING.match(rest)
+                    or (not can_indent_code and SETEXT_UNDERLINE.fullmatch(rest))
+                ):
+                    if THEMATIC_BREAK.fullmatch(rest) or ATX_HEADING.match(rest):
+                        while list_indents and indent < list_indents[-1]:
+                            list_indents.pop()
+                    line_ends_block = True
+                elif (item := LIST_ITEM.match(raw_line)) and indent <= base + 3:
+                    while list_indents and indent < list_indents[-1]:
+                        list_indents.pop()
+                    marker_end_col = _col_width(raw_line[: item.start(2)])
+                    spaces_after = _col_width(item.group(2), marker_end_col) - marker_end_col
+                    content_col = marker_end_col + (1 if spaces_after >= 5 else spaces_after)
+                    list_indents.append(content_col)
         special = SPECIAL.search(body, index)
         if special is None:
             segments.append(("text", body[index:]))
             break
         if special.start() > index:
-            segments.append(("text", body[index:special.start()]))
+            chunk = body[index:special.start()]
+            segments.append(("text", chunk))
+            if chunk.strip():
+                line_has_content = True
         token = special[0]
         if token == "\n":
             segments.append(("text", "\n"))
+            can_indent_code = (not line_has_content) or line_ends_block
+            line_has_content = False
+            line_ends_block = False
             index = special.end()
         elif token == "<!--":
             end = body.find("-->", special.end())
             end = size if end < 0 else end + 3
-            segments.append(("comment", body[special.start():end]))
+            comment = body[special.start():end]
+            segments.append(("comment", comment))
+            if "\n" in comment:
+                can_indent_code = not line_has_content
+                line_has_content = False
+                line_ends_block = False
             index = end
+        elif token.startswith("<"):
+            opened = HTML_RAW_OPEN.match(body, special.start())
+            if opened is None:
+                segments.append(("text", token))
+                line_has_content = True
+                index = special.end()
+            else:
+                if opened[0].rstrip().endswith("/>"):
+                    end = opened.end()
+                else:
+                    tag = opened[1]
+                    close = re.compile(rf"</{tag}\s*>", re.IGNORECASE).search(body, opened.end())
+                    if close is not None:
+                        end = close.end()
+                    else:
+                        line_start = body.rfind("\n", 0, special.start()) + 1
+                        prefix = body[line_start:special.start()]
+                        base = list_indents[-1] if list_indents else 0
+                        if not prefix.strip() and _col_width(prefix) <= base + 3:
+                            end = size
+                        else:
+                            segments.append(("text", opened[0]))
+                            line_has_content = True
+                            index = opened.end()
+                            continue
+                block = body[special.start():end]
+                segments.append(("html_raw", block))
+                if "\n" in block:
+                    can_indent_code = not line_has_content
+                    line_has_content = False
+                    line_ends_block = False
+                index = end
         else:
             end = PARAGRAPH_END.search(body, special.end())
             close = re.compile(r"(?<!`)" + token + r"(?!`)").search(body, special.end(), end.start() if end else size)
             if close is None:
                 segments.append(("text", token))
+                line_has_content = True
                 index = special.end()
             else:
-                segments.append(("code", body[special.start():close.end()]))
+                code = body[special.start():close.end()]
+                segments.append(("code", code))
+                line_has_content = True
                 index = close.end()
     return segments
+
+
+def git_ignored(root: Path) -> set[str]:
+    """Return NFC-normalized relative paths ignored by Git under `root`."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+            capture_output=True,
+            check=True,
+        )
+        return {
+            _nfc(name)
+            for name in result.stdout.decode("utf-8", errors="surrogateescape").rstrip("\0").split("\0")
+            if name
+        }
+    except (OSError, subprocess.CalledProcessError):
+        return set()
+
+
+def is_ignored(path: Path, root: Path, ignored: set[str]) -> bool:
+    """True when `path` (or any ancestor inside `root`) is in Git's ignored set."""
+    if not ignored or not path.is_relative_to(root):
+        return False
+    # Git lists names precomposed (NFC) on macOS; the disk may hold them decomposed.
+    name = _nfc(path.relative_to(root).as_posix())
+    return (
+        name in ignored
+        or any(parent.as_posix() + "/" in ignored for parent in Path(name).parents if str(parent) != ".")
+        or name + "/" in ignored
+    )
+
+
+def blocks_vorgaenge(issue: Issue) -> bool:
+    """A non-topology finding outside the Core folders: Core may not have checked any Vorgang."""
+    return (
+        not issue.code.startswith("topology.")
+        and issue.path != "hauptprozesse"
+        and not issue.path.startswith(("hauptprozesse/", "vorgaenge/"))
+    )
 
 
 @dataclass
@@ -129,13 +286,15 @@ class Topology:
     folder_links: list[tuple[Path, Path, Path, str]] = field(default_factory=list)
     protocol_source: Path | None = None
     protocol_listings: dict[Path, tuple[dict[str, Path], dict[str, Path]]] = field(default_factory=dict)
+    protocol_citations: dict[Path, int] = field(default_factory=dict)
+    plans: list[dict] = field(default_factory=list)
+
+    @property
+    def protocol_citations_checked(self) -> int | None:
+        return sum(self.protocol_citations.values()) if self.protocol_citations else None
 
     def skip(self, path: Path) -> bool:
-        if not path.is_relative_to(self.root):
-            return False
-        # Git lists names precomposed (NFC) on macOS; the disk may hold them decomposed.
-        name = _nfc(path.relative_to(self.root).as_posix())
-        return name in self.ignored or any(parent.as_posix() + "/" in self.ignored for parent in Path(name).parents if str(parent) != ".") or name + "/" in self.ignored
+        return is_ignored(path, self.root, self.ignored)
 
     def add(self, code: str, path: Path, message: str) -> None:
         self.issues.append(Issue(code, _safe(path.relative_to(self.root).as_posix() or "."), _safe(message)))
@@ -147,27 +306,15 @@ class Topology:
         return self.forms.get(path) in CODE_FORMS + ("none",)
 
 
-def blocks_vorgaenge(issue: Issue) -> bool:
-    """A finding outside the two Core folders that is not navigation: Core may not have
-    checked any Vorgang, so no Vorgang page is shown and no superseded relation is exported."""
-    return not issue.path.startswith(tuple(folder + "/" for folder in WORKSPACE_FOLDERS)) and issue.code not in NAVIGATION
-
-
-def check_topology(root: Path, human_pattern: str, *, protocol_source: Path | None = None) -> tuple[list[Issue], tuple[dict, ...], dict[str, str]]:
-    """Return topology issues, held rows and the top-level forms by folder name, which
-    stays the same however the caller spells the root."""
+def check_topology(root: Path, human_pattern: str, *, protocol_source: Path | None = None) -> Topology:
+    """Collect forms, plans and diagnostics in one workspace walk."""
     # One spelling of the root, so `zz/../ws` and `ws` compare paths alike.
     root = Path(os.path.abspath(root))
     state = Topology(root, human_pattern, protocol_source=Path(os.path.abspath(protocol_source)) if protocol_source is not None else None)
-    try:
-        result = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], capture_output=True, check=True)
-        state.ignored = {_nfc(name) for name in result.stdout.decode("utf-8", errors="surrogateescape").rstrip("\0").split("\0")}
-    except (OSError, subprocess.CalledProcessError):
-        pass
+    state.ignored = git_ignored(root)
     body, children = _read_level(state, root)
-    _check_links(state, root, body, may_leave=True, unindexed=True)
-    _check_router_file(state, root / ROUTER)
-    root_targets = _resolved_targets(state, root, body)
+    root_targets = _check_links(state, root / ROUTER, body, may_leave=True, unindexed=True)
+    _check_router_file(state, root / ROUTER, body)
     for entry in _entries(state, root):
         try:
             if entry.is_dir() and entry.name not in IMPLICIT and entry not in state.attempted:
@@ -183,7 +330,7 @@ def check_topology(root: Path, human_pattern: str, *, protocol_source: Path | No
     _scan_definitions(state, root)
     _check_definitions(state, root / "hauptprozesse")
     for folder, form in sorted(state.forms.items()):
-        if folder.parent == root and form in CODE_FORMS:
+        if folder.parent == root and form in CODE_FORMS and not folder.is_symlink():
             _check_code_routers(state, folder)
     for folder, form in sorted(state.forms.items()):
         if folder.parent == root and form in LEVEL_FORMS + ("Pipeline",) and not state.skip(folder) and folder.is_dir() and not folder.is_symlink() and _has_file(state, folder):
@@ -196,8 +343,7 @@ def check_topology(root: Path, human_pattern: str, *, protocol_source: Path | No
             continue  # An unreadable target is reported where the walk reads it.
         if unindexed:
             state.add("topology.link_unindexed", context, f"Link {target!r} points to {state.name(located)}/, a folder outside this router's own entries with neither {ROUTER} nor README.md; link a file inside it or an entry of this level, or give the folder a {ROUTER}")
-    top = {path.name: form for path, form in state.forms.items() if path.parent == root}
-    return state.issues, tuple(state.held), top
+    return state
 
 
 def _normal(name: str) -> str:
@@ -212,14 +358,22 @@ def _nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
-def _locate(folder: Path, relative: str, state: Topology | None = None, *, aliases_ok: bool = True) -> Path | None:
+class _HeldLink(ValueError):
+    """Stop link traversal at the held folder, before listing any contents."""
+
+
+def _locate(folder: Path, relative: str, state: Topology | None = None, *, aliases_ok: bool = True, confined: bool = False) -> Path | None:
     """Use cached NFC names, then aliases for spelling diagnostics; reject broken symlinks."""
     current = folder
     listings = state.listings if state is not None else {}
     for part in relative.split("/"):
+        if confined and not current.is_dir():
+            return None
         if part in {"", "."}:
             continue
         if part == "..":
+            if confined and state and current == state.root:
+                return None
             current = current.parent
             continue
         try:
@@ -229,8 +383,14 @@ def _locate(folder: Path, relative: str, state: Topology | None = None, *, alias
                 listings[current] = ({_nfc(child.name): child for child in children}, {_normal(child.name): child for child in children})
             exact, aliases = listings[current]
             current = exact.get(_nfc(part)) or (aliases[_normal(part)] if aliases_ok else exact[_nfc(part)])
+            if confined and current.is_symlink():
+                return None
         except (KeyError, OSError, ValueError):
             return None
+        if state and state.held:
+            resolved = current.resolve()
+            if any(resolved.is_relative_to((state.root / h["path"]).resolve()) for h in state.held):
+                raise _HeldLink
     return current if current.exists() else None
 
 
@@ -274,7 +434,9 @@ def _entries(state: Topology, folder: Path) -> list[Path]:
         if state.skip(entry) or entry.name.startswith(".") or entry.name == ROUTER:
             continue
         try:
-            if entry.is_dir() and not entry.is_symlink() and not state.opaque(entry) and not _has_file(state, entry):
+            if not entry.is_symlink() and entry.is_dir() and not state.opaque(entry) and not _has_file(state, entry):
+                if state.forms.get(folder) == "Pipeline" and (entry / ROUTER).is_symlink():
+                    entries.append(entry)
                 continue
             entries.append(entry)
         except (OSError, ValueError) as error:
@@ -292,12 +454,12 @@ def _scan_definitions(state: Topology, folder: Path) -> None:
         try:
             if state.skip(child) or child.name.startswith(".") or child.is_symlink() or not child.is_dir():
                 continue
-            if state.forms.get(child) in {"none", "Context Map"}:
+            if state.forms.get(child) == "none" or (child == state.root / "analyse" and state.forms.get(child) == "Context Map"):
                 continue
             if child.parent == state.root and child.name in WORKSPACE_FOLDERS:
                 continue
             context = child / ROUTER
-            if not state.skip(context) and context.is_file() and not context.is_symlink():
+            if not state.skip(context) and not context.is_symlink() and context.is_file():
                 try:
                     document, _ = load_frontmatter_and_body(context, state.root)
                 except (ValueError, YAMLError, RecursionError):
@@ -308,7 +470,7 @@ def _scan_definitions(state: Topology, folder: Path) -> None:
                     _unreadable(state, context, error)
                     document = {}
                 if isinstance(document, dict) and document.get("type") == "hauptprozess":
-                    state.add("topology.shape", context, "Hauptprozess definition outside hauptprozesse/; report it to the owner, whose confirming commit moves it into hauptprozesse/; a candidate goes under analyse/")
+                    state.add("topology.shape", context, "Hauptprozess definition outside hauptprozesse/ cannot be bound. Please report it to the owner.")
             _scan_definitions(state, child)
         except (OSError, ValueError) as error:
             _unreadable(state, child, error)
@@ -359,7 +521,7 @@ def _declare(state: Topology, folder: Path, context: Path, value: str) -> Path |
                 state.attempted.add(target)
                 if _nfc(target.name) != _nfc(name[:-1]):
                     state.add("topology.form_invalid", context, f"Form path {name!r} differs from on-disk {target.name + '/'!r}; use the on-disk spelling")
-                    if target in state.forms:
+                    if target in state.forms and not hold:
                         return None
         except (OSError, ValueError) as error:
             _unreadable(state, folder, error)
@@ -368,7 +530,7 @@ def _declare(state: Topology, folder: Path, context: Path, value: str) -> Path |
         state.add("topology.form_invalid", context, f"Root Form line {value!r} names no folder; write Form: <folder>/ <form> per <unit>")
         return None
     state.attempted.add(target)
-    if folder != state.root and (token in CODE_FORMS + ("Pipeline", "none") or value.startswith("none:")):
+    if folder != state.root and (token in CODE_FORMS + ("Pipeline", "Context Map", "none") or value.startswith("none:")):
         state.add("topology.form_invalid", context, "top-level lines live only in the root CONTEXT.md; move this line there or use the parent's form")
         return None
     label = f"{state.name(target)}/"
@@ -376,15 +538,19 @@ def _declare(state: Topology, folder: Path, context: Path, value: str) -> Path |
         state.add("topology.form_invalid", context, f"Form line for {label} is not valid: {value!r}; write a form with its unit, `Capability`, `Tool` or `Check` alone, or a held row with reason and decided by human:<id>")
         return None
     fixed = {"records": "Record Library", "grundlagen": "Knowledge Bundle", "analyse": "Context Map", "capabilities": "Capability"}
-    if target.parent == state.root and target.name in fixed and token != fixed[target.name]:
+    if hold and target.name in WORKSPACE_FOLDERS:
+        state.add("topology.form_invalid", context, f"{label} is a Core collection and cannot be held")
+        return None
+    if target.parent == state.root and target.name in fixed and token != fixed[target.name] and not (target.name == "analyse" and hold):
         state.add("topology.form_invalid", context, f"{label} must be {fixed[target.name]}; use its fixed form")
         return None
-    if token == "Context Map" and not (target.parent == state.root and target.name == "analyse"):
-        state.add("topology.form_invalid", context, f"{label} is a Context Map outside analyse/; Context Map lives only in analyse/; move it there or use the parent's form")
+    if token == "Context Map" and _normal(target.name) == "analyse" and target.name != "analyse":
+        state.add("topology.form_invalid", context, f"{label} resembles analyse/. Use the exact name or a distinct folder name.")
         return None
     if target in state.forms:
         state.add("topology.form_invalid", context, f"{label} has a second Form line; keep exactly one")
-        return None
+        if not hold or state.forms[target] == "none":
+            return None
     parent = target.parent
     if parent != state.root and parent in state.forms and state.forms[parent] not in {"Record Library", "Knowledge Bundle"}:
         state.add("topology.form_invalid", context, f"{label} cannot be a sub-level of a {state.forms[parent]}; remove the line or move the folder out")
@@ -405,8 +571,8 @@ def _declare(state: Topology, folder: Path, context: Path, value: str) -> Path |
     return target
 
 
-def _token(state: Topology, value: str):
-    """Code tokens, Pipeline and held rows reach here only from the root (checked by the caller)."""
+def parse_form_token(value: str, *, human_pattern: str | None = None):
+    """Match one Form declaration token: LEVEL_FORMS, CODE_FORMS, Pipeline, or none: hold."""
     for form in LEVEL_FORMS:
         if re.fullmatch(re.escape(form) + r" per \S.*", value):
             return form, None
@@ -415,14 +581,21 @@ def _token(state: Topology, value: str):
     if re.fullmatch(r"Pipeline per \S.*", value):
         return "Pipeline", None
     hold = re.fullmatch(r"none:[ \t]*(.*?); decided by (human:.*)", value)
-    if hold and hold[1].strip() and re.fullmatch(state.human_pattern, hold[2]):
+    if hold and hold[1].strip() and (human_pattern is None or re.fullmatch(human_pattern, hold[2])):
         return "none", hold
     return None, None
 
 
+def _token(state: Topology, value: str):
+    """Code tokens, Pipeline and held rows reach here only from the root (checked by the caller)."""
+    return parse_form_token(value, human_pattern=state.human_pattern)
+
+
 def _visit(state: Topology, folder: Path) -> None:
     try:
-        if not state.skip(folder / ROUTER) and ((folder / ROUTER).is_symlink() or (folder / ROUTER).exists()) or _has_file(state, folder):
+        context = folder / ROUTER
+        has_router = not state.skip(context) and (context.is_symlink() or context.exists())
+        if state.forms.get(folder) == "Pipeline" or has_router or _has_file(state, folder):
             _visit_readable(state, folder)
     except (OSError, ValueError) as error:
         _unreadable(state, folder, error)
@@ -437,14 +610,23 @@ def _visit_readable(state: Topology, folder: Path) -> None:
         if not state.opaque(child):
             _visit(state, child)
     token = state.forms.get(folder)
-    if not state.skip(folder / ROUTER) and (folder / ROUTER).is_file():
-        level = token in LEVEL_FORMS and not (folder / ROUTER).is_symlink()
-        _check_links(state, folder, body, unindexed=level)
+    context = folder / ROUTER
+    targets: set[str] = set()
+    if not state.skip(context) and not context.is_symlink() and context.is_file():
+        level = token in LEVEL_FORMS
+        targets = _check_links(state, context, body, unindexed=level, confined=token == "Pipeline")
         if level:
             _check_sections(state, folder, body)
         # A Record Library router links every instance, so it grows with the library.
-        _check_router_file(state, folder / ROUTER, advice=SIZE_ADVICE.get(token) if level else None)
-    SHAPES.get(token or "", lambda *_: None)(state, folder, body, entries)
+        _check_router_file(state, context, body, advice=SIZE_ADVICE.get(token))
+    if token == "Pipeline" and folder.name not in WORKSPACE_FOLDERS:
+        _pipeline(state, folder, targets, entries)
+    elif token == "Record Library":
+        _record_library(state, folder, body, entries)
+    elif token in ("Knowledge Bundle", "Context Map"):
+        _linked_entries(state, folder, body, entries, knowledge=token == "Knowledge Bundle")
+    if token in LEVEL_FORMS and state.protocol_source is not None:
+        _check_level_citations(state, folder)
 
 
 def _declares_itself(state: Topology, entry: Path) -> bool:
@@ -549,45 +731,70 @@ def _linked_entries(state: Topology, folder: Path, body: str, entries: list[Path
             _unreadable(state, entry, error)
 
 
-def _pipeline(state: Topology, folder: Path, body: str, entries: list[Path]) -> None:
+def _pipeline(state: Topology, folder: Path, home_targets: set[str], entries: list[Path]) -> None:
+    def linked(source: Path, targets: set[str]) -> bool:
+        return _nfc(str(source.resolve())) in targets or source.name == ROUTER and _nfc(str(source.parent.resolve())) in targets
+
     level = state.name(folder) + "/"
     for entry in entries:
         try:
+            context = entry / ROUTER
+            if entry.is_symlink():
+                state.add("topology.shape", entry, "A process folder cannot be a symlink.")
+                continue
             if not entry.is_dir():
                 state.add("topology.shape", entry, f"{entry.name} is loose in process home {level}; move it into its process folder or out of the process home")
-            elif state.skip(entry / ROUTER) or not (entry / ROUTER).is_file():
+                continue
+            if state.skip(context) or context.is_symlink() or not context.is_file():
                 state.add("topology.shape", entry, f"Process folder {entry.name}/ has no {ROUTER}; add its router")
-            else:
-                _check_router_file(state, entry / ROUTER, advice=None)
+                continue
+            bodies: dict[str, str] = {}
+            before = len(state.issues)
+            try:
+                plan = read_plan(entry, skip=state.skip, bodies=bodies)
+            except ValueError as error:
+                state.add("topology.shape", entry, str(error))
+                plan = None
+            for name, text in bodies.items():
+                _check_router_file(state, entry / name, text, advice=None)
+            targets = _check_links(state, context, bodies[ROUTER], confined=True) if ROUTER in bodies else set()
+            if not linked(context, home_targets):
+                state.add("topology.link_missing", entry, f"Link {entry.name}/ or its router from {level}{ROUTER}.")
+            if plan is None:
+                continue
+            plan["title"] = _plan_title(bodies[ROUTER], plan["id"])
+            for step in plan["steps"]:
+                source = entry / step["source"]
+                text = bodies[step["source"]]
+                step["title"] = _plan_title(text, step["id"])
+                _check_links(state, source, text, confined=True)
+                if not linked(source, targets):
+                    state.add("topology.link_missing", source, f"Link {step['source']} from {state.name(context)}.")
+            if len(state.issues) == before:
+                state.plans.append(dict(plan, path=state.name(entry)))
         except (OSError, ValueError) as error:
             _unreadable(state, entry, error)
-
-
-SHAPES: dict[str, Callable[[Topology, Path, str, list[Path]], None]] = {
-    "Record Library": _record_library,
-    "Knowledge Bundle": lambda state, folder, body, entries: _linked_entries(state, folder, body, entries, knowledge=True),
-    "Pipeline": _pipeline,
-    "Context Map": _linked_entries,
-}
 
 
 _LINK_ATOM = r"(?:\\[()]|[^\s()<>\\])"
 _LINK_DEST = rf"(?:{_LINK_ATOM}|\((?:{_LINK_ATOM})*\))+"
 _LINK_SCAN = re.compile(
-    rf"\]\([ \t]*(<[^<>\n]*>|{_LINK_DEST})(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*\)"
-    r"|\]\([ \t]*((?:[^<>\n()\[\]]|\([^<>\n()\[\]]*\))+)[ \t]*\)"
+    r"(?<![!\\])\[[ \t]*[^\s\[\]][^\[\]\n]*\]\([ \t]*+(?:"
+    rf"(<[^<>\n]*>|{_LINK_DEST})(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*"
+    r"|((?:[^<>\n()\[\]]|\([^<>\n()\[\]]*\))+))\)"
 )
 
 
 def _scan_links(body: str) -> tuple[list[str], list[str]]:
     """Return valid inline link destinations and unbracketed destinations containing spaces.
     Destination atoms cannot consume an opener; failed long runs stay linear."""
-    visible = "\n".join(body_lines(body))
+    visible = _visible(body, mask_code="\x00")  # inline code can label a link but cannot supply one
     valid: list[str] = []
     spaced: list[str] = []
     for match in _LINK_SCAN.finditer(visible):
         if match[1] is not None:
-            valid.append(match[1])
+            if "\x00" not in match[1]:
+                valid.append(match[1])
         else:
             raw = match[2].strip()
             if raw and any(char in " \t" for char in raw):
@@ -609,23 +816,8 @@ def _link_target(link: str) -> str:
     return _split_link(link)[0]
 
 
-def _resolved_targets(state: Topology, folder: Path, body: str) -> set[str]:
-    targets: set[str] = set()
-    for link in _links(body):
-        try:
-            target = _link_target(link)
-            if target and not SCHEME.match(target) and not target.startswith("/"):
-                # A misspelt link still reaches its target; _check_links reports the spelling once.
-                located = _locate(folder, target, state)
-                if located is not None:
-                    targets.add(_nfc(str(located.resolve())))
-        except (OSError, ValueError, RuntimeError):
-            continue
-    return targets
-
-
 def _prose(text: str) -> str:
-    return _visible(text, mask_code=False)
+    return _visible(text, mask_code=None)
 
 
 def _title(text: str) -> str:
@@ -638,6 +830,13 @@ def _heading(line: str) -> tuple[int, str] | None:
     """Level and title of an ATX heading line of visible text, or None."""
     match = HEADING.match(line)
     return (len(match[1]), _title(match[2])) if match else None
+
+
+def _plan_title(body: str, fallback: str) -> str:
+    for line in _prose(body).splitlines():
+        if (heading := _heading(line)) and heading[0] == 1 and heading[1]:
+            return heading[1]
+    return fallback
 
 
 def _markdown_anchors(text: str) -> set[str]:
@@ -655,12 +854,19 @@ def _markdown_anchors(text: str) -> set[str]:
 def _file_anchors(state: Topology, path: Path) -> set[str]:
     resolved = path.resolve()
     if resolved not in state.anchors:
-        state.anchors[resolved] = _markdown_anchors(path.read_text(encoding="utf-8-sig", errors="replace"))
+        # Both workspace and separately located protocol citations reach here.
+        try:
+            _, body = load_frontmatter_and_body(resolved)
+        except (ValueError, RecursionError):
+            body = ""
+        state.anchors[resolved] = _markdown_anchors(body)
     return state.anchors[resolved]
 
 
-def _check_links(state: Topology, folder: Path, body: str, *, may_leave: bool = False, unindexed: bool = False) -> None:
-    context = folder / ROUTER
+def _check_links(state: Topology, context: Path, body: str, *, may_leave: bool = False, unindexed: bool = False,
+                 confined: bool = False) -> set[str]:
+    folder = context.parent
+    targets: set[str] = set()
     links, spaced = _scan_links(body)
     for raw in spaced:
         state.add("topology.link_broken", context, f"Link {raw!r} contains spaces without angle brackets; wrap the path in '<...>' or encode spaces as '%20'")
@@ -677,9 +883,12 @@ def _check_links(state: Topology, folder: Path, body: str, *, may_leave: bool = 
                 continue
             if target.startswith("/"):
                 if not may_leave:
-                    state.add("topology.link_broken", context, f"Link {target!r} is absolute; use a path relative to this CONTEXT.md")
+                    state.add("topology.link_broken", context, f"Link {target!r} is absolute; use a path relative to this {context.name}")
                 continue
-            located = _locate(folder, target, state)
+            located = _locate(folder, target, state, confined=confined)
+            if confined and located is None:
+                state.add("topology.link_broken", context, f"Link {target!r} must resolve inside the workspace without symlinks.")
+                continue
             resolved = (located or folder / target).resolve()
             inside = resolved.is_relative_to(state.root.resolve())
             if may_leave and not inside:
@@ -691,7 +900,8 @@ def _check_links(state: Topology, folder: Path, body: str, *, may_leave: bool = 
                 reason = "points to a path Git ignores, which a clean clone lacks; link a committed file or stop ignoring it" if ignored else "does not resolve; correct or remove it"
                 state.add("topology.link_broken", context, f"Link {target!r} {reason}")
             else:
-                if _locate(folder, target, state, aliases_ok=False) is None and not (
+                before = len(state.issues)
+                if _locate(folder, target, state, aliases_ok=False, confined=confined) is None and not (
                         state.forms.get(folder) in {"Knowledge Bundle", "Context Map"}
                         and (located.parent == folder or located.parent.parent == folder and located.name == ROUTER)):
                     # A misspelt link to an entry of this level is reported once, on the entry.
@@ -701,8 +911,13 @@ def _check_links(state: Topology, folder: Path, body: str, *, may_leave: bool = 
                         state.add("topology.link_broken", context, f"Link '{target}#{fragment}' has unresolved anchor '#{fragment}' in {state.name(located)}; correct or remove it")
                 if unindexed:
                     state.folder_links.append((context, folder, located, target))
+                if not confined or len(state.issues) == before:
+                    targets.add(_nfc(str(resolved)))
+        except _HeldLink:
+            state.add("topology.link_broken", context, f"Link {target!r} points into a held folder; use an active source")
         except (OSError, ValueError, RuntimeError):
             state.add("topology.link_broken", context, f"Link {target!r} does not resolve; correct or remove it")
+    return targets
 
 
 def _check_sections(state: Topology, folder: Path, body: str) -> None:
@@ -757,7 +972,10 @@ def _locate_protocol(state: Topology, relative: str) -> tuple[Path | None, str |
 
 def _check_protocol_citations(state: Topology, context: Path, body: str) -> None:
     """When `--protocol-source` is supplied, verify `02_protocol/<path>#<anchor>` code spans."""
-    if state.protocol_source is None:
+    if state.protocol_source is None or context in state.protocol_citations:
+        return
+    state.protocol_citations[context] = 0
+    if "02_protocol/" not in body:
         return
     for kind, text in _segments(body):
         if kind != "code":
@@ -766,6 +984,7 @@ def _check_protocol_citations(state: Topology, context: Path, body: str) -> None
         match = PROTOCOL_CITATION.fullmatch(inner)
         if match is None:
             continue
+        state.protocol_citations[context] += 1
         target_rel, fragment = "02_protocol/" + match[1], match[2] or ""
         try:
             decoded_target = unquote(target_rel, errors="strict")
@@ -787,7 +1006,32 @@ def _check_protocol_citations(state: Topology, context: Path, body: str) -> None
                 state.add("topology.link_broken", context, f"Protocol citation {inner!r} has unresolved anchor '#{decoded_fragment}' in {decoded_target}; update the anchor")
 
 
-def check_protocol_citations_tree(root: Path, protocol_source: Path) -> list[Issue]:
+def _check_level_citations(state: Topology, folder: Path) -> None:
+    """Check `02_protocol/...` code-span citations in leaf Markdown files of declared levels."""
+    if state.protocol_source is None:
+        return
+    try:
+        children = sorted(folder.iterdir())
+    except (OSError, ValueError):
+        return
+    for child in children:
+        try:
+            if state.skip(child) or child.name.startswith(".") or child.is_symlink():
+                continue
+            if child.is_dir():
+                if not state.opaque(child):
+                    _check_level_citations(state, child)
+            elif child.is_file() and child.suffix.lower() == ".md" and child not in state.protocol_citations:
+                try:
+                    _, body = load_frontmatter_and_body(child, state.root)
+                except (OSError, ValueError, YAMLError, RecursionError):
+                    continue
+                _check_protocol_citations(state, child, body)
+        except (OSError, ValueError):
+            continue
+
+
+def check_protocol_citations_tree(root: Path, protocol_source: Path) -> Topology:
     """Check `02_protocol/...` code-span citations in a standalone Hauptprozess tree."""
     state = Topology(Path(os.path.abspath(root)), "", protocol_source=Path(os.path.abspath(protocol_source)))
     for context in sorted(state.root.rglob(ROUTER)):
@@ -800,18 +1044,18 @@ def check_protocol_citations_tree(root: Path, protocol_source: Path) -> list[Iss
         except (OSError, ValueError, YAMLError, RecursionError):
             continue
         _check_protocol_citations(state, context, body)
-    return state.issues
+    return state
 
 
-def _check_router_file(state: Topology, context: Path, *, advice: str | None = SPLIT) -> None:
+def _check_router_file(state: Topology, context: Path, body: str | None = None, *, advice: str | None = SPLIT) -> None:
     """Size, when `advice` says how to shrink it, table contracts and optional protocol citations."""
     try:
-        if state.skip(context) or context.is_symlink() or not context.is_file():
-            return
-        size = context.stat().st_size
-        if advice and size > ROUTER_BYTES:
+        if body is None:
+            if state.skip(context) or context.is_symlink() or not context.is_file():
+                return
+            _, body = load_frontmatter_and_body(context, state.root)
+        if advice and (size := context.stat().st_size) > ROUTER_BYTES:
             state.add("topology.router_size", context, f"{state.name(context)} has {size:,} bytes, above the {ROUTER_BYTES:,}-byte router budget; {advice}")
-        _, body = load_frontmatter_and_body(context, state.root)
     except (OSError, ValueError, YAMLError, RecursionError):
         return  # Unreadable routers are reported where they are read.
     _check_table_contracts(state, context, body)
@@ -820,7 +1064,9 @@ def _check_router_file(state: Topology, context: Path, *, advice: str | None = S
 
 def _check_table_contracts(state: Topology, context: Path, body: str) -> None:
     """Contracts live in real comments: a marker inside code declares nothing."""
-    lines = _visible(body, mask_code=False).split("\n")
+    if "impacts:table-contract" not in body:
+        return
+    lines = _prose(body).split("\n")
     for kind, text in _segments(body):
         marker = CONTRACT.fullmatch(text) if kind == "comment" else None
         if marker is None:
@@ -916,22 +1162,14 @@ def _check_definitions(state: Topology, folder: Path) -> None:
     except (OSError, ValueError):
         return
     context = folder / ROUTER
-    if folder.parent != state.root and context.is_file() and not context.is_symlink():
+    if folder.parent != state.root and not context.is_symlink() and context.is_file():
         try:
             meta, body = load_frontmatter_and_body(context, state.root)
         except (OSError, ValueError, YAMLError, RecursionError):
             meta, body = None, None
         if body is not None:
-            if isinstance(meta, dict) and meta.get("type") == "arbeitsschritt":
-                try:
-                    size = context.stat().st_size
-                except OSError:
-                    size = 0
-                if size > ROUTER_BYTES:
-                    state.add("topology.router_size", context, f"{state.name(context)} has {size:,} bytes, above the {ROUTER_BYTES:,}-byte router budget; {ARBEITSSCHRITT_SPLIT}")
-            _check_links(state, folder, body)
-            _check_table_contracts(state, context, body)
-            _check_protocol_citations(state, context, body)
+            _check_links(state, context, body)
+            _check_router_file(state, context, body, advice=ARBEITSSCHRITT_SPLIT if meta.get("type") == "arbeitsschritt" else None)
     for child in children:
         if not child.name.startswith(("_", ".")):
             _check_definitions(state, child)

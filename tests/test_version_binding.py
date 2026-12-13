@@ -7,6 +7,7 @@ from impacts_protocol import validate
 from impacts_protocol.cli import main
 from impacts_protocol.model import NotJudged
 from impacts_protocol.view import site_model
+from tests import PIN
 from tests.support import (
     committed_workspace, make_attempt, entry_active, read_context,
     replace_context, write_hauptprozess, write_vorgang,
@@ -20,25 +21,28 @@ def run_fixture(tmp_path):
     return root, revision, vorgang
 
 
-@pytest.mark.parametrize('recorded,judged', [
-    ('v0.10.0', True), ('v0.10.1', True), ('v0.10.99', True), ('v0.11.0', False),
-    ('v0.9.0', False), ('v1.4.0', False),
+@pytest.mark.parametrize('recorded,judged,issues', [
+    ('v4.6.1', True, ["binding.reference_digest"]),
+    ('v4.6.0', True, ["binding.reference_digest"]),
+    ('v4.6.99', True, ["binding.reference_digest"]),
+    ('v4.5.0', False, []),
+    ('v4.7.0', False, ["binding.revision"]),
+    ('v5.6.0', False, ["binding.revision"]),
 ])
-def test_selection_compares_major_and_minor(tmp_path, recorded, judged):
+def test_selection_compares_major_and_minor(tmp_path, recorded, judged, issues):
     root, _, vorgang = run_fixture(tmp_path)
+    replace_context(root / "CONTEXT.md", {"type": "workspace", "protocol": "v4.6.1"})
     path = vorgang / 'CONTEXT.md'
     meta = read_context(path)
     meta['protocol'] = recorded
-    meta['laufpfad'][0]['eingabe_hash'] = 'sha256:' + '0' * 64
+    meta['laufpfad'][0]['gelesen'][0]['sha256'] = 'sha256:' + '0' * 64
     replace_context(path, meta)
-    report = validate(root, release='v0.10.0')
-    newer = recorded in {"v0.11.0", "v1.4.0"}
-    assert bool(report.issues) is (judged or newer)
-    if newer:
-        assert [i.code for i in report.issues] == ["binding.revision"]
+    report = validate(root, release="v4.6.1")
+    assert [issue.code for issue in report.issues] == issues
+    assert report.judged["vorgang"] == int(judged)
     assert bool(report.not_judged) is not judged
     if not judged:
-        assert report.not_judged == (NotJudged('vorgaenge/old/CONTEXT.md', recorded, 'v0.10.0'),)
+        assert report.not_judged == (NotJudged('vorgaenge/old/CONTEXT.md', recorded, 'v4.6.1'),)
 
 
 def test_legacy_skip_and_current_judgment_in_one_run(tmp_path, capsys):
@@ -54,9 +58,9 @@ def test_legacy_skip_and_current_judgment_in_one_run(tmp_path, capsys):
     assert report.valid and len(report.not_judged) == 1
     assert main(['validate', str(root)]) == 0
     assert capsys.readouterr().out == (
-        'impacts validate v0.10.0 against pin v0.10.0: 1 Hauptprozesse, 1 Teilprozesse, '
+        f'impacts validate {PIN} against pin {PIN}: 1 Hauptprozesse, 1 Teilprozesse, '
         '2 Arbeitsschritte, 0 Vorgänge, 0 Versuche judged; 1 Vorgänge not judged; 0 definition trees outside hauptprozesse/\n'
-        'not judged under v0.10.0: vorgaenge/old/CONTEXT.md (records none)\n'
+        f'not judged under {PIN}: vorgaenge/old/CONTEXT.md (records none)\n'
     )
     assert main(['validate', str(root), '--json']) == 0
     assert json.loads(capsys.readouterr().out)['not_judged'] == [
@@ -79,7 +83,7 @@ def test_current_without_protocol_is_version_missing(tmp_path):
     replace_context(path, meta)
     report = validate(root)
     assert not report.not_judged
-    assert [i.message for i in report.issues] == ['protocol pin missing; add protocol: v0.10.0 to the frontmatter']
+    assert [i.message for i in report.issues] == [f'protocol pin missing; add protocol: {PIN} to the frontmatter']
 
 
 @pytest.mark.parametrize('recorded', [None, 4, '', '0.4.0', 'v0.4', 'v0.4.0-rc1', 'v0.04.0', 'v0.4.0\n'])
@@ -97,12 +101,12 @@ def test_workspace_pin_required_and_well_formed(tmp_path):
     root, _, _ = run_fixture(tmp_path)
     path = root / 'CONTEXT.md'
     meta = read_context(path)
-    assert meta['protocol'] == 'v0.10.0'
+    assert meta['protocol'] == PIN
     del meta['protocol']
     replace_context(path, meta)
     missing = validate(root)
     assert not missing.valid
-    assert [(issue.code, issue.message) for issue in missing.issues] == [('schema.invalid', 'protocol pin missing; add protocol: v0.10.0 to the frontmatter')]
+    assert [(issue.code, issue.message) for issue in missing.issues] == [('schema.invalid', f'protocol pin missing; add protocol: {PIN} to the frontmatter')]
     meta['protocol'] = 'v0.4'
     replace_context(path, meta)
     assert not validate(root).valid
@@ -150,17 +154,28 @@ def test_mismatched_workspace_pin_skips_every_descendant(tmp_path, capsys, pin):
     replace_context(root / 'CONTEXT.md', {'type': 'workspace', 'protocol': pin})
     (root / 'hauptprozesse/video/CONTEXT.md').write_text('invalid definition')
     (root / 'vorgaenge/old/CONTEXT.md').write_text('invalid Vorgang')
+    (root / 'unformed').mkdir()
+    (root / 'unformed/notes.md').write_text('no Form line declares this folder')
+    (root / 'loose-note.md').write_text('unlinked loose file at root')
     report = validate(root)
-    assert report.valid
-    assert report.not_judged == (NotJudged('CONTEXT.md', pin, 'v0.10.0'),)
+    assert report.release == PIN and report.pin == pin
+    assert report.valid and not report.workspace_judged
+    assert report.not_judged == (NotJudged('CONTEXT.md', pin, PIN),)
     assert main(['validate', str(root)]) == 0
     assert capsys.readouterr().out == (
-        f'impacts validate v0.10.0 against pin {pin}: 0 Hauptprozesse, 0 Teilprozesse, '
+        f'impacts validate {PIN} against pin {pin}: 0 Hauptprozesse, 0 Teilprozesse, '
         '0 Arbeitsschritte, 0 Vorgänge, 0 Versuche judged; 0 Vorgänge not judged; 0 definition trees outside hauptprozesse/; workspace not judged\n'
-        f'workspace not judged under v0.10.0: pinned {pin}\n'
+        f'workspace not judged under {PIN}: pinned {pin}\n'
     )
     assert main(['validate', str(root), '--json']) == 0
     assert json.loads(capsys.readouterr().out)['not_judged'] == [{'path': 'CONTEXT.md', 'protocol': pin}]
+    assert main(['validate', str(root), '--require-judged']) == 1
+    assert capsys.readouterr().out.endswith(f'workspace not judged under {PIN}: pinned {pin}\n')
+    assert main(['validate', str(root), '--json', '--require-judged']) == 1
+    summary = json.loads(capsys.readouterr().out)
+    assert summary['workspace_judged'] is False
+    assert summary['valid'] is True and summary['issues'] == []
+    assert summary['not_judged'] == [{'path': 'CONTEXT.md', 'protocol': pin}]
 
 
 def test_missing_workspace_pin_is_one_issue_even_with_broken_descendants(tmp_path):
@@ -170,38 +185,7 @@ def test_missing_workspace_pin_is_one_issue_even_with_broken_descendants(tmp_pat
     (root / 'vorgaenge/old/CONTEXT.md').write_text('invalid Vorgang')
     report = validate(root)
     assert not report.not_judged
-    assert [(i.code, i.message) for i in report.issues] == [('schema.invalid', 'protocol pin missing; add protocol: v0.10.0 to the frontmatter')]
-
-
-def test_previous_minor_workspace_pin_is_not_judged_even_without_form_lines(tmp_path, capsys):
-    root, _, _ = run_fixture(tmp_path)
-    replace_context(root / 'CONTEXT.md', {'type': 'workspace', 'protocol': 'v0.7.0'})
-    (root / 'unformed').mkdir()
-    (root / 'unformed/notes.md').write_text('no Form line declares this folder')
-    (root / 'loose-note.md').write_text('unlinked loose file at root')
-    report = validate(root)
-    assert report.release == 'v0.10.0' and report.pin == 'v0.7.0'
-    assert report.valid and not report.issues
-    assert report.not_judged == (NotJudged('CONTEXT.md', 'v0.7.0', 'v0.10.0'),)
-    assert main(['validate', str(root)]) == 0
-    assert capsys.readouterr().out.endswith('workspace not judged under v0.10.0: pinned v0.7.0\n')
-
-
-@pytest.mark.parametrize('pin', ['v0.9.0', 'v0.11.0'])
-def test_require_judged_fails_a_workspace_this_core_does_not_judge(tmp_path, capsys, pin):
-    root, _, _ = run_fixture(tmp_path)
-    replace_context(root / 'CONTEXT.md', {'type': 'workspace', 'protocol': pin})
-    (root / 'vorgaenge/old/CONTEXT.md').write_text('invalid Vorgang')
-    assert not validate(root).workspace_judged
-    assert main(['validate', str(root)]) == 0
-    capsys.readouterr()
-    assert main(['validate', str(root), '--require-judged']) == 1
-    assert capsys.readouterr().out.endswith(f'workspace not judged under v0.10.0: pinned {pin}\n')
-    assert main(['validate', str(root), '--json', '--require-judged']) == 1
-    report = json.loads(capsys.readouterr().out)
-    assert report['valid'] is True and report['issues'] == []
-    assert report['workspace_judged'] is False
-    assert report['not_judged'] == [{'path': 'CONTEXT.md', 'protocol': pin}]
+    assert [(i.code, i.message) for i in report.issues] == [('schema.invalid', f'protocol pin missing; add protocol: {PIN} to the frontmatter')]
 
 
 def test_require_judged_passes_a_judged_workspace_with_unjudged_vorgang_and_definition_tree(tmp_path, capsys):

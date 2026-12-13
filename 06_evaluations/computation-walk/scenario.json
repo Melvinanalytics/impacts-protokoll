@@ -26,9 +26,9 @@
     }
   },
   "economics": {
-    "price": {"value": 500, "unit": "EUR/case", "status": "hypothesis", "origin": "synthetic:net-price"},
-    "variable_cost": {"value": 100, "unit": "EUR/case", "status": "hypothesis", "origin": "synthetic:genuinely-variable-cost"},
-    "retained_fixed_cost": {"value": 20000, "unit": "EUR/window", "status": "hypothesis", "origin": "synthetic:retained-cost-including-payroll"},
-    "incremental_cost": {"value": 0, "unit": "EUR/window", "status": "hypothesis", "origin": "synthetic:whole-intervention-cost"}
+    "price": {"value": 500, "unit": "CU/case", "status": "hypothesis", "origin": "synthetic:net-price"},
+    "variable_cost": {"value": 100, "unit": "CU/case", "status": "hypothesis", "origin": "synthetic:genuinely-variable-cost"},
+    "retained_fixed_cost": {"value": 20000, "unit": "CU/window", "status": "hypothesis", "origin": "synthetic:retained-cost-including-payroll"},
+    "incremental_cost": {"value": 0, "unit": "CU/window", "status": "hypothesis", "origin": "synthetic:whole-intervention-cost"}
   }
 }

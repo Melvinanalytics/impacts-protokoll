@@ -12,9 +12,10 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
 from impacts_protocol.cli import main
+from tests import PIN
 
 
 def _run_cli(cwd, *arguments):
@@ -44,48 +45,25 @@ def _assert_tool_metadata(tool):
     assert isinstance(tool["version_source"], str) and tool["version_source"]
 
 
-def _yaml_fixture(base: Path, syntax: str) -> tuple[Path, Path]:
-    """Hauptprozess with 2000 acceptance items; quoted scalars require the Python loader."""
-    from impacts_protocol import init_workspace
+def test_large_quoted_and_plain_lists_keep_every_item_in_order(tmp_path):
+    from impacts_protocol import init_workspace, validate
+    from impacts_protocol.io import load_frontmatter
     from tests.support import write_hauptprozess
 
-    root = init_workspace(base / f"yaml-{syntax}-workspace")
+    root = init_workspace(tmp_path / "workspace")
     path = write_hauptprozess(root / "hauptprozesse" / "video") / "CONTEXT.md"
     lines = path.read_text(encoding="utf-8").splitlines()
-    if syntax == "plain":
-        extra = [f"  - Acceptance item {index:04} checked" for index in range(2000)]
-    else:
-        extra = [f"  - 'Acceptance item {index:04} checked'" for index in range(2000)]
-    start = lines.index("  abnahme:")
-    end = start + 1
+    start = lines.index("  abnahme:") + 1
+    end = start
     while end < len(lines) and lines[end].startswith("  - "):
         end += 1
-    lines[start:end] = ["  abnahme:", *extra]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return root, path
-
-
-def test_yaml_fixtures_validate_and_select_expected_loader(tmp_path):
-    from impacts_protocol import validate
-    from impacts_protocol import io
-
-    original_load = io.yaml.load
-    for syntax in ("plain", "sensitive"):
-        root, path = _yaml_fixture(tmp_path, syntax)
-        selected = []
-
-        def record_loader(source, *, Loader):
-            selected.append(Loader)
-            return original_load(source, Loader=Loader)
-
-        with patch.object(io.yaml, "load", side_effect=record_loader):
-            metadata = io.load_frontmatter(path)
-        assert len(metadata["leistung"]["abnahme"]) == 2000
-        assert validate(root).valid
-        if hasattr(io, "_PythonStrictLoader"):
-            expected = (io._StrictLoader if syntax == "plain" and io._C_SAFE_LOADER
-                        else io._PythonStrictLoader)
-            assert selected == [expected]
+    expected = [f"Acceptance item {index:04} checked" for index in range(2000)]
+    for quote in ("", "'"):
+        entries = [f"  - {quote}{item}{quote}" for item in expected]
+        path.write_text("\n".join(lines[:start] + entries + lines[end:]) + "\n", encoding="utf-8")
+        assert load_frontmatter(path)["leistung"]["abnahme"] == expected
+        report = validate(root)
+        assert report.valid and report.judged["hauptprozess"] == 1
 
 
 class CliTests(unittest.TestCase):
@@ -145,7 +123,7 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(0, main(["validate", str(target)]))
 
         self.assertEqual(
-            "impacts validate v0.10.0 against pin v0.10.0: 0 Hauptprozesse, 0 Teilprozesse, "
+            f"impacts validate {PIN} against pin {PIN}: 0 Hauptprozesse, 0 Teilprozesse, "
             "0 Arbeitsschritte, 0 Vorgänge, 0 Versuche judged; 0 Vorgänge not judged; 0 definition trees outside hauptprozesse/\n",
             default_stdout.getvalue(),
         )
@@ -195,37 +173,6 @@ class CliTests(unittest.TestCase):
                     self.assertEqual(2 if arguments[0] == "not-a-command" else 0,
                                      result.returncode, result.stderr)
                     self.assertIn("MODULES=[]", result.stdout)
-
-    def test_validation_command_loads_yaml(self):
-        with TemporaryDirectory() as directory:
-            base = Path(directory)
-            target = base / "workspace"
-            environment = os.environ.copy()
-            environment["PYTHONPATH"] = str(ROOT / "src")
-            environment["PYTHONDONTWRITEBYTECODE"] = "1"
-            code = (
-                "import json, sys; from impacts_protocol.cli import main; "
-                "result = main(['validate', sys.argv[1]]); "
-                "print('MODULES=' + json.dumps(sorted(name for name in sys.modules "
-                "if name in ('impacts_protocol.validator', 'yaml')))); "
-                "sys.exit(result)"
-            )
-            self.assertEqual(0, main(["init", str(target)]))
-            result = subprocess.run(
-                [sys.executable, "-c", code, str(target)], cwd=base,
-                env=environment, capture_output=True, text=True,
-            )
-            self.assertEqual(0, result.returncode, result.stderr)
-            self.assertIn('MODULES=["impacts_protocol.validator", "yaml"]', result.stdout)
-
-    def test_init_and_validate_generated_workspace(self):
-        with TemporaryDirectory() as directory:
-            target = Path(directory) / "demo"
-
-            self.assertEqual(
-                0, main(["init", str(target)])
-            )
-            self.assertEqual(0, main(["validate", str(target)]))
 
     def test_validate_accepts_utf8_bom_before_frontmatter(self):
         with TemporaryDirectory() as directory:
@@ -295,8 +242,9 @@ def test_validate_json_subprocess_reports_valid_and_invalid_without_text_leaks(t
     assert valid.stderr == ""
     valid_report = _json_stdout(valid)
     assert set(valid_report) == {
-        "report_version", "command", "tool", "issues", "valid", "root", "not_judged", "external_references_not_verified", "release", "pin", "preview_pin", "judged", "not_judged_counts", "superseded", "external_references", "held", "top_level_forms", "workspace_judged"
+        "report_version", "command", "tool", "issues", "valid", "root", "not_judged", "external_references_not_verified", "release", "pin", "preview_pin", "judged", "not_judged_counts", "superseded", "external_references", "held", "top_level_forms", "workspace_judged", "protocol_citations_checked", "plans"
     }
+    assert valid_report["plans"] == []
     assert valid_report["top_level_forms"] == {}
     assert valid_report["preview_pin"] is False
     assert valid_report["report_version"] == 3

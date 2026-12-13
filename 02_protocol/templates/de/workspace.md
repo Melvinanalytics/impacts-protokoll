@@ -1,9 +1,9 @@
 ---
 type: workspace
-protocol: v0.10.0
+protocol: v0.11.0
 ---
 
-<!-- Translation source: 02_protocol/templates/workspace.md; sha256: 3ac7b65a7df6a008c11d3a6a6acb7d92cee2863c09e41bd7756d744b95e2fb4b -->
+<!-- Translation source: 02_protocol/templates/workspace.md; sha256: 889c8c8a15360576598c2f71543541299c0f4dec8ec1d4448cbb2128b89d2f71 -->
 
 Working language: de
 
@@ -37,6 +37,7 @@ Arbeit von reinen Lese-Fragen trennen (`02_protocol/impacts-method.md#load-conte
 | Anliegen | Öffnen | Zusätzlich, nur bei Anlass | Ausgabe und Ziel | Prüfung |
 |---|---|---|---|---|
 | `<wiederkehrender Job ohne Core-Arbeitsschritt>` | `<Link auf zuständige Datei#Job-Abschnitt>` | `<wenn <beobachtbarer Auslöser>: <Link auf die dann nötige Quelle>>` | `<Artefakt und Zielpfad>` | `<beobachtbare Prüfung>` |
+| `<einfache Pipeline oder Abhängigkeitsplan>` | `<Link auf <pipeline-heimat>/<slug>/CONTEXT.md>` | `<wenn <beobachtbarer Auslöser>: <Link auf die dann nötige Quelle>>` | `<Ergebnis und Zielpfad>` | `<Lieferprüfung oder impacts validate>` |
 | `<gewählte Core-Pipeline>` | `<Link auf hauptprozesse/<slug>/CONTEXT.md>` | — | `<Vorgangsausgabe>` | `impacts validate` |
 
 Der Standardfall liest nur „Öffnen“; „Zusätzlich“ nennt einen Auslöser und die dann nötige Quelle, so weiß der Bearbeiter des Standardfalls, was er überspringt. Jeder Ebenen-Router folgt `impacts template ebene --language de`.
@@ -55,7 +56,7 @@ Eine reine Lese-Frage geht direkt in diese Tabelle und überspringt die Arbeitsr
 
 `init` erzeugt `AGENTS.md`, diesen Router, `hauptprozesse/`, `vorgaenge/`, `.gitattributes` (`* -text`, damit ein Checkout gebundene Bytes und Hashes erhält) und eine `.gitignore` für System- und Office-Reste. Fehlende `hauptprozesse/` oder `vorgaenge/` gelten als leer. Ein leerer gültiger Arbeitsbereich ist noch kein ausführbarer Prozess.
 
-`analyse/`, `capabilities/`, `grundlagen/` und `records/` nur mit Inhalt anlegen. Neue oder verschobene Dateien nach `02_protocol/impacts-architect/references/formwahl.md#folder-structure-by-form` und `02_protocol/impacts-architect/references/formwahl.md#data-kinds` platzieren. Fachordner nach `02_protocol/impacts-architect/references/zuschnitt.md#naming` benennen; Core-Bäume, Slugs und Identitäten folgen `02_protocol/binding.md#hauptprozess-tree-rules`.
+`analyse/`, `capabilities/`, `grundlagen/`, `records/` und einfache Pipeline-Heimaten nur mit Inhalt anlegen. Neue oder verschobene Dateien nach `02_protocol/impacts-architect/references/formwahl.md#folder-structure-by-form` und `02_protocol/impacts-architect/references/formwahl.md#data-kinds` platzieren. Fachordner nach `02_protocol/impacts-architect/references/zuschnitt.md#naming` benennen; Core-Bäume, Slugs und Identitäten folgen `02_protocol/binding.md#hauptprozess-tree-rules`.
 
 <a id="tree-clearance-and-imports"></a>
 ## Tree-Freigaben und Importe
@@ -78,6 +79,6 @@ Eine Importzeile je importiertem Tree, außerhalb dieses Trees; Erstimport und g
 4. Vorgänge nach `02_protocol/binding.md#execution` des gepinnten Releases ausführen.
 5. Für erforderliche Core-Konformität `impacts validate` ausführen; ein Commit-Gate führt `impacts validate --require-judged` aus, das scheitert, wenn der Pin eine andere Release-Linie nennt. Es prüft nur Struktur (`02_protocol/ontology.md#enforcement-and-completion`) und ersetzt keine Fachprüfung und keine menschliche Entscheidung.
 6. Der gebundene Arbeitsschritt-Body liefert Prompt, Operationen, erlaubte Eingriffe und Checks; das eingerichtete Harness lädt deklarierte Eingaben und hält tatsächliche Ergebnisnachweise fest (`02_protocol/impacts-method.md#compose-an-arbeitsschritt`).
-7. Jeden wiederkehrenden Job ohne Core-Arbeitsschritt in einem Abschnitt seiner zuständigen Datei festhalten (`02_protocol/impacts-method.md#maintain-agent-instructions`).
+7. Jeden wiederkehrenden Job ohne Core-Arbeitsschritt in einem Abschnitt seiner zuständigen Datei festhalten (`02_protocol/impacts-method.md#document-a-recurring-job`, `02_protocol/impacts-method.md#maintain-agent-instructions`) oder als einfache Pipeline (`02_protocol/impacts-architect/references/formwahl.md#ordinary-pipeline`) mit optionalem Abhängigkeitsplan (`02_protocol/binding.md#dependency-plans`) führen, wenn parallele Beiträge zusammentreffen müssen.
 8. Agenten erfinden keine `Ablage`, schreiben keine Freigabezeile und erzeugen keine menschliche Entscheidung.
 9. Zeigt laufende Arbeit einen nachgewiesenen Mangel oder folgenreiche wiederholte Reibung, den eingetragenen Architect-Einstieg (`Choose a mode`) öffnen und `02_protocol/impacts-method.md#reviewed-correction` anwenden.

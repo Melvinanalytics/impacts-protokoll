@@ -7,6 +7,7 @@ from pathlib import Path
 import ssl
 import subprocess
 import tarfile
+from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
 import zipfile
 
@@ -57,45 +58,23 @@ def _release_source(tmp_path, notes):
     (tmp_path / "CONTRIBUTING.md").write_text(notes)
 
 
-def test_draft_release_notes_cannot_pass_the_source_guard(tmp_path):
-    _release_source(tmp_path, "# Contributing\n\n### v0.9.1\n\nDraft, not released. Synthetic change.\n\n### v0.9.0\n\nOld.\n")
+@pytest.mark.parametrize("section", [
+    "### v0.9.1 (Draft)\n\nSynthetic change.",
+    "### v0.9.1 (Entwurf)\n\nSynthetic change.",
+    "### v0.9.1\n\nSynthetic change.\n__Draft__ until checked.",
+    *[f"### v0.9.1\n\n{intro}" for intro in (
+        "Draft, not released. Synthetic change.", "DRAFT. Synthetic change.",
+        "draft, not released. Synthetic change.", "**Draft:** synthetic change.",
+    )],
+    *[f"### v0.9.1\n\nSynthetic change.\n\n{line}" for line in (
+        "Status: draft", "**Status:** Draft",
+        "*Draft*", "> Draft", "- Draft", "Status: Draft – do not publish",
+        "Entwurf, nicht veröffentlicht.", "**Status:** Entwurf",
+    )],
+])
+def test_unfinished_release_is_refused_in_heading_intro_or_later_status(tmp_path, section):
+    _release_source(tmp_path, f"# Contributing\n\n{section}\n\n### v0.9.0\n\nOld.\n")
     with pytest.raises(guard.ReleaseGuardError, match="CONTRIBUTING.md section v0.9.1 is marked Draft"):
-        guard.verify_source_claims(tmp_path, "v0.9.1")
-
-
-@pytest.mark.parametrize("notes", [
-    "### v0.9.1\n\nDRAFT. Synthetic change.\n",
-    "### v0.9.1\n\ndraft, not released. Synthetic change.\n",
-    "### v0.9.1\n\n**Draft:** synthetic change.\n",
-    "### v0.9.1 (Draft)\n\nSynthetic change.\n",
-])
-def test_draft_marker_is_refused_in_any_case_and_in_the_heading(tmp_path, notes):
-    _release_source(tmp_path, "# Contributing\n\n" + notes + "\n### v0.9.0\n\nOld.\n")
-    with pytest.raises(guard.ReleaseGuardError, match="marked Draft"):
-        guard.verify_source_claims(tmp_path, "v0.9.1")
-
-
-@pytest.mark.parametrize("notes", [
-    "### v0.9.1\n\nSynthetic change.\n\nStatus: draft\n",
-    "### v0.9.1\n\nSynthetic change.\n\n**Status:** Draft\n",
-    "### v0.9.1\n\nSynthetic change.\n__Draft__ until checked.\n",
-])
-def test_draft_status_line_anywhere_in_the_section_is_refused(tmp_path, notes):
-    _release_source(tmp_path, "# Contributing\n\n" + notes + "\n### v0.9.0\n\nOld.\n")
-    with pytest.raises(guard.ReleaseGuardError, match="marked Draft"):
-        guard.verify_source_claims(tmp_path, "v0.9.1")
-
-
-@pytest.mark.parametrize("line", ["*Draft*", "> Draft", "- Draft", "Status: Draft \u2013 do not publish", "Entwurf, nicht veröffentlicht.", "**Status:** Entwurf"])
-def test_more_draft_status_spellings_are_refused(tmp_path, line):
-    _release_source(tmp_path, f"# Contributing\n\n### v0.9.1\n\nSynthetic change.\n\n{line}\n\n### v0.9.0\n\nOld.\n")
-    with pytest.raises(guard.ReleaseGuardError, match="marked Draft"):
-        guard.verify_source_claims(tmp_path, "v0.9.1")
-
-
-def test_german_draft_heading_is_refused(tmp_path):
-    _release_source(tmp_path, "# Contributing\n\n### v0.9.1 (Entwurf)\n\nSynthetic change.\n")
-    with pytest.raises(guard.ReleaseGuardError, match="marked Draft"):
         guard.verify_source_claims(tmp_path, "v0.9.1")
 
 
@@ -120,9 +99,9 @@ def test_guard_and_release_body_read_the_same_section(tmp_path):
     spec = importlib.util.spec_from_file_location("test_evidence_for_guard", ROOT / ".github/scripts/test_evidence.py")
     evidence = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(evidence)
-    assert "def release_section" not in (ROOT / ".github/scripts/test_evidence.py").read_text()
-    (tmp_path / "CONTRIBUTING.md").write_text("### v0.9.1 (synthetic)\n\nBody line.\n\n### v0.9.0\n\nOld.\n")
-    assert evidence.release_scope(tmp_path, "v0.9.1") == "## Changes in v0.9.1\n\nBody line."
+    _release_source(tmp_path, "### v0.9.1 (synthetic)\n\nBody line.\n\n#### Detail\n\nFix.\n\n### v0.9.0\n\nDraft.\n")
+    assert guard.verify_source_claims(tmp_path, "v0.9.1") == "0.9.1"
+    assert evidence.release_scope(tmp_path, "v0.9.1") == "## Changes in v0.9.1\n\nBody line.\n\n#### Detail\n\nFix."
 
 
 def test_final_release_notes_pass_even_when_an_older_section_says_draft(tmp_path):
@@ -138,11 +117,14 @@ def test_final_release_notes_pass_even_when_an_older_section_says_draft(tmp_path
     ],
 )
 def test_visible_edition_and_release_link_versions_are_checked(text):
+    text += " git clone --branch v0.3.8 example"
     assert guard.doc_versions(text) == {"0.3.8"}
-    assert guard.doc_versions(text.replace("Edition v0.3.8", "Edition v9.9.9").replace("Ausgabe v0.3.8", "Ausgabe v9.9.9")) == {
-        "0.3.8",
-        "9.9.9",
-    }
+    # A mismatch in any single displayed identity must be visible to the guard.
+    for prefix in ("Edition v" if "Edition" in text else "Ausgabe v",
+                   "[v" if "[v" in text else "[Releases v", "releases/tag/v",
+                   "impacts_protocol-", "git clone --branch v"):
+        changed = text.replace(prefix + "0.3.8", prefix + "9.9.9")
+        assert guard.doc_versions(changed) == {"0.3.8", "9.9.9"}, prefix
 
 
 @pytest.mark.parametrize("tag", ["0.3.8", "v0.3", "vnext", "v0.3.8-rc1"])
@@ -163,16 +145,33 @@ def test_checksum_file_accepts_only_flat_sha256_entries(tmp_path):
         guard.checksum_entries(checksum)
 
 
-def test_wheel_metadata_must_carry_release_version(tmp_path):
+def test_wheel_checks_headers_separately_from_description_and_contents(tmp_path):
     wheel = tmp_path / "example.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
-        archive.writestr(
-            "impacts_protocol-0.3.8.dist-info/METADATA",
-            "Name: impacts-protocol\nVersion: 0.3.8\n",
-        )
+        archive.writestr("impacts_protocol-0.3.8.dist-info/METADATA",
+                         "Name: impacts-protocol\r\nVersion: 0.3.8\r\n\r\nVersion: 0.3.7\r\n")
+        archive.writestr("impacts_protocol/cli.py", "first")
     guard.verify_wheel_version(wheel, "0.3.8")
     with pytest.raises(guard.ReleaseGuardError):
-        guard.verify_wheel_version(wheel, "0.3.9")
+        guard.verify_wheel_version(wheel, "0.3.7")
+    with zipfile.ZipFile(wheel, "a") as archive, pytest.warns(UserWarning):
+        archive.writestr("impacts_protocol/cli.py", "second")
+    with pytest.raises(guard.ReleaseGuardError, match="Duplicate wheel member"):
+        guard.verify_wheel_version(wheel, "0.3.8")
+
+
+@pytest.mark.parametrize("headers", [
+    "Name: impacts-protocol\nVersion: 0.3.7\n",
+    "Name: impacts-protocol\nVersion: 0.3.7\n\nVersion: 0.3.8\n",
+    "Name: impacts-protocol\nVersion: 0.3.7\nVersion: 0.3.8\n",
+    "Name: other-project\nVersion: 0.3.8\n",
+])
+def test_wheel_identity_requires_unique_matching_headers(tmp_path, headers):
+    wheel = tmp_path / "example.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("impacts_protocol-0.3.8.dist-info/METADATA", headers)
+    with pytest.raises(guard.ReleaseGuardError):
+        guard.verify_wheel_version(wheel, "0.3.8")
 
 
 def test_git_source_archive_preserves_non_ascii_and_control_character_paths(tmp_path):
@@ -265,56 +264,51 @@ def test_git_source_archive_preserves_non_ascii_and_control_character_paths(tmp_
         guard.verify_source_archive(root, tampered_archive, "9.8.7")
 
 
-def test_remote_release_requires_named_assets_and_matching_digests(tmp_path):
-    version = "0.3.8"
-    names = guard.expected_assets(version)
-    for name in names:
-        (tmp_path / name).write_bytes(name.encode())
-    payload = {
-        "tag_name": "v0.3.8",
-        "draft": True,
-        "assets": [
-            {"name": name, "digest": f"sha256:{hashlib.sha256(name.encode()).hexdigest()}"}
-            for name in names
-        ]
-    }
-    guard.verify_release_payload(
-        payload,
-        version,
-        tmp_path,
-        require_exact=True,
-        require_digests=True,
-        expected_tag="v0.3.8",
-        expected_draft=True,
+    duplicate = tmp_path / "duplicate.tar.gz"
+    rewrite_archive(
+        duplicate, lambda member, content: (member, content),
+        extra_member=(tarfile.TarInfo(f"{prefix}plain.txt"), files["plain.txt"]),
     )
-    payload["assets"][0]["digest"] = f"sha256:{'0' * 64}"
-    with pytest.raises(guard.ReleaseGuardError):
+    with pytest.raises(guard.ReleaseGuardError, match="Duplicate source member"):
+        guard.verify_source_archive(root, duplicate, "9.8.7")
+
+
+ASSETS = ("impacts_protocol-0.3.8-py3-none-any.whl", "impacts-protokoll-0.3.8-source.tar.gz", "SHA256SUMS")
+
+
+def release_payload(*, draft=False, tag="v0.3.8"):
+    assets = [{"name": name, "digest": "sha256:" + hashlib.sha256(name.encode()).hexdigest()} for name in ASSETS]
+    return {"tag_name": tag, "draft": draft, "assets": assets}
+
+
+def test_remote_release_requires_exactly_the_reviewed_assets_in_any_order(tmp_path):
+    for name in ASSETS:
+        (tmp_path / name).write_bytes(name.encode())
+    assets = release_payload()["assets"]
+    wrong = dict(assets[0], digest="sha256:" + "0" * 64)
+
+    def verify(rows):
         guard.verify_release_payload(
-            payload, version, tmp_path, require_exact=True, require_digests=True
+            {"tag_name": "v0.3.8", "draft": True, "assets": rows}, "0.3.8", tmp_path,
+            require_exact=True, require_digests=True, expected_tag="v0.3.8", expected_draft=True,
         )
 
-
-class _JsonResponse(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        self.close()
+    verify(assets[::-1])
+    for broken in (assets[:-1], [wrong, *assets[1:]], [*assets, {"name": "extra"}],
+                   [wrong, *assets], [*assets, wrong], [*assets, assets[0]], [*assets, None], None):
+        with pytest.raises(guard.ReleaseGuardError):
+            verify(broken)
 
 
 def test_draft_release_is_resolved_by_id_when_published_tag_endpoint_is_404(monkeypatch):
-    payload = {
-        "tag_name": "v0.3.8",
-        "draft": True,
-        "assets": [{"name": name} for name in guard.expected_assets("0.3.8")],
-    }
+    payload = release_payload(draft=True)
 
     def fake_urlopen(request, timeout):
         assert timeout == 20
         if request.full_url.endswith("/releases/tags/v0.3.8"):
             raise HTTPError(request.full_url, 404, "Not Found", {}, None)
         assert request.full_url.endswith("/releases/12345")
-        return _JsonResponse(json.dumps(payload).encode())
+        return io.BytesIO(json.dumps(payload).encode())
 
     monkeypatch.setattr(guard, "urlopen", fake_urlopen)
     with pytest.raises(guard.ReleaseGuardError, match="HTTP 404"):
@@ -337,247 +331,49 @@ def test_draft_release_is_resolved_by_id_when_published_tag_endpoint_is_404(monk
     )
 
 
-@pytest.mark.parametrize("network_error", [URLError("dns"), TimeoutError("timeout")])
-def test_live_release_retries_transient_network_errors(monkeypatch, network_error):
-    payload = {
-        "tag_name": "v0.3.8",
-        "draft": False,
-        "assets": [{"name": name} for name in guard.expected_assets("0.3.8")],
-    }
-    attempts = 0
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            raise network_error
-        return _JsonResponse(json.dumps(payload).encode())
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
-    monkeypatch.setattr(guard.time, "sleep", lambda _seconds: None)
-    guard.verify_live_release(
-        "owner/repo", "v0.3.8", None, None, retries=2
-    )
-    assert attempts == 2
-
-
-@pytest.mark.parametrize(
-    "network_error",
-    [
-        http.client.RemoteDisconnected("closed"),
-        ConnectionResetError("reset"),
-        ssl.SSLError("tls"),
-        ssl.SSLEOFError("tls-eof"),
-        http.client.IncompleteRead(b'{"tag_name":', 1),
-    ],
-)
-def test_live_release_retries_remaining_transport_errors(monkeypatch, network_error):
-    payload = {
-        "tag_name": "v0.3.8",
-        "draft": False,
-        "assets": [{"name": name} for name in guard.expected_assets("0.3.8")],
-    }
-    attempts = 0
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            raise network_error
-        return _JsonResponse(json.dumps(payload).encode())
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
-    monkeypatch.setattr(guard.time, "sleep", lambda _seconds: None)
-    guard.verify_live_release(
-        "owner/repo", "v0.3.8", None, None, retries=2
-    )
-    assert attempts == 2
-
-
-@pytest.mark.parametrize("bad_payload", [b'{"tag_name":', b"not-json", b"\xff"])
-def test_live_release_retries_response_decoding_errors(monkeypatch, bad_payload):
-    payload = {
-        "tag_name": "v0.3.8",
-        "draft": False,
-        "assets": [{"name": name} for name in guard.expected_assets("0.3.8")],
-    }
-    attempts = 0
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            return _JsonResponse(bad_payload)
-        return _JsonResponse(json.dumps(payload).encode())
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
-    monkeypatch.setattr(guard.time, "sleep", lambda _seconds: None)
-    guard.verify_live_release(
-        "owner/repo", "v0.3.8", None, None, retries=2
-    )
-    assert attempts == 2
-
-
-@pytest.mark.parametrize("bad_payload", [b"[]", b"null", b'"ok"'])
-def test_live_release_rejects_non_object_json_without_retry(monkeypatch, bad_payload):
-    attempts = 0
+def lookups(monkeypatch, *responses):
+    """Supply only the expected attempts. Any further request fails the test."""
+    lookup = Mock(side_effect=[io.BytesIO(r) if isinstance(r, bytes) else r for r in responses])
     sleeps = []
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        return _JsonResponse(bad_payload)
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
+    monkeypatch.setattr(guard, "urlopen", lookup)
     monkeypatch.setattr(guard.time, "sleep", sleeps.append)
-    with pytest.raises(guard.ReleaseGuardError, match="not an object"):
-        guard.verify_live_release(
-            "owner/repo", "v0.3.8", None, None, retries=3
-        )
-    assert attempts == 1
-    assert sleeps == []
+    return lookup, sleeps
 
 
-@pytest.mark.parametrize("status", [408, 500, 502, 503, 504])
-def test_live_release_retries_selected_http_statuses(monkeypatch, status):
-    payload = {
-        "tag_name": "v0.3.8",
-        "draft": False,
-        "assets": [{"name": name} for name in guard.expected_assets("0.3.8")],
-    }
-    attempts = 0
-    sleeps = []
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            raise HTTPError(request.full_url, status, "transient", {}, None)
-        return _JsonResponse(json.dumps(payload).encode())
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
-    monkeypatch.setattr(guard.time, "sleep", sleeps.append)
-    guard.verify_live_release(
-        "owner/repo", "v0.3.8", None, None, retries=2
-    )
-    assert attempts == 2
-    assert sleeps == [5]
+@pytest.mark.parametrize("first", [
+    URLError("dns"), TimeoutError("timeout"), http.client.RemoteDisconnected("closed"),
+    ConnectionResetError("reset"), ssl.SSLError("tls"), ssl.SSLEOFError("tls-eof"),
+    http.client.IncompleteRead(b'{"tag_name":', 1), b'{"tag_name":', b"not-json", b"\xff",
+    *[pytest.param(HTTPError("https://example.invalid", code, "", {}, None), id=f"http-{code}")
+      for code in (408, 500, 502, 503, 504)],
+])
+def test_release_lookup_retries_transient_failures(monkeypatch, first):
+    lookup, sleeps = lookups(monkeypatch, first, json.dumps(release_payload()).encode())
+    guard.verify_live_release("owner/repo", "v0.3.8", None, None, retries=2)
+    assert lookup.call_count == 2 and sleeps == [5]
 
 
-@pytest.mark.parametrize("status", [401, 403, 404, 422, 429])
-def test_live_release_rejects_terminal_http_statuses_without_retry(monkeypatch, status):
-    attempts = 0
-    sleeps = []
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        raise HTTPError(request.full_url, status, "terminal", {}, None)
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
-    monkeypatch.setattr(guard.time, "sleep", sleeps.append)
-    with pytest.raises(guard.ReleaseGuardError, match=f"HTTP {status}"):
-        guard.verify_live_release(
-            "owner/repo", "v0.3.8", None, None, retries=3
-        )
-    assert attempts == 1
-    assert sleeps == []
-
-
-def test_live_release_rejects_retry_after_without_scheduling(monkeypatch):
-    attempts = 0
-    sleeps = []
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        raise HTTPError(
-            request.full_url,
-            503,
-            "retry later",
-            {"Retry-After": "60"},
-            None,
-        )
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
-    monkeypatch.setattr(guard.time, "sleep", sleeps.append)
-    with pytest.raises(guard.ReleaseGuardError, match="Retry-After"):
-        guard.verify_live_release(
-            "owner/repo", "v0.3.8", None, None, retries=3
-        )
-    assert attempts == 1
-    assert sleeps == []
-
-
-@pytest.mark.parametrize(
-    "certificate_error",
-    [
-        ssl.SSLCertVerificationError(1, "certificate verify failed"),
-        URLError(ssl.SSLCertVerificationError(1, "certificate verify failed")),
-    ],
-)
-def test_live_release_rejects_certificate_failures_without_retry(
-    monkeypatch, certificate_error
-):
-    attempts = 0
-    sleeps = []
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        raise certificate_error
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
-    monkeypatch.setattr(guard.time, "sleep", sleeps.append)
-    with pytest.raises(guard.ReleaseGuardError, match="certificate"):
-        guard.verify_live_release(
-            "owner/repo", "v0.3.8", None, None, retries=3
-        )
-    assert attempts == 1
-    assert sleeps == []
-
-
-def test_live_release_rejects_semantic_mismatch_without_retry(monkeypatch):
-    attempts = 0
-    sleeps = []
-    payload = {
-        "tag_name": "v0.3.9",
-        "draft": False,
-        "assets": [{"name": name} for name in guard.expected_assets("0.3.8")],
-    }
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        return _JsonResponse(json.dumps(payload).encode())
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
-    monkeypatch.setattr(guard.time, "sleep", sleeps.append)
-    with pytest.raises(guard.ReleaseGuardError, match="Release tag"):
-        guard.verify_live_release(
-            "owner/repo", "v0.3.8", None, None, retries=3
-        )
-    assert attempts == 1
-    assert sleeps == []
+@pytest.mark.parametrize(("response", "error"), [
+    *[(body, "not an object") for body in (b"[]", b"null", b'"ok"')],
+    *[(HTTPError("https://example.invalid", code, "", {}, None), f"HTTP {code}")
+      for code in (401, 403, 404, 422, 429)],
+    (HTTPError("https://example.invalid", 503, "", {"Retry-After": "60"}, None), "Retry-After"),
+    (ssl.SSLCertVerificationError(1, "certificate verify failed"), "certificate"),
+    (URLError(ssl.SSLCertVerificationError(1, "certificate verify failed")), "certificate"),
+    (json.dumps(release_payload(tag="v0.3.9")).encode(), "Release tag"),
+])
+def test_release_lookup_stops_on_terminal_failures(monkeypatch, response, error):
+    lookup, sleeps = lookups(monkeypatch, response)
+    with pytest.raises(guard.ReleaseGuardError, match=error):
+        guard.verify_live_release("owner/repo", "v0.3.8", None, None, retries=3)
+    assert lookup.call_count == 1 and not sleeps
 
 
 def test_live_release_fails_closed_after_transport_retries(monkeypatch):
-    attempts = 0
-    sleeps = []
-
-    def fake_urlopen(request, timeout):
-        nonlocal attempts
-        attempts += 1
-        raise http.client.RemoteDisconnected("closed")
-
-    monkeypatch.setattr(guard, "urlopen", fake_urlopen)
-    monkeypatch.setattr(guard.time, "sleep", sleeps.append)
+    lookup, sleeps = lookups(monkeypatch, TimeoutError("timeout"), http.client.RemoteDisconnected("closed"))
     with pytest.raises(guard.ReleaseGuardError, match="RemoteDisconnected"):
-        guard.verify_live_release(
-            "owner/repo", "v0.3.8", None, None, retries=2
-        )
-    assert attempts == 2
-    assert sleeps == [5]
+        guard.verify_live_release("owner/repo", "v0.3.8", None, None, retries=2)
+    assert lookup.call_count == 2 and sleeps == [5]
 
 
 def test_live_release_requires_at_least_one_attempt():
@@ -588,11 +384,7 @@ def test_live_release_requires_at_least_one_attempt():
 
 
 def test_release_identity_and_draft_state_must_match():
-    payload = {
-        "tag_name": "v0.3.8",
-        "draft": False,
-        "assets": [{"name": name} for name in guard.expected_assets("0.3.8")],
-    }
+    payload = release_payload()
     with pytest.raises(guard.ReleaseGuardError, match="draft state"):
         guard.verify_release_payload(
             payload,

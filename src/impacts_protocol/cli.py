@@ -182,6 +182,8 @@ def main(argv: list[str] | None = None) -> int:
                 "external_references_not_verified": report.external_references_not_verified,
                 "valid": report.valid,
                 "workspace_judged": report.workspace_judged,
+                "protocol_citations_checked": report.protocol_citations_checked,
+                "plans": list(report.plans),
                 "root": args.path,
             }
         )
@@ -194,6 +196,9 @@ def main(argv: list[str] | None = None) -> int:
           f"{counts['versuch']} Versuche judged; {report.not_judged_counts['vorgang']} Vorgänge not judged; "
           f"{report.not_judged_counts['definition_tree']} definition trees outside hauptprozesse/"
           + ("" if report.workspace_judged else "; workspace not judged"))
+    if args.protocol_source:
+        checked = report.protocol_citations_checked
+        print(f"Protocol citations checked: {checked if checked is not None else 'not checked'}")
     for item in report.not_judged:
         print(item.message)
     if report.external_references_not_verified:

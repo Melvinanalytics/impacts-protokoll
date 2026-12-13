@@ -6,7 +6,6 @@ inside their consuming functions; generic Markdown grammar and arbitrary values
 """
 import ast
 from collections import defaultdict
-import json
 from pathlib import Path
 import re
 
@@ -56,11 +55,9 @@ def inventory():
         (COLD, '_hauptprozess_call', ['Aufruf-ID', 'Capability-Pfad', 'Capability-Revision', 'Operation']),
         (COLD, '_hauptprozess_source', ['Quell-Eingabe', 'Herkunft', 'Ursprung', 'Stand', 'Erforderliche Kontrolle']),
         (COLD, '_check_loop_bounds', ['Loop bound']),
-        (COLD, '_hauptprozess_handoff', ['Bei Route']),
         (COLD, '_execute_capability', ['Operation']),
         (COLD, 'walk', ['Befund: fehlt']),
         ('06_evaluations/cold-walk/beispiel/capabilities/vollstaendigkeitsgrad/run.py', 'calculate', ['Pflichtfelder']),
-        ('06_evaluations/offer-walk/run.py', 'bound_inputs', ['Bei Route']),
     ]
     for path, function, names in groups:
         # Find literal labels even when their spelling is embedded in a regex.
@@ -70,20 +67,21 @@ def inventory():
         for name in names:
             assert name in source, (path, function, name)
         add(names, path, function)
+    # Handoff route mapping is parsed via shared reference_files.parse_handoff_mappings.
+    import sys
+    sys.path.insert(0, str(ROOT / '06_evaluations'))
+    from reference_files import HandoffMapping, parse_handoff_mappings
+    parsed = parse_handoff_mappings('Bei Route `bestanden`: `output/a.md -> arbeitsschritt:b:material/a.md`.')
+    assert parsed == [HandoffMapping('bestanden', 'output/a.md', 'b', 'material/a.md')]
+    add(['Bei Route'], COLD, '_hauptprozess_handoff')
+    add(['Bei Route'], '06_evaluations/offer-walk/run.py', 'bound_inputs')
     # Router sections and the table-contract marker are module-level constants of topology.py.
     from impacts_protocol import topology
     assert topology.SECTIONS == (("Overview", "Übersicht"), ("What to load", "Was laden"))
     add([label for pair in topology.SECTIONS for label in pair], 'src/impacts_protocol/topology.py', '_check_sections')
     assert 'impacts:table-contract' in topology.CONTRACT.pattern
     add(['impacts:table-contract'], 'src/impacts_protocol/topology.py', '_check_table_contracts')
-    # The working-language setting is a module-level pattern read by working_language().
-    from impacts_protocol import view as view_package
-    assert view_package.SETTING.pattern.startswith('^Working language: ')
-    assert 'SETTING' in ast.get_source_segment((ROOT / 'src/impacts_protocol/view/__init__.py').read_text(), next(n for n in ast.walk(ast.parse((ROOT / 'src/impacts_protocol/view/__init__.py').read_text())) if isinstance(n, ast.FunctionDef) and n.name == 'working_language'))
     add(['Working language:'], 'src/impacts_protocol/view/__init__.py', 'working_language')
-    from impacts_protocol.view import selection as view_selection
-    assert view_selection.VIEW_LINE.pattern.startswith('^View:')
-    assert 'VIEW_LINE' in ast.get_source_segment((ROOT / 'src/impacts_protocol/view/selection.py').read_text(), next(n for n in ast.walk(ast.parse((ROOT / 'src/impacts_protocol/view/selection.py').read_text())) if isinstance(n, ast.FunctionDef) and n.name == 'declared_views'))
     add(['View:'], 'src/impacts_protocol/view/selection.py', 'declared_views')
     # The page also recognizes source headings/executors and optional capture metadata.
     page_path = 'src/impacts_protocol/view/page.html'
@@ -113,12 +111,56 @@ def spellings():
     names += list(literal(COLD, 'recognized', '_fields'))
     return {name.casefold(): name for name in names}
 
+def test_workspace_labels_drive_their_readers_only_outside_examples(tmp_path):
+    from impacts_protocol.view import working_language
+    from impacts_protocol.view.selection import declared_views
+
+    (tmp_path / 'CONTEXT.md').write_text(
+        '---\ntype: workspace\n---\n'
+        '```md\nWorking language: en\nView: ignored\n```\n'
+        'working language: en\nview: ignored\n'
+        'Working language: de\nView: model.md | Übersicht\nView: extra.md\n',
+        encoding='utf-8',
+    )
+    assert working_language(tmp_path) == 'de'
+    assert declared_views(tmp_path) == [('model.md', 'Übersicht'), ('extra.md', None)]
+
+
+def test_handoff_label_drives_both_walk_readers_only_outside_comments_and_code():
+    import sys
+    import pytest
+
+    sys.path.insert(0, str(ROOT / '06_evaluations'))
+    from reference_files import HandoffMapping, parse_handoff_mappings
+
+    sample = (
+        'Bei Route `fehlerhaft` endet der Vorgang ohne Übergabe.\n'
+        'Hinweis zu Route `bestanden` in Prosa.\n'
+        '<!--\nBei Route `fehlerhaft`: `output/x.md -> arbeitsschritt:y:material/x.md`.\n-->\n'
+        '```markdown\nBei Route `fehlerhaft`: `output/x.md -> arbeitsschritt:y:material/x.md`.\n```\n'
+        '    Bei Route `fehlerhaft`: `output/x.md -> arbeitsschritt:y:material/x.md`.\n'
+        'Bei Route `bestanden`: `output/angebot.md -> arbeitsschritt:freigeben:material/angebot.md`.\n'
+    )
+    assert parse_handoff_mappings(sample) == [
+        HandoffMapping('bestanden', 'output/angebot.md', 'freigeben', 'material/angebot.md')
+    ]
+    for malformed in (
+        'Route `bestanden`: `output/a.md -> arbeitsschritt:b:material/a.md`.',
+        'Example: Bei Route `bestanden`: `output/a.md -> arbeitsschritt:b:material/a.md`.',
+        'Bei Route `bestanden`: `output/a.md -> arbeitsschritt:b:material/a.md`',
+        'Bei Route `bestanden`: `output/a.md -> arbeitsschritt:b/input/a.md`.',
+    ):
+        with pytest.raises(ValueError, match='malformed handoff mapping'):
+            parse_handoff_mappings(malformed)
+
+
 def test_every_parsed_label_has_exactly_one_table_entry_and_no_entry_is_unread():
     text = (ROOT / '02_protocol/impacts-architect/references/parser-labels.md').read_text()
     table = text.split('### Parser-consumed labels\n', 1)[1].split('\n## ', 1)[0]
     rows = re.findall(r'^\| ([^|]+) \| ([^|]+) \| ([^|]+) \| (.*?) \|$', table, re.M)
     assert len(rows) == len({meaning for meaning, _, _, _ in rows}), 'duplicate meanings'
     actual = {}
+    exact = spellings()
     for _, english, german, readers in rows:
         for language, cell in [('EN', english), ('DE', german)]:
             if readers.startswith('EN: '):
@@ -128,6 +170,6 @@ def test_every_parsed_label_has_exactly_one_table_entry_and_no_entry_is_unread()
                 refs = readers
             for label in re.findall(r'`([^`]+)`', cell):
                 assert label.casefold() not in actual, 'duplicate labels'
-                assert label == spellings().get(label.casefold(), label.casefold())
+                assert label == exact.get(label.casefold(), label.casefold())
                 actual[label.casefold()] = set(re.findall(r'`([^`]+:[^`]+)`', refs))
     assert actual == inventory()

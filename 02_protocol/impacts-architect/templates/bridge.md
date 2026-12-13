@@ -1,47 +1,32 @@
-# Reality and Leistungsstückliste bridge: <offering or result name>
+# Reality and Leistungsstückliste bridge: <result>
 
-Compact one-page analysis for `analyse/` before a stable process exists; for a deep capture of running multi-step work, use [ist-prozess.md](ist-prozess.md). It connects what the recipient receives (`Leistungsstückliste`, see `02_protocol/impacts-method.md#leistungsstückliste`) with backward-derived prerequisites and observed company reality (`A#`), before deciding what to delete, merge, keep as a job section in its owning file or build as a `hauptprozesse/` Pipeline. Mark every claim `verified`, `reported`, `hypothesis` or `open` with its source.
+Use this optional page when the result or its prerequisites are unclear. Keep it with the evidence it explains. For a known job, write the instruction directly. For a detailed account of current work, use [ist-prozess.md](ist-prozess.md).
+
+Keep a source and one label with each claim (`verified`, `reported`, `hypothesis`, `open`). Remove unused examples.
 
 ## 1. Result boundary
 
-- **Unit:** `<subject> | <who owes whom> | <Auslöser event> | <ends, negative ones included>`
-- **Commercial boundary:** `<Offering | Demand | Delivery | Supply or capacity>` (`02_protocol/impacts-architect/references/zuschnitt.md#commercial-boundary-cut`)
-- **Acceptance (`abnahme`):** `<observable conditions under which the recipient accepts the result>`
-- **Guardrail:** `<what must not be harmed: confidentiality, workspace separation, release gate, workload>`
+- Who owes whom what, from which event, with which possible ends?
+- What does the recipient check, and what must remain protected?
+- For commercial work, which part concerns the offering, demand, delivery or supply?
 
-## 2. Leistungsstückliste (what the recipient receives)
+## 2. Leistungsstückliste
 
-`C#` is a component, `J#` a joint between components.
+Trace each component (`C#`) and joint (`J#`) back to the work and source it needs. Keep case values in the case. Link shared rules at their source. See `02_protocol/impacts-method.md#leistungsstückliste`.
 
-| ID | Element | Acceptance / check | Evidence |
-|---|---|---|---|
-| C1 | `<deliverable part or frame>` | `<observable check>` | `reported` |
-| C2 | `<deliverable part>` | `<observable check>` | `hypothesis` |
-| J1 | `<C1 <-> C2: required consistency, shared number or transition>` | `<observable joint check>` | `open` |
+| ID | Delivered part or relationship | Standing rule or choice | Case input, owner and source | Work and check | Evidence |
+|---|---|---|---|---|---|
+| C1 | `<part>` | `<applicable standard>` | `<source revision and access>` | `<operation and check>` | `open` |
+| C2 | `<part>` | `<preference and scope>` | `<request or decision>` | `<permitted variation and check>` | `open` |
+| J1 | `<what must agree across C1 and C2>` | `<rule>` | `<shared fact or missing decision>` | `<comparison and consequence>` | `open` |
 
-## 3. Backward prerequisite trace
+For each gap, name the affected use and what would unblock it. Which independent work can continue?
 
-Trace each `C#` and `J#` backwards to its source, rule, resource or decision.
+## 3. Current work and proposed change
 
-| Target | Required prerequisite | Home & workspace (Foundation / Provider record / Customer record / Decision) | Owner & access | Evidence |
+| Activity | Serves | Observation, source and label | Proposed change and alternative explanation | Destination |
 |---|---|---|---|---|
-| C1 | `<needed fact, calculation or blank>` | `<path, workspace or external system>` | `<owner; accessible or gap>` | `open` |
-| J1 | `<rule reconciling C1 and C2>` | `<path or rule owner>` | `<owner>` | `open` |
+| A1 | C1 | `<work, wait or rework>` | `<what to keep or change and why>` | `<job section or process>` |
+| A2 | `<none known>` | `<possible duplicate>` | `<check consumers and duties before removal>` | `open` |
 
-## 4. Company reality overlay
-
-Map observed activities (`A#`), waits and friction onto `C#`, `J#` and guardrails. An activity that serves none of them is a `Minimize` candidate.
-
-| Activity | Observed work | Serves (`C#` / `J#` / guardrail / none) | Friction, bottleneck & counter-explanation | Evidence |
-|---|---|---|---|---|
-| A1 | `<what happens today>` | `C1` | `<wait, rework, copy, search; and what else could explain it>` | `reported` |
-| A2 | `<what happens today>` | `none` | `<duplicate check or channel copy; and what else could explain it>` | `hypothesis` |
-
-## 5. Minimize and home decision
-
-Target home is one of: `entfaellt`, a job section in the existing owning file (`grundlagen/...#<section>`), `hauptprozesse/<slug>/`, `grundlagen/`, `records/`, or `open`.
-
-| Item | Proposed move | Target home | Why (and open question) |
-|---|---|---|---|
-| A2 | `entfaellt` | `entfaellt` | `<serves no C#, J# or guardrail>` |
-| A1 | Keep as one recurring job | `<owning file>#<job section>` | `<recurs in one pass; no multi-step state>` |
+Use `02_protocol/impacts-method.md#minimize` to test proposed cuts. Record an authorized removal as `entfaellt`. A repeatable result can start as an ordinary Pipeline. Draft the instruction directly in its chosen home.

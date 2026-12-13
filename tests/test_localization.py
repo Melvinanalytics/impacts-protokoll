@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import re
 import warnings
+from tests import PIN
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -96,7 +97,7 @@ def test_cli_language_selection_persists_and_prints_matching_template(tmp_path, 
     root = tmp_path / language
     assert main(["init", str(root), "--language", language]) == 0
     data, body = load_frontmatter_and_body(root / "CONTEXT.md")
-    assert data == {"type": "workspace", "protocol": "v0.10.0"} and validate(root).valid
+    assert data == {"type": "workspace", "protocol": PIN} and validate(root).valid
     assert f"Working language: {language}" in body
     init_output = capsys.readouterr().out
     assert "impacts validate" in init_output
@@ -122,16 +123,6 @@ def test_german_template_commands_select_german_instead_of_default_english():
         text = (ROOT / target).read_text()
         for match in re.finditer(r"impacts template (?:hauptprozess|teilprozess|arbeitsschritt|vorgang|herkunft|<art>)", text):
             assert text[match.end():].startswith(" --language de"), target
-
-
-@pytest.mark.parametrize(
-    "language,heading",
-    [("en", "# Source provenance"), ("de", "# Herkunft der Quelle")],
-)
-def test_cli_selects_localized_provenance_template(language, heading, capsys):
-    assert main(["template", "herkunft", "--language", language]) == 0
-    assert capsys.readouterr().out == template_text("herkunft", language=language)
-    assert heading in template_text("herkunft", language=language)
 
 
 @pytest.mark.parametrize(

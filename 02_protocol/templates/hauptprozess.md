@@ -26,7 +26,7 @@ Recipient, participants, dependencies and result boundaries. Include market, dem
 
 ## Value flow
 
-Valued result and recipient; customer, payer and external parties only where relevant. Link each required condition, with who imposes it and its basis, to its producing job, prerequisites and acceptance evidence. For retained coordination, link the dependency it manages. Link the analysis file for its evidence. Given a product/service, distinguish its promised or agreed scope from this process's result and actual fulfillment. Reference existing definitions and records; mark unresolved dependencies as `open` with their next action and use restriction.
+Valued result and recipient; customer, payer and external parties only where relevant. Link each required condition, with who imposes it and its basis, to its producing job, prerequisites and acceptance evidence. For retained coordination, link the dependency it manages. Link its evidence at the source. Given a product/service, distinguish its promised or agreed scope from this process's result and actual fulfillment. Reference existing definitions and records; mark unresolved dependencies as `open` with their next action and use restriction.
 
 ## Objective and guardrails
 

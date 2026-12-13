@@ -5,6 +5,7 @@ import yaml
 
 from impacts_protocol import init_workspace, file_references as raw_references, validate
 from impacts_protocol.io import load_frontmatter, load_frontmatter_and_body
+from tests import PIN
 
 
 def git(root: Path, *args: str) -> str:
@@ -192,7 +193,7 @@ def write_vorgang(root: Path, name: str, revision: str, entries: list[dict]) -> 
     write_context(
         vorgang / "CONTEXT.md",
         {
-            "type": "vorgang", "protocol": "v0.10.0",
+            "type": "vorgang", "protocol": PIN,
             "id": f"vorgang:{name}",
             "hauptprozess_revision": f"git-tree:{revision}",
             "laufpfad": entries,

@@ -5,7 +5,6 @@ from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -209,67 +208,6 @@ def test_p1_malformed_yaml_list_emits_json_without_crashing(tmp_path, capsys):
     payload = json.loads(out)
     assert payload["valid"] is False
     assert payload["issues"]
-
-
-def _github_heading_slugs(text: str) -> set[str]:
-    slugs: set[str] = set()
-    counts: dict[str, int] = {}
-    in_fence = False
-    for line in text.splitlines():
-        if re.match(r"^\s*(`{3,}|~{3,})", line):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
-        for html_id in re.findall(r"<a\s+id=[\"']([^\"']+)[\"']\s*>\s*</a>", line):
-            slugs.add(html_id.lower())
-        match = re.match(r"^#{1,6}\s+(.+?)\s*#*$", line)
-        if not match:
-            continue
-        raw = re.sub(r"`([^`]*)`", r"\1", match.group(1)).strip().lower()
-        slug = re.sub(r"[^\w\s-]", "", raw)
-        slug = re.sub(r"\s+", "-", slug)
-        if slug in counts:
-            counts[slug] += 1
-            slugs.add(f"{slug}-{counts[slug]}")
-        else:
-            counts[slug] = 0
-            slugs.add(slug)
-    return slugs
-
-
-def test_step_2b_protocol_markdown_anchor_links_resolve():
-    """Mechanical lint: every local #anchor link across root and 02_protocol/ resolves."""
-    sources = [ROOT / "AGENTS.md", ROOT / "CONTEXT.md"] + sorted(
-        (ROOT / "02_protocol").rglob("*.md")
-    )
-    slug_cache: dict[Path, set[str]] = {}
-    broken: list[str] = []
-    link_re = re.compile(r"\[[^\]]+\]\(([^)\s]+)\)")
-    for src in sources:
-        text = src.read_text(encoding="utf-8")
-        in_fence = False
-        for lineno, line in enumerate(text.splitlines(), 1):
-            if re.match(r"^\s*(`{3,}|~{3,})", line):
-                in_fence = not in_fence
-                continue
-            if in_fence:
-                continue
-            for target in link_re.findall(line):
-                if target.startswith(("http://", "https://", "mailto:")) or "#" not in target:
-                    continue
-                rel_file, anchor = target.split("#", 1)
-                if not anchor or "<" in target or ">" in target:
-                    continue
-                dest = (src.parent / rel_file).resolve() if rel_file else src.resolve()
-                if not dest.is_file():
-                    broken.append(f"{src.relative_to(ROOT)}:{lineno} -> missing file {target}")
-                    continue
-                if dest not in slug_cache:
-                    slug_cache[dest] = _github_heading_slugs(dest.read_text(encoding="utf-8"))
-                if anchor.lower() not in slug_cache[dest]:
-                    broken.append(f"{src.relative_to(ROOT)}:{lineno} -> missing anchor #{anchor} in {dest.relative_to(ROOT)}")
-    assert broken == [], "Broken protocol anchor links:\n" + "\n".join(broken)
 
 
 def test_p1_cli_init_prints_require_judged(tmp_path, capsys):

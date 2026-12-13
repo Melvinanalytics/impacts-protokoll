@@ -1,6 +1,6 @@
 ---
 type: workspace
-protocol: v0.10.0
+protocol: v0.11.0
 ---
 
 # Synthetic conformance workspace: topology-missing

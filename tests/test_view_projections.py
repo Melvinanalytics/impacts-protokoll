@@ -101,7 +101,7 @@ def test_funnel_counts_record_addresses_not_runs_or_execution(tmp_path):
     ended['subject']['stage'] = 'awarded'
     assert project.funnel({'first': model, 'same': ended})[0]['stage'] == 'open'
     record.write_text('Stage: submitted\nStage: awarded\n')
-    assert selection.subject_record(path, root)['stage'] == 'open'
+    assert selection.single_vorgang(path)['subject']['stage'] == 'open'
 
 
 def test_overview_renders_views_and_gate_none_is_schema_impossible(tmp_path):

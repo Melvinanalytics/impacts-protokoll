@@ -4,6 +4,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 import pytest
 from referencing import Registry, Resource
+from tests import PIN
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,7 +111,7 @@ def test_workstep_paths_must_be_normalized_and_stay_in_their_surface():
 
 def test_vorgang_uses_only_revision_and_laufpfad_for_process_state():
     document = {
-        "type": "vorgang", "protocol": "v0.10.0",
+        "type": "vorgang", "protocol": PIN,
         "id": "vorgang:video-001",
         "hauptprozess_revision": "git-tree:" + "a" * 40,
         "laufpfad": [
@@ -142,7 +143,7 @@ def test_vorgang_uses_only_revision_and_laufpfad_for_process_state():
 def test_freigabe_at_requires_declared_lexical_shape(at, expected):
     """Calendar validity is the validator's job; the schema owns the lexical shape."""
     document = {
-        "type": "vorgang", "protocol": "v0.10.0",
+        "type": "vorgang", "protocol": PIN,
         "id": "vorgang:x",
         "hauptprozess_revision": "git-tree:" + "a" * 40,
         "laufpfad": [{

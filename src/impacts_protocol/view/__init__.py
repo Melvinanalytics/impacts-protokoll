@@ -110,6 +110,14 @@ def _build_pages(source: Path, chosen: str) -> tuple[dict[str, dict], Path, bool
     return pages, protected, False
 
 
+def _emit_not_judged(pages: dict[str, dict]) -> None:
+    overview = pages.get("index.html")
+    if isinstance(overview, dict) and overview.get("workspace_judged") is False:
+        info = overview.get("not_judged") or {}
+        message = info.get("message") or "workspace not judged under this protocol release"
+        print(f"index.html: {message}", file=sys.stderr)
+
+
 def run_json_stdout(source: Path, *, language: str | None = None) -> int:
     source = source.resolve()
     chosen = choose_language(source, language)
@@ -117,6 +125,7 @@ def run_json_stdout(source: Path, *, language: str | None = None) -> int:
     pages = {name: {**model, "language": chosen} for name, model in pages.items()}
     payload = pages if is_workspace else pages["index.html"]
     print(json.dumps(payload, ensure_ascii=False, default=str))
+    _emit_not_judged(pages)
     problems = [(name, issue) for name, model in pages.items() for issue in model["issues"]]
     for name, issue in problems:
         print(f"{name}: {issue['path']}: {issue['code']}: {issue['message']}", file=sys.stderr)
@@ -129,6 +138,7 @@ def run(source: Path, out: Path, *, write_json: bool = False, language: str | No
     pages, protected, _ = _build_pages(source, chosen)
     pages = {name: {**model, "language": chosen} for name, model in pages.items()}
     write_site(out, protected, pages, write_json)
+    _emit_not_judged(pages)
     problems = [(name, issue) for name, model in pages.items() for issue in model["issues"]]
     for name, issue in problems:
         print(f"{name}: {issue['path']}: {issue['code']}: {issue['message']}", file=sys.stderr)

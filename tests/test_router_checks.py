@@ -368,14 +368,14 @@ def test_sections_match_across_unicode_normal_forms(tmp_path):
 def test_one_blocking_rule_for_validator_and_viewer():
     from impacts_protocol.model import Issue
     from impacts_protocol.topology import blocks_vorgaenge
-    assert blocks_vorgaenge(Issue("topology.shape", "ablauf/erster", "x"))
+    assert blocks_vorgaenge(Issue("format.yaml", "CONTEXT.md", "x"))
+    assert blocks_vorgaenge(Issue("structure.level", "vorgaenge", "x"))
+    assert not blocks_vorgaenge(Issue("topology.shape", "ablauf/erster", "x"))
     assert not blocks_vorgaenge(Issue("topology.link_missing", "stray.md", "x"))
     assert not blocks_vorgaenge(Issue("topology.router_size", "CONTEXT.md", "x"))
     assert not blocks_vorgaenge(Issue("structure.level", "hauptprozesse/video", "x"))
     assert not blocks_vorgaenge(Issue("binding.revision", "vorgaenge/a/CONTEXT.md", "x"))
 
-
-# Second review round
 
 def test_comment_opener_in_inline_code_does_not_hide_the_contract_table(tmp_path):
     root = workspace(tmp_path)
@@ -613,3 +613,53 @@ def test_readme_among_instance_folders_is_not_an_entry(tmp_path):
     (root / "records" / "README.md").write_text("# About these records\n")
     (root / "records" / "CONTEXT.md").write_text(f"# Records\n\n{SECTIONS}\n\n[one/](one/)\n[two/](two/)\n")
     assert validate(root).valid
+
+
+def test_visible_markdown_hides_indented_code_after_heading_and_hr_and_html_raw_blocks():
+    from impacts_protocol.topology import _links
+
+    assert _links("# Site\n    [Accept](01-accept.md)\n") == []
+    assert _links("---\n    [Accept](01-accept.md)\n") == []
+    assert _links("<pre>\n[Accept](01-accept.md)\n</pre>\n") == []
+    assert _links('<pre\nclass="example">\n[Accept](01-accept.md)\n</pre>\n') == []
+    assert _links("<code>\n[Accept](01-accept.md)\n</code>\n") == []
+    assert _links("<textarea>\n[Accept](01-accept.md)\n</textarea>\n") == []
+    assert _links("- Item 1\n\n    [Broken](does-not-exist.md)\n") == ["does-not-exist.md"]
+
+
+@pytest.mark.parametrize("router_body", [
+    "# Site\n    [Accept](01-accept.md)\n",
+    "# Site\n\n<pre>\n[Accept](01-accept.md)\n</pre>\n",
+], ids=["indented-code-after-heading", "html-pre-block"])
+def test_hidden_pipeline_step_link_does_not_satisfy_pipeline_router(tmp_path, router_body):
+    root = tmp_path / "ws"
+    (root / "delivery" / "site").mkdir(parents=True)
+    (root / "CONTEXT.md").write_text(
+        "---\ntype: workspace\nprotocol: v0.11.0\n---\n# Root\n\n"
+        "Form: delivery/ Pipeline per handoff\n[Delivery](delivery/CONTEXT.md)\n",
+        encoding="utf-8",
+    )
+    (root / "delivery" / "CONTEXT.md").write_text("# Delivery\n\n[Site](site/CONTEXT.md)\n", encoding="utf-8")
+    (root / "delivery" / "site" / "CONTEXT.md").write_text(
+        "---\ntype: pipeline\n---\n" + router_body, encoding="utf-8"
+    )
+    (root / "delivery" / "site" / "01-accept.md").write_text(
+        "---\nowner: human:lead\nphase: accept\ndepends_on: []\ncheck: manual\n---\n# Accept\n\nReal body.\n",
+        encoding="utf-8",
+    )
+    report = validate(root)
+    assert not report.valid and not report.plans
+    assert any(i.code == "topology.link_missing" for i in report.issues)
+
+
+def test_broken_link_in_four_space_list_continuation_is_reported(tmp_path):
+    root = tmp_path / "ws"
+    root.mkdir()
+    (root / "CONTEXT.md").write_text(
+        "---\ntype: workspace\nprotocol: v0.11.0\n---\n# Root\n\n"
+        "- Primary guide\n\n    See [Missing](totally-broken.md) for details.\n",
+        encoding="utf-8",
+    )
+    report = validate(root)
+    assert not report.valid
+    assert any(i.code == "topology.link_broken" and "totally-broken.md" in i.message for i in report.issues)

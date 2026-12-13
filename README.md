@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="#version-and-entry-points"><img alt="Edition v0.10.0 Open Beta" src="https://img.shields.io/badge/Edition-v0.10.0_Open_Beta-141413?style=flat-square"></a>
+  <a href="#version-and-entry-points"><img alt="Edition v0.11.0 Open Beta" src="https://img.shields.io/badge/Edition-v0.11.0_Open_Beta-141413?style=flat-square"></a>
   <a href="LICENSE"><img alt="Apache-2.0 License" src="https://img.shields.io/badge/License-Apache--2.0-1e6628?style=flat-square"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-263a96?style=flat-square">
   <img alt="Plain Files + Optional Git" src="https://img.shields.io/badge/Runtime-Plain_Files_%2B_Optional_Git-7a5b10?style=flat-square">
@@ -27,21 +27,17 @@
 
 ---
 
-## Try it in 60 seconds (no install)
+## Try it without installing anything
 
-1. Put 1 to 3 approved or sample business files (for example a price sheet, service sheet or sample inquiry) into one folder.
-2. Open that folder in **Claude, ChatGPT, Gemini, Codex, Cursor or Langdock** and paste the single starter prompt from [FIRST-WIN.md](FIRST-WIN.md).
-3. Close the chat, open **another authorized AI tool** on the exact same folder, and run the fresh-session check: standing rules, linked sources, active holds and open questions carry over cleanly in plain Markdown.
-
-**Built for international teams, native German ready:** English owns the protocol, docs and starter guide; German (`Working language: de`, `--language de`) ships as a first-class localized mirror with SHA-256-verified templates ([language contract](02_protocol/language.md)). In optional Core mode, a small fixed set of canonical machine tokens (`Hauptprozess`, `Vorgang`, `Leistung`) stays uniform across languages so tooling never splits by locale.
-
----
+1. Put a few approved or synthetic files in a folder.
+2. Open it in any authorized AI tool (such as Claude, Codex, Antigravity, Cursor or Langdock) and use [the starter prompt](FIRST-WIN.md) — zero install, no vendor or chat-session lock-in.
+3. Start a fresh session in the same or another tool. Follow the links to the sources, identify what remains open and check which actions are on hold.
 
 ## Why IMPACTS
 
-Most teams using Claude, ChatGPT, Gemini or Codex keep their business context trapped inside chat sessions: switch tools or open a fresh thread, and you re-explain how your business works from scratch. IMPACTS replaces session lock-in with a **portable plain-file business context layer** that starts with one prompt and zero installation — no Git, Python, database or workflow platform required.
+A colleague — or another AI tool — can open the same files tomorrow, check a claim and find the next decision. Keep each rule at its source, changing facts with their subject, and evidence with the work. The [Invisible Architect](02_protocol/impacts-architect/SKILL.md#invisible-architect-plain-language-surface) shapes that folder in everyday language while keeping forms, links and boundaries clean underneath.
 
-**Complexity stays inside the agent, not on the user.** Under the [Invisible Architect](02_protocol/impacts-architect/SKILL.md#invisible-architect-plain-language-surface) contract, the AI assistant interviews you in everyday language, designs work backwards from the target result, removes unneeded steps, structures your folder silently behind the scenes, and keeps linked sources, holds, calculations and human approvals explicit. When a workflow later earns stricter verification under [Tooling stop](02_protocol/impacts-architect/references/formwahl.md#tooling-stop), your business files stay intact: adding a 4-line header to root `CONTEXT.md` (plus `git init` for views or bound runs) promotes the same folder into IMPACTS's optional Core — binding [Vorgänge](02_protocol/ontology.md#protocol-vocabulary) *(tracked runs)* to versioned definitions and declared inputs, with `init`, `template`, `validate`, `hash` and `view` in the Python CLI.
+German workspaces are first-class: `Working language: de` and `--language de` provide a native German mirror with SHA-256-verified templates and unchanged canonical machine tokens ([language.md](02_protocol/language.md)).
 
 <p align="center">
   <picture>
@@ -51,9 +47,7 @@ Most teams using Claude, ChatGPT, Gemini or Codex keep their business context tr
   </picture>
 </p>
 
-**IMPACTS bridges business clarity and the cost-to-outcome frontier.** On the business side, plain-language discovery, ontology and market topology turn tacit operations into clean domain objects and explicit obligations. On the AI side, the workspace works like Unix: plain files in and out, composable folders, retained check cases and [difficulty routing](02_protocol/impacts-architect/references/zuschnitt.md#difficulty-routing-cost-to-outcome-tiering). Explore with the strongest authorized model to uncover missing context, lock accepted outputs and corrections as check cases, then route each retained step to the cheapest reliable executor: **deterministic checks compute and verify, smaller or frontier models handle checkable language by difficulty, and people decide.**
-
-**Grounded in open plain-file foundations:** Folder-directed routing is inspired by [ICM (arXiv:2603.16021)](https://arxiv.org/abs/2603.16021) and typed directory bundles by [OKF v0.2](https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/main/SPEC.md); IMPACTS adds the business method, evidence binding, and human-gate harness on top of those principles.
+Folder routing draws on [ICM](https://arxiv.org/abs/2603.16021), typed bundles on [OKF v0.2](https://github.com/GoogleCloudPlatform/open-knowledge-format/blob/main/SPEC.md).
 
 Validation and execution follow the [Core boundary](02_protocol/ontology.md#enforcement-and-completion). IMPACTS does not authenticate people, grant permission or detect a coordinated rewrite of content and its recorded digest. A `human:<id>` value records attribution only.
 
@@ -61,9 +55,7 @@ Validation and execution follow the [Core boundary](02_protocol/ontology.md#enfo
 
 ## Seven Phases, Backwards from the Result
 
-Automation comes last by sequence, never by ambition: automating a step that should not exist only accelerates waste (Michael Hammer, *"Reengineering Work: Don't Automate, Obliterate"*, *Harvard Business Review*, 1990). IMPACTS starts at the target result (**Leistung**), traces its required components backwards, cuts unnecessary work in **Minimize**, and closes each remaining step's inputs, outputs, check and routes in **Perfect**. Only then does **Augment** match each retained contribution to the right executor: deterministic code for fixed rules and calculations, smaller or frontier models by task difficulty for checkable language, and people for accountable judgement and customer contact.
-
-Waiting to automate does not mean waiting to use AI. From phase one, an agent absorbs the folder mechanics, guides the interview in plain language, reads existing files, drafts the backward trace and surfaces candidates to cut, while people decide what stays. As context stabilizes and real cases accumulate, [Test](02_protocol/impacts-method.md#test) runs paired stratified checks so routine steps can move to smaller models or deterministic code without sacrificing outcome quality. Whenever the work does not earn Core binding or checks under [Tooling stop](02_protocol/impacts-architect/references/formwahl.md#tooling-stop), it stays in plain Markdown.
+Name a recipient and a result they can check. Trace what each part needs and remove any work that contributes nothing. Define the check before choosing who does it, then route work by difficulty: explore with a frontier model, lock check cases, and move routine steps to deterministic code or smaller models while humans decide. [Test](02_protocol/impacts-method.md#test) every change of executor against the same cases.
 
 <p align="center">
   <picture>
@@ -77,7 +69,14 @@ Waiting to automate does not mean waiting to use AI. From phase one, an agent ab
 
 ## Progressive Architecture: Plain Files First, Optional Core
 
-Start with plain linked Markdown folders and zero installation. Every populated top-level folder declares one ICM form in root `CONTEXT.md`. When Core binding is selected, process definitions freeze by Git tree OID, every attempt records per-file SHA-256 digests (`gelesen` and `geschrieben`), and `impacts view` compiles the workspace into read-only static HTML with zero server.
+Use the smallest form that answers the next question.
+
+| I need to… | Start here |
+|---|---|
+| Find a fact | Link the source from `CONTEXT.md`. |
+| Repeat a job | Write its inputs, work, result and check in [one instruction](02_protocol/impacts-architect/references/formwahl.md#ordinary-pipeline). |
+| See parallel contributions | Use a [dependency plan](02_protocol/binding.md#dependency-plans). `impacts view` shows owners by phase. |
+| Reconstruct a case | [Bind](02_protocol/binding.md#hauptprozess-tree-rules) its definition by Git tree and its inputs and outputs by file digest. |
 
 <p align="center">
   <picture>
@@ -114,6 +113,7 @@ stateDiagram-v2
 |---|---|
 | Build a portable context folder & first draft (1 prompt, no install) | [FIRST-WIN.md](FIRST-WIN.md) |
 | Pick a protocol authority or task route | [CONTEXT.md](CONTEXT.md) → [02_protocol/CONTEXT.md](02_protocol/CONTEXT.md#task-routes) |
+| Compare interacting design choices or test a specification change | [Morphological Oracle](02_protocol/morphological-oracle/SKILL.md) in the source checkout |
 | Set up, structure or fix a workspace (Invisible Architect) | [Architect skill](02_protocol/impacts-architect/SKILL.md) |
 | Inspect end-to-end synthetic runs | [offer walk](06_evaluations/offer-walk/CONTEXT.md) · [cold walk](06_evaluations/cold-walk/CONTEXT.md) |
 | Install or run the CLI (`init`, `template`, `validate`, `hash`, `view`) | [Optional technical use](#optional-technical-use) |
@@ -124,21 +124,24 @@ stateDiagram-v2
 
 The CLI requires Python 3.11+. Create a virtual environment (`python3 -m venv .venv && source .venv/bin/activate`), then install from one verified source:
 
-From the published immutable Release [v0.10.0](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.10.0), download the wheel, complete source archive and `SHA256SUMS` into one folder, verify every listed asset with `shasum -a 256 -c SHA256SUMS`, then run `python -m pip install ./impacts_protocol-0.10.0-py3-none-any.whl` (or extract the verified source archive and run `python -m pip install -e .`).
+From the published immutable Release [v0.11.0](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.11.0), download the wheel, complete source archive and `SHA256SUMS` into one folder, verify every listed asset with `shasum -a 256 -c SHA256SUMS`, then run `python -m pip install ./impacts_protocol-0.11.0-py3-none-any.whl` (or extract the verified source archive and run `python -m pip install -e .`).
+
+Try a fresh workspace from an empty directory. Add `--language de` to `init` for German. Validation works without Git. The view needs a Git root.
 
 ```bash
-impacts init ../impacts-demo             # add --language de for German
-impacts validate ../impacts-demo --json
-impacts validate ../impacts-demo --preview-pin --protocol-source .
-impacts template arbeitsschritt
-impacts hash ../impacts-demo/vorgaenge/example/check/001 input --json
-impacts view ../impacts-demo --out ../impacts-view --json
-impacts view ../impacts-demo/vorgaenge/example/CONTEXT.md --json-stdout
+impacts init demo
+impacts validate demo --json --require-judged
+git -C demo init -q
+impacts view demo --out preview --json
 ```
+
+Open `preview/index.html`. Use a new output directory after edits. For an existing workspace, [add the header in place](FIRST-WIN.md) and check [the pin and citations](02_protocol/binding.md#snapshot-and-provenance). For a real attempt, `impacts hash <attempt> <relative-path>` lists the file digests.
 
 `init` writes minimal Core workspace files (`.gitattributes`, `.gitignore`, `AGENTS.md`, `CONTEXT.md`, `hauptprozesse/`, `vorgaenge/`) and creates no Git repository. `impacts view` exports read-only static HTML (and optional `model.json`, or `--json-stdout` without writing files); it decides and changes nothing (see [Human view](02_protocol/impacts-method.md#human-view)). Stable Python interfaces are the CLI, `impacts view --json`, `impacts view --json-stdout`, `impacts_protocol.__all__`, `impacts_protocol.view.site_model(workspace, vorgaenge=...)` and `impacts_protocol.view.vorgang_model(path)`. [Tooling stop](02_protocol/impacts-architect/references/formwahl.md#tooling-stop) owns the ordinary-files and CLI boundary; [offer walk](06_evaluations/offer-walk/CONTEXT.md) and [cold walk](06_evaluations/cold-walk/CONTEXT.md) show end-to-end synthetic runs.
 
 ### CLI output and exit codes
+
+See [validation options](02_protocol/binding.md#snapshot-and-provenance) for pin preview, unjudged work and the `protocol_citations_checked` count.
 
 - `0`: operation or structural validation succeeded (valid `wartend` entries and pending gates return `0`).
 - `1`: validation or expected operation failed; issue codes live in [Validation issue codes](02_protocol/binding.md#validation-issue-codes). `impacts validate --require-judged` also exits 1 when the workspace pin names another release line, so nothing was checked ([pin rule](02_protocol/binding.md#snapshot-and-provenance)); commit gates pass it.
@@ -166,7 +169,7 @@ IMPACTS defines file contracts and authority boundaries; the configured harness 
 
 ## Version and entry points
 
-Edition v0.10.0 (Open Beta). Use the published immutable Release [v0.10.0 release](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.10.0) for new work. External adoption and independent-implementation gates remain open prior to v1.0; field feedback and adoption records are welcome under [External adoption and deployment gates](CONTRIBUTING.md#external-adoption-and-deployment-gates). Check `[project].version` in [pyproject.toml](pyproject.toml), `impacts --version` or `python -m pip show impacts-protocol`. Keep the complete source archive together: the wheel ships only the CLI, static viewer HTML, schemas and templates (including `impacts template herkunft` with nine fields, which is a template layout and not a universal line-count rule, and `impacts template ebene` for level routers); method, Architect, references and evaluations live in the complete source. A copied Architect folder is incomplete: it depends on parent protocol files and root guidance.
+Edition v0.11.0 (Open Beta). Use the published immutable Release [v0.11.0 release](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.11.0) for new work. External adoption and independent-implementation gates remain open prior to v1.0; field feedback and adoption records are welcome under [External adoption and deployment gates](CONTRIBUTING.md#external-adoption-and-deployment-gates). Check `[project].version` in [pyproject.toml](pyproject.toml), `impacts --version` or `python -m pip show impacts-protocol`. Keep the complete source archive together: the wheel ships only the CLI, static viewer HTML, schemas and templates (including `impacts template herkunft` with nine fields, which is a template layout and not a universal line-count rule, and `impacts template ebene` for level routers); method, Architect, references and evaluations live in the complete source. A copied Architect folder is incomplete: it depends on parent protocol files and root guidance.
 
 Record the actual protocol source, commit (`git rev-parse vX.Y.Z^{commit}` for a tagged release, or `git rev-parse HEAD` and `git status --short` for a branch checkout, or verified archive identity) and Architect entry in each workspace's root `CONTEXT.md`. English owns the protocol; German customer work uses `Working language: de` and German templates under [language.md](02_protocol/language.md).
 

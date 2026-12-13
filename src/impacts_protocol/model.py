@@ -71,6 +71,8 @@ class ValidationReport:
     held: tuple[dict, ...] = ()
     top_level_forms: dict[str, str] = field(default_factory=dict)
     preview_pin: bool = False
+    protocol_citations_checked: int | None = None
+    plans: tuple[dict, ...] = ()
 
     @property
     def not_judged_counts(self) -> dict[str, int]:
@@ -142,7 +144,7 @@ def derive_progress(entries: list[dict], steps: dict[str, dict], leistung: dict,
             if target in steps and target not in phases:
                 phases[target] = "possible"
     if superseded:
-        result.update(status="superseded", current=None, erreicht=False)
+        result.update(status="superseded", current=None, erreicht=None)
         for ref, phase in phases.items():
             if phase in {"current", "waiting", "next", "possible"}:
                 phases[ref] = "superseded"

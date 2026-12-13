@@ -1,6 +1,6 @@
 ---
 type: vorgang
-protocol: v0.10.0
+protocol: v0.11.0
 id: vorgang:prueffall-001
 hauptprozess_revision: git-tree:0000000000000000000000000000000000000000
 # vorgaenger: vorgaenge/prueffall-alt/CONTEXT.md
@@ -35,7 +35,7 @@ laufpfad:
       faellig: "2026-01-07T17:00:00+01:00"
 ---
 
-<!-- Translation source: 02_protocol/templates/vorgang.md; sha256: b76c4fd3f1fbe158db4a45e9a65b76db0f2d26312853c73970f2c291d0a6d995 -->
+<!-- Translation source: 02_protocol/templates/vorgang.md; sha256: 36e873183a79e9628f3e9d79792c0aae4c3213a2fd380c8138278659ed315617 -->
 
 # Prüffall 001
 

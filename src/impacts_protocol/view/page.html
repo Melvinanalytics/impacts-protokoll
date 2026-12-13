@@ -137,6 +137,11 @@ ul.list{list-style:none;padding-left:0}.list li{display:flex;gap:8px}.list .mark
 table.t{width:100%;border-collapse:collapse;font-size:14px}
 table.t th{text-align:left;font-size:13px;color:var(--muted);font-weight:600;padding:10px 12px;background:var(--soft);vertical-align:bottom}
 table.t td{padding:10px 12px;border-top:1px solid var(--hair);vertical-align:top}
+table.plan th,table.plan td{min-width:10rem;overflow-wrap:anywhere;vertical-align:top}
+table.plan th:first-child{position:sticky;left:0;min-width:7rem;max-width:10rem}
+table.plan tbody th{border-top:1px solid var(--hair)}
+table.plan summary{cursor:pointer;font-weight:600}
+table.plan details+details{margin-top:8px}
 tr.chosen td{background:var(--done-tint)}
 .tag{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;font-size:12px;font-weight:600;border-radius:999px;padding:1px 8px;margin:2px 6px 2px 0;border:1px solid var(--hair);color:var(--muted)}
 .issues{color:var(--open)}
@@ -232,6 +237,8 @@ tr.why>td{background:var(--soft)}
  table.rt tr{border-top:1px solid var(--hair);padding:8px 0}
  table.rt td{border:0;padding:4px 12px}
  table.rt td::before{content:attr(data-label);display:block;font-size:12px;color:var(--muted)}
+ table.plan th:first-child{position:static;display:block;max-width:none;border:0;padding:4px 12px;background:none;color:var(--ink)}
+ table.plan td:empty{display:none}
  table.nt td.c{text-align:left;width:auto}
  table.nt .mk{display:flex;flex-direction:row;align-items:flex-start;text-align:left;width:100%;padding:4px 0}
  table.nt .mk .w{display:none}
@@ -326,6 +333,7 @@ tr.why>td{background:var(--soft)}
 </head>
 <body>
 <script type="application/json" id="model">__MODEL__</script>
+<noscript><main class="page">__NOSCRIPT__</main></noscript>
 <div id="map-view" hidden>
  <header id="map-head"></header>
  <div class="wrap"><svg id="map" role="group"></svg></div>
@@ -417,6 +425,7 @@ const WORDS = {
     "superseded": "Abgelöst",
     "leistung_erreicht": "Leistung erreicht",
     "leistung_nicht_erreicht": "Leistung nicht erreicht",
+    "leistung_abgeloest": "Keine Leistungsaussage / Abgelöst",
     "leistung_offen": "Leistung: offen",
     "datenmodell": "Datenmodell",
     "datenmodell_sub": "Die Dateiarten dieser Protokollfassung, aus ihren Schemas gelesen. Die Zahl zählt angezeigte Dateien in diesem Arbeitsbereich.",
@@ -473,7 +482,7 @@ const WORDS = {
     "beleglabel_der_datei": "Beleglabel der Datei",
     "nicht_angegeben": "nicht angegeben",
     "ist_prozesse_aufnahmen_nicht_von_core": "Ist-Prozesse (Aufnahmen, nicht von Core geprüft)",
-    "aufnahmen_des_heutigen_ablaufs_aus_grundlagen": "Aufnahmen des heutigen Ablaufs aus analyse/. Quellmaterial, keine Leistung und kein Vorgang.",
+    "kontextkarten_quellmaterial": "Aufnahmen des heutigen Ablaufs aus den deklarierten Kontextkarten. Sie dienen als Quellmaterial.",
     "keine_datei_mit_type_ist_prozess": "Keine Datei mit type: ist-prozess.",
     "nicht_gelesen": "Nicht gelesen: ",
     "leistungen": "Leistungen",
@@ -481,6 +490,10 @@ const WORDS = {
     "nicht_angezeigt_3": "Nicht angezeigt: ",
     "nur_aus_vorgangen_bekannt": " nur aus Vorgängen bekannt",
     "workspace_meldungen": "Workspace-Meldungen",
+    "workspace_nicht_gepruft": "Workspace unter dieser Protokollfassung nicht geprüft",
+    "workspace_nicht_gepruft_sub": "Der Protokoll-Pin dieses Arbeitsbereichs passt nicht zur Fassung des Validators; Pläne, Topologie und Freigaberegeln wurden nicht ausgewertet.",
+    "protokoll_pin": "Pin: ",
+    "protokoll_fassung": "Validator/Ansicht: ",
     "validator_hinweise_blockieren_nicht": "Hinweise des Validators zur Navigation in dieser Definition; sie blockieren die Ansicht nicht.",
     "meldungen_des_validators_die_keiner_angezeigten": "Meldungen des Validators, die keiner angezeigten Auswahl gehören.",
     "nicht_zugeordnet": "Nicht zugeordnet",
@@ -653,6 +666,10 @@ const WORDS = {
     "due_list": "Fälligkeitsliste",
     "subject_funnel": "Stufen der Gegenstände",
     "step_queues": "Warteschlangen je Arbeitsschritt",
+    "plan_sub": "Plan nach Phase und Verantwortung. Schritte aufklappen, um Voraussetzungen und Prüfung zu lesen.",
+    "requires_all": "Benötigt alle",
+    "exception": "Ausnahme",
+    "plans": "Pläne",
     "funnel_scope": "Stage-Records unter records/ und verknüpfte Records; jede Adresse einmal. Keine allgemeine Stufenreihenfolge.",
     "due_scope": "Nächste Prüfzeiten wartender Vorgänge; Record-Fristen ohne deklarierte Lesekonvention bleiben offen. Eine entworfene, nicht versendete Anfrage bleibt aktiv und steht nur in der Warteschlange ihres Arbeitsschritts; eine leere Liste heißt nicht, dass nichts wartet.",
     "definition_chip": "Definition, kein Ausführungszustand",
@@ -792,6 +809,7 @@ const WORDS = {
     "superseded": "Superseded",
     "leistung_erreicht": "Process result achieved",
     "leistung_nicht_erreicht": "Process result not achieved",
+    "leistung_abgeloest": "No achievement claim / Superseded",
     "leistung_offen": "Process result: open",
     "datenmodell": "Data model",
     "datenmodell_sub": "The file kinds of this protocol version, read from its schemas. The count covers files shown in this workspace.",
@@ -848,7 +866,7 @@ const WORDS = {
     "beleglabel_der_datei": "File evidence label",
     "nicht_angegeben": "not stated",
     "ist_prozesse_aufnahmen_nicht_von_core": "Ist-Prozesse (captures, not checked by Core)",
-    "aufnahmen_des_heutigen_ablaufs_aus_grundlagen": "Captures of today's process from analyse/. Source material, not a process result or Vorgang.",
+    "kontextkarten_quellmaterial": "Declared Context Maps supply these captures of the current process as source material.",
     "keine_datei_mit_type_ist_prozess": "No file with type: ist-prozess.",
     "nicht_gelesen": "Not read: ",
     "leistungen": "Process results",
@@ -856,6 +874,10 @@ const WORDS = {
     "nicht_angezeigt_3": "Not shown: ",
     "nur_aus_vorgangen_bekannt": " known only from Vorgänge",
     "workspace_meldungen": "Workspace messages",
+    "workspace_nicht_gepruft": "Workspace not judged under this protocol release",
+    "workspace_nicht_gepruft_sub": "The workspace protocol pin does not match this validator release; plans, topology, and release rules were not evaluated.",
+    "protokoll_pin": "Pin: ",
+    "protokoll_fassung": "Validator/view: ",
     "validator_hinweise_blockieren_nicht": "Validator notes on navigation in this definition; they do not block this view.",
     "meldungen_des_validators_die_keiner_angezeigten": "Validator messages that do not belong to any selection shown.",
     "nicht_zugeordnet": "Unassigned",
@@ -1028,6 +1050,10 @@ const WORDS = {
     "due_list": "Due list",
     "subject_funnel": "Subject stages",
     "step_queues": "Queues per Arbeitsschritt",
+    "plan_sub": "Design by phase and owner. Expand a step to see its prerequisites and check.",
+    "requires_all": "Requires all",
+    "exception": "Exception",
+    "plans": "Plans",
     "funnel_scope": "Stage records under records/ and linked records; each address counted once. No universal stage order.",
     "due_scope": "Next check times of waiting Vorgänge; record deadlines without a declared reading convention remain open. A drafted, unsent request stays aktiv and appears only in its Arbeitsschritt queue; an empty list does not mean nothing is waiting.",
     "definition_chip": "Definition, no execution state",
@@ -1219,7 +1245,9 @@ const badge = key => { const [word, name, cls] = PHASE[key]; return h("span", {c
 // The Hauptprozess's stage of the current step or reached end; absent when it assigns no stages.
 const stagePill = st => st.stufe == null ? null : h("span", {class: "badge" + (st.stufe === "open" ? " b-open" : ""), text: W.stufe + (st.stufe === "open" ? W.offen : st.stufe)});
 // At a reached end: whether it achieves the Leistung, as the Hauptprozess lists it in leistung.erreicht.
-const leistungPill = st => st.erreicht == null ? null : st.erreicht === "open" ? h("span", {class: "badge b-open"}, icon("q", 14), W.leistung_offen)
+const leistungPill = st => st.kind === "superseded" && st.erreicht == null
+  ? h("span", {class: "badge b-past"}, icon("dash", 14), W.leistung_abgeloest)
+  : st.erreicht == null ? null : st.erreicht === "open" ? h("span", {class: "badge b-open"}, icon("q", 14), W.leistung_offen)
   : h("span", {class: "badge"}, icon(st.erreicht ? "check" : "dash", 14), st.erreicht ? W.leistung_erreicht : W.leistung_nicht_erreicht);
 const phaseIcon = (key, size = 16) => PHASE[key] && PHASE[key][1] ? icon(PHASE[key][1], size, {class: "ic " + (own(PHASE_COLOR, key) || "")}) : null;
 function showSource(title, content) {
@@ -1576,7 +1604,7 @@ function overviewPage() {
         h("td", {"data-label": W.beleglabel_der_datei}, x.evidence_status == null ? W.nicht_angegeben : evidence(x.evidence_status)));
     });
     return card(pad(no), W.ist_prozesse_aufnahmen_nicht_von_core,
-      W.aufnahmen_des_heutigen_ablaufs_aus_grundlagen, "analyse/",
+      W.kontextkarten_quellmaterial, "Context Map",
       [rows.length ? h("div", {class: "tablewrap"}, h("table", {class: "t rt"},
         h("thead", null, h("tr", null, [W.ist_prozess, W.analyse, W.beleglabel_der_datei].map(t => h("th", {text: t})))), h("tbody", null, rows)))
         : h("p", {text: W.keine_datei_mit_type_ist_prozess}),
@@ -1612,6 +1640,30 @@ function overviewPage() {
           ? [h("span", {class: "badge b-open"}, icon("q", 14), v.title), issuesBlock(v.issues)]
           : [link(v.page, v.title), h("span", {class: "tag", text: v.source_kind === "html" ? W.system_view_badge_html : W.system_view_badge_md}), h("small", null, h("code", {text: v.file}))]))), true);
   };
+  const plans = MODEL.plans || [];
+  const planCard = plan => {
+    const phases = [...new Set(plan.steps.map(step => step.phase))];
+    const owners = new Map();
+    for (const step of plan.steps) {
+      if (!owners.has(step.owner)) owners.set(step.owner, new Map());
+      const row = owners.get(step.owner);
+      if (!row.has(step.phase)) row.set(step.phase, []);
+      row.get(step.phase).push(h("details", null,
+        h("summary", {text: step.title}),
+        h("small", {text: step.source}),
+        step.depends_on.length ? h("p", null, W.requires_all + " · " + step.depends_on.join(", ")) : null,
+        h("p", null, W.prufung + " · " + step.check),
+        Object.entries(step.on_exception).map(([event, target]) =>
+          h("p", null, W.exception + " · " + event + " → " + target))));
+    }
+    return card(pad(++no), plan.title, W.plan_sub, plan.path + "/CONTEXT.md",
+      h("div", {class: "tablewrap", tabindex: "0", role: "region", "aria-label": plan.title},
+        h("table", {class: "t plan rt", "aria-label": plan.title},
+          h("thead", null, h("tr", null, [W.verantwortlich, ...phases].map(text => h("th", {scope: "col", text})))),
+          h("tbody", null, [...owners].map(([owner, row]) => h("tr", null,
+            h("th", {scope: "row", text: owner}), phases.map(phase => h("td", {"data-label": phase}, row.get(phase)))))))), true);
+  };
+  const onlyPlans = plans.length && !MODEL.hauptprozesse.length && !MODEL.unassigned.length && !p.ist && !MODEL.funnel.length;
   const dueBlock = () => MODEL.due_list.length
     ? card(null, W.due_list, W.due_scope, null,
         h("ul", {class: "plain"}, MODEL.due_list.map(r => h("li", {class: r.missing_due ? "warnline" : "line"},
@@ -1646,22 +1698,28 @@ function overviewPage() {
     ], true);
   };
   const refused = p.hauptprozesse_refused + p.vorgaenge_refused;
+  const unjudged = MODEL.workspace_judged === false;
   put(h("header", {class: "head"}, markHead("WS", W.workspace),
       h("div", {class: "headmain"}, h("h1", {text: MODEL.selection.workspace}),
-        h("p", {text: count(p.hauptprozesse, W.leistung, W.leistungen) + " · " + count(p.vorgaenge, W.vorgang, W.vorgange) + (p.ist ? " · " + count(p.ist, W.ist_prozess, W.ist_prozesse) : "")}),
+        h("p", {text: onlyPlans ? W.plans + " · " + plans.length : count(p.hauptprozesse, W.leistung, W.leistungen) + " · " + count(p.vorgaenge, W.vorgang, W.vorgange) + (p.ist ? " · " + count(p.ist, W.ist_prozess, W.ist_prozesse) : "")}),
+        unjudged ? h("p", {class: "warnline", text: W.workspace_nicht_gepruft}) : null,
         refused ? h("p", {class: "warnline", text: W.nicht_angezeigt_3 + count(p.hauptprozesse_refused, W.leistung, W.leistungen) + " · " + count(p.vorgaenge_refused, W.vorgang, W.vorgange)}) : null,
         p.historic ? h("p", {class: "muted", text: count(p.historic, W.leistung, W.leistungen) + W.nur_aus_vorgangen_bekannt}) : null)),
+    unjudged ? card("!!", W.workspace_nicht_gepruft, W.workspace_nicht_gepruft_sub, null,
+      h("div", {class: "box"},
+        h("p", {class: "warnline", text: MODEL.not_judged && MODEL.not_judged.message ? MODEL.not_judged.message : W.workspace_nicht_gepruft_sub}),
+        MODEL.protocol ? h("p", {class: "muted", text: W.protokoll_pin + (MODEL.protocol.pin || W.keine) + " · " + W.protokoll_fassung + (MODEL.protocol.release || W.keine)}) : null),
+      true) : null,
     MODEL.issues.length ? card("!!", W.workspace_meldungen, W.meldungen_des_validators_die_keiner_angezeigten, null, issuesBlock(MODEL.issues), true) : null,
     h("div", {class: "stack"},
       systemViewsCard(),
+      plans.map(planCard),
       MODEL.due_list.length ? dueBlock() : null,
       MODEL.hauptprozesse.map(hauptprozess),
       MODEL.unassigned.length ? (no++, card(pad(no), W.nicht_zugeordnet, W.vorgange_ohne_lesbare_gebundene_leistung, "vorgaenge/", vorgaengeTable(MODEL.unassigned, null), true)) : null,
-      ist ? istCard() : null,
-      funnelBlock(),
-      stepQueuesBlock(),
-      !MODEL.due_list.length ? dueBlock() : null,
-      dataModelCard()),
+      ist && (onlyPlans && !ist.pages.length ? h("details", {class: "rawdata"},
+        h("summary", {text: W.nicht_gelesen + "Context Map (" + ist.skipped.length + ")"}), istCard()) : istCard()),
+      !onlyPlans && [funnelBlock(), stepQueuesBlock(), !MODEL.due_list.length && dueBlock(), dataModelCard()]),
     footer());
   document.title = W.workspace_2 + MODEL.selection.workspace;
 }

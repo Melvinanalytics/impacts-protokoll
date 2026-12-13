@@ -93,7 +93,7 @@ See [Waits](../../binding.md#waits) for waiting attempts and expiry transitions.
 | Arbeitsschritt | Under `mengeneffekte`, `angebotsmengen-ermitteln` and `studienmengen-ermitteln` produce the offer and study quantity components, then `mengengeruest-ziehen` checks their total. Under `werteffekte`, `mengen-bewerten` applies the declared prices and checks the value calculation. |
 | Vorgang | The November forecast owes this Leistung for November as its whole subject under rule 2. It achieves the Leistung when the quantity and value outputs fulfill `abnahme`. |
 
-Assume November has 10 forecast units from offers and 5 from studies, all at EUR 100 per unit. `mengengeruest-ziehen` checks `10 + 5 = 15` units; `mengen-bewerten` checks `15 * 100 = 1500` EUR under the rule forecast value = forecast quantity times unit price. These numbers are synthetic design premises. The EUR 1,500 is a calculated output; observing the recipient-use metric does not delay acceptance because this example's `abnahme` does not require it.
+Assume November has 10 forecast units from offers and 5 from studies, all at 100 CU per unit. `mengengeruest-ziehen` checks `10 + 5 = 15` units; `mengen-bewerten` checks `15 * 100 = 1500` CU under the rule forecast value = forecast quantity times unit price. These numbers are synthetic design premises. The 1,500 CU is a calculated output; observing the recipient-use metric does not delay acceptance because this example's `abnahme` does not require it.
 
 Missing study quantities leave the forecast incomplete under this acceptance contract; a checked offer component alone does not achieve the Leistung. Changing the person calculating values does not create another Teilprozess: the result boundary stays the same.
 

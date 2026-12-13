@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
 import os
 import re
@@ -41,6 +42,78 @@ def exactly_one(template: str, pattern: str, what: str) -> re.Match:
     return found[0]
 
 
+def _noscript_summary(model: dict) -> str:
+    """Minimal static HTML summary for non-JS/offline readers; every value is HTML-escaped."""
+    esc = lambda value: html.escape(str(value), quote=True)
+    kind = str(model.get("kind") or "view")
+    sel = model.get("selection") if isinstance(model.get("selection"), dict) else {}
+    title = (
+        sel.get("workspace")
+        or sel.get("title")
+        or sel.get("vorgang")
+        or sel.get("hauptprozess")
+        or sel.get("ist_prozess")
+        or sel.get("view")
+        or kind
+    )
+    parts = [f"<h1>{esc(title)}</h1>"]
+    status_bits = [f"kind: {esc(kind)}"]
+    if model.get("workspace_judged") is False:
+        proto = model.get("protocol") if isinstance(model.get("protocol"), dict) else {}
+        nj = model.get("not_judged") if isinstance(model.get("not_judged"), dict) else {}
+        msg = nj.get("message") or (
+            f"workspace not judged (pin: {proto.get('pin') or 'none'}, release: {proto.get('release') or 'unknown'})"
+        )
+        parts.append(f'<p class="warnline">{esc(msg)}</p>')
+        status_bits.append("workspace_judged: false")
+    elif model.get("not_judged"):
+        nj = model["not_judged"]
+        if isinstance(nj, dict) and nj.get("message"):
+            parts.append(f'<p class="warnline">{esc(nj["message"])}</p>')
+    issues = model.get("issues") if isinstance(model.get("issues"), list) else []
+    status_bits.append(f"issues: {len(issues)}")
+    parts.append(f"<p>{' · '.join(status_bits)}</p>")
+    if issues:
+        items = "".join(
+            f"<li><code>{esc(i.get('code', ''))}</code> {esc(i.get('path', ''))}: {esc(i.get('message', ''))}</li>"
+            for i in issues[:20]
+        )
+        parts.append(f"<ul>{items}</ul>")
+    links: list[str] = []
+    site = model.get("site") if isinstance(model.get("site"), dict) else {}
+    if kind != "overview" and isinstance(site.get("index"), str):
+        links.append(f'<li><a href="{esc(site["index"])}">Workspace overview</a></li>')
+    for hp in model.get("hauptprozesse") or []:
+        if isinstance(hp, dict) and isinstance(hp.get("page"), str):
+            label = hp.get("title") or hp.get("id") or hp.get("folder") or hp["page"]
+            links.append(f'<li><a href="{esc(hp["page"])}">{esc(label)}</a></li>')
+            for vg in hp.get("vorgaenge") or []:
+                if isinstance(vg, dict) and isinstance(vg.get("page"), str):
+                    vlabel = vg.get("title") or vg.get("id") or vg["page"]
+                    links.append(f'<li><a href="{esc(vg["page"])}">{esc(vlabel)}</a></li>')
+    for vg in model.get("unassigned") or []:
+        if isinstance(vg, dict) and isinstance(vg.get("page"), str):
+            vlabel = vg.get("title") or vg.get("id") or vg["page"]
+            links.append(f'<li><a href="{esc(vg["page"])}">{esc(vlabel)}</a></li>')
+    ist = model.get("ist") if isinstance(model.get("ist"), dict) else {}
+    for entry in ist.get("pages") or []:
+        if isinstance(entry, dict) and isinstance(entry.get("page"), str):
+            elabel = entry.get("title") or entry.get("file") or entry["page"]
+            links.append(f'<li><a href="{esc(entry["page"])}">{esc(elabel)}</a></li>')
+    for sv in model.get("system_views") or []:
+        if isinstance(sv, dict) and isinstance(sv.get("page"), str):
+            slabel = sv.get("title") or sv.get("file") or sv["page"]
+            links.append(f'<li><a href="{esc(sv["page"])}">{esc(slabel)}</a></li>')
+    for plan in model.get("plans") or []:
+        if isinstance(plan, dict):
+            plabel = plan.get("title") or plan.get("id") or plan.get("path") or "plan"
+            ppath = plan.get("path") or ""
+            links.append(f"<li>Plan: {esc(plabel)}" + (f" (<code>{esc(ppath)}</code>)" if ppath else "") + "</li>")
+    if links:
+        parts.append(f"<ul>{''.join(links)}</ul>")
+    return "".join(parts)
+
+
 def page_html(model: dict) -> str:
     template = TEMPLATE.read_text(encoding="utf-8")
     exactly_one(template, "__VOCABULARY__", "__VOCABULARY__ marker")
@@ -51,10 +124,13 @@ def page_html(model: dict) -> str:
     exactly_one(template, r'http-equiv="Content-Security-Policy" content="__POLICY__"', "CSP marker")
     exactly_one(template, "__POLICY__", "__POLICY__ marker")
     exactly_one(template, "__MODEL__", "__MODEL__ marker")
+    exactly_one(template, "__NOSCRIPT__", "__NOSCRIPT__ marker")
     sha = lambda text: base64.b64encode(hashlib.sha256(text.encode()).digest()).decode()
     policy = f"default-src 'none'; script-src 'sha256-{sha(script)}'; style-src 'sha256-{sha(style)}'; img-src data:"
-    head, _, tail = template.replace("__POLICY__", policy).partition("__MODEL__")
-    return head + embed(model) + tail
+    rendered = template.replace("__POLICY__", policy)
+    before_model, _, rest = rendered.partition("__MODEL__")
+    between, _, after_noscript = rest.partition("__NOSCRIPT__")
+    return before_model + embed(model) + between + _noscript_summary(model) + after_noscript
 
 
 def outside(real: Path, source: Path) -> bool:

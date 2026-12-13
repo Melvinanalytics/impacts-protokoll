@@ -1,49 +1,34 @@
-<!-- Translation source: 02_protocol/impacts-architect/templates/bridge.md; sha256: 586fa7e5ee4cb064c244b24f8a0305b031797aedb801b94162dd1f88a8d8c617 -->
+<!-- Translation source: 02_protocol/impacts-architect/templates/bridge.md; sha256: cc0e060ff0893daffd8a9080b5d617e4db2d38e1fcd93c6d2ca78853086e8cce -->
 
-# Realitäts- und Leistungsstücklisten-Brücke: <Angebot oder Ergebnisname>
+# Realitäts- und Leistungsstücklisten-Brücke: <Ergebnis>
 
-Kompakte einseitige Analyse für `analyse/`, bevor ein stabiler Ablauf besteht; für die tiefe Aufnahme laufender mehrstufiger Arbeit dient [ist-prozess.md](ist-prozess.md). Sie verbindet das, was der Empfänger erhält (`Leistungsstückliste`, siehe `02_protocol/impacts-method.md#leistungsstückliste`), mit rückwärts hergeleiteten Voraussetzungen und beobachteter Unternehmensrealität (`A#`), bevor entschieden wird, was entfällt, zusammengelegt wird, als Job-Abschnitt in seiner zuständigen Datei bleibt oder als `hauptprozesse/`-Pipeline aufgebaut wird. Jede Aussage mit Quelle als `verified`, `reported`, `hypothesis` oder `open` markieren.
+Diese Seite hilft bei unklarem Ergebnis oder offenen Voraussetzungen. Bei den zugehörigen Belegen ablegen. Bei einer bekannten Aufgabe direkt die Arbeitsanweisung schreiben. Für eine detaillierte Aufnahme des heutigen Ablaufs dient [ist-prozess.md](ist-prozess.md).
+
+Zu jeder Aussage Quelle und Evidenzstand festhalten (`verified`, `reported`, `hypothesis`, `open`). Unbenutzte Beispiele entfernen.
 
 ## 1. Ergebnisgrenze
 
-- **Einheit:** `<Gegenstand> | <wer wem schuldet> | <Auslöser-Ereignis> | <Enden, negative eingeschlossen>`
-- **Kommerzielle Grenze:** `<Angebot | Nachfrage | Lieferung | Beschaffung oder Kapazität>` (`02_protocol/impacts-architect/references/zuschnitt.md#commercial-boundary-cut`)
-- **Abnahme (`abnahme`):** `<beobachtbare Bedingungen, unter denen der Empfänger das Ergebnis abnimmt>`
-- **Schutzgröße:** `<was nicht leiden darf: Vertraulichkeit, Trennung der Arbeitsräume, Freigabe vor Versand, Belastung>`
+- Wer schuldet wem was, ab welchem Ereignis und mit welchen möglichen Enden?
+- Was prüft der Empfänger und was muss geschützt bleiben?
+- Welche Teile einer kommerziellen Leistung betreffen Angebot, Nachfrage, Lieferung oder Beschaffung?
 
-## 2. Leistungsstückliste (was der Empfänger erhält)
+## 2. Leistungsstückliste
 
-`C#` ist eine Komponente, `J#` eine Verbindung zwischen Komponenten.
+Jeden Bestandteil (`C#`) und jede Verbindung (`J#`) bis zur nötigen Arbeit und Quelle zurückverfolgen. Fallwerte im Fall belassen. Gemeinsame Regeln an ihrer Quelle verlinken. Siehe `02_protocol/impacts-method.md#leistungsstückliste`.
 
-| ID | Element | Abnahme / Prüfung | Evidenz |
-|---|---|---|---|
-| C1 | `<Lieferbestandteil oder Rahmen>` | `<beobachtbare Prüfung>` | `reported` |
-| C2 | `<Lieferbestandteil>` | `<beobachtbare Prüfung>` | `hypothesis` |
-| J1 | `<C1 <-> C2: erforderliche Konsistenz, geteilte Kennzahl oder Übergang>` | `<beobachtbare Verbindungsprüfung>` | `open` |
+| ID | Lieferbestandteil oder Beziehung | Feste Regel oder Spielraum | Falleingabe, Zuständigkeit und Quelle | Arbeit und Prüfung | Evidenz |
+|---|---|---|---|---|---|
+| C1 | `<Bestandteil>` | `<anwendbarer Standard>` | `<Quellstand und Zugriff>` | `<Bearbeitung und Prüfung>` | `open` |
+| C2 | `<Bestandteil>` | `<Präferenz und Geltungsbereich>` | `<Anfrage oder Entscheidung>` | `<zulässige Abweichung und Prüfung>` | `open` |
+| J1 | `<was zwischen C1 und C2 übereinstimmen muss>` | `<Regel>` | `<gemeinsamer Wert oder fehlende Entscheidung>` | `<Abgleich und Folge>` | `open` |
 
-## 3. Rückwärtige Voraussetzungsspur
+Für jede Lücke die betroffene Nutzung und die nötige Klärung benennen. Welche unabhängige Arbeit kann weitergehen?
 
-Jedes `C#` und `J#` rückwärts bis zu seiner Quelle, Regel, Ressource oder Entscheidung verfolgen.
+## 3. Heutiger Ablauf und Änderungsvorschlag
 
-| Ziel | Erforderliche Voraussetzung | Heimat und Arbeitsraum (Grundlage / interner Record / Kunden-Record / Entscheidung) | Inhaber und Zugriff | Evidenz |
+| Tätigkeit | Dient | Beobachtung, Quelle und Evidenzstand | Vorschlag und alternative Erklärung | Ziel |
 |---|---|---|---|---|
-| C1 | `<benötigter Fakt, Berechnung oder Vorlage>` | `<Pfad, Arbeitsraum oder externes System>` | `<Inhaber; zugänglich oder Lücke>` | `open` |
-| J1 | `<Regel zur Abstimmung von C1 und C2>` | `<Pfad oder Regelinhaber>` | `<Inhaber>` | `open` |
+| A1 | C1 | `<Arbeit, Wartezeit oder Nacharbeit>` | `<was bleiben oder sich ändern soll und warum>` | `<Abschnitt oder Prozess>` |
+| A2 | `<noch unklar>` | `<mögliche Doppelarbeit>` | `<vor dem Streichen Nutzer und Pflichten prüfen>` | `open` |
 
-## 4. Realitäts-Überlagerung
-
-Beobachtete Tätigkeiten (`A#`), Wartezeiten und Reibung auf `C#`, `J#` und Schutzgrößen abbilden. Eine Tätigkeit, die keinem davon dient, ist ein `Minimize`-Kandidat.
-
-| Tätigkeit | Beobachtete Arbeit | Dient (`C#` / `J#` / Schutzgröße / keinem) | Reibung, Engpass und Gegenerklärung | Evidenz |
-|---|---|---|---|---|
-| A1 | `<was heute passiert>` | `C1` | `<Wartezeit, Nacharbeit, Kopie, Suche; und was es sonst erklären könnte>` | `reported` |
-| A2 | `<was heute passiert>` | `keinem` | `<Doppelprüfung oder Kanalkopie; und was es sonst erklären könnte>` | `hypothesis` |
-
-## 5. Minimize und Heimatentscheidung
-
-Zielheimat ist eines von: `entfaellt`, ein Job-Abschnitt in der bestehenden zuständigen Datei (`grundlagen/...#<abschnitt>`), `hauptprozesse/<slug>/`, `grundlagen/`, `records/` oder `open`.
-
-| Punkt | Vorgeschlagener Schritt | Zielheimat | Begründung (und offene Frage) |
-|---|---|---|---|
-| A2 | `entfaellt` | `entfaellt` | `<dient keinem C#, J# und keiner Schutzgröße>` |
-| A1 | Als einen wiederkehrenden Job behalten | `<zuständige Datei>#<Job-Abschnitt>` | `<wiederkehrend in einem Durchlauf; kein mehrstufiger Zustand>` |
+Vorgeschlagene Kürzungen nach `02_protocol/impacts-method.md#minimize` prüfen. Beschlossene Streichungen als `entfaellt` festhalten. Für ein wiederkehrendes Ergebnis kann direkt eine einfache Pipeline entstehen. Die Arbeitsanweisung direkt am gewählten Ort entwerfen.

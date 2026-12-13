@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+from email.parser import BytesHeaderParser
+import fnmatch
 import hashlib
 import http.client
 import json
@@ -173,14 +175,76 @@ def tracked_files(root: Path) -> set[str]:
     return {path.decode("utf-8") for path in output.split(b"\0") if path}
 
 
-def verify_wheel_version(wheel: Path, version: str) -> None:
+def expected_wheel_members(root: Path) -> dict[str, str]:
+    with (root / "pyproject.toml").open("rb") as handle:
+        setuptools_cfg = tomllib.load(handle).get("tool", {}).get("setuptools", {})
+    packages = setuptools_cfg.get("packages", [])
+    package_dir = {k: v.strip("/") for k, v in setuptools_cfg.get("package-dir", {}).items()}
+    package_data = setuptools_cfg.get("package-data", {})
+    tracked = tracked_files(root)
+
+    def source_dir_for(package: str) -> str:
+        parts = package.split(".")
+        for i in range(len(parts), 0, -1):
+            prefix = ".".join(parts[:i])
+            if prefix in package_dir:
+                rest = parts[i:]
+                base = package_dir[prefix]
+                return "/".join([base, *rest]) if base else "/".join(rest)
+        base = package_dir.get("", "")
+        return "/".join([base, *parts]) if base else "/".join(parts)
+
+    expected: dict[str, str] = {}
+    for pkg in packages:
+        src_dir = source_dir_for(pkg)
+        wheel_dir = pkg.replace(".", "/")
+        prefix = f"{src_dir}/" if src_dir else ""
+        patterns = [*package_data.get("*", []), *package_data.get(pkg, [])]
+        for rel in tracked:
+            if not rel.startswith(prefix):
+                continue
+            rel_in_pkg = rel.removeprefix(prefix)
+            if not rel_in_pkg:
+                continue
+            is_direct = "/" not in rel_in_pkg
+            if is_direct and rel_in_pkg.endswith(".py"):
+                expected[f"{wheel_dir}/{rel_in_pkg}"] = rel
+                continue
+            for pattern in patterns:
+                if ("/" in pattern and fnmatch.fnmatchcase(rel_in_pkg, pattern)) or (
+                    "/" not in pattern and is_direct and fnmatch.fnmatchcase(rel_in_pkg, pattern)
+                ):
+                    expected[f"{wheel_dir}/{rel_in_pkg}"] = rel
+                    break
+    return expected
+
+
+def verify_wheel_version(wheel: Path, version: str, root: Path | None = None) -> None:
+    dist_info = f"impacts_protocol-{version}.dist-info/"
     with zipfile.ZipFile(wheel) as archive:
-        metadata = [name for name in archive.namelist() if name.endswith(".dist-info/METADATA")]
-        if len(metadata) != 1:
-            raise ReleaseGuardError("Wheel must contain exactly one .dist-info/METADATA")
-        text = archive.read(metadata[0]).decode("utf-8")
-    if f"\nVersion: {version}\n" not in f"\n{text}":
-        raise ReleaseGuardError(f"Wheel metadata does not declare version {version}")
+        names = archive.namelist()
+        if len(names) != len(set(names)):
+            raise ReleaseGuardError("Duplicate wheel member")
+        metadata = f"{dist_info}METADATA"
+        if [name for name in names if name.endswith(".dist-info/METADATA")] != [metadata]:
+            raise ReleaseGuardError(f"Wheel must contain a single matching {metadata}")
+        headers = BytesHeaderParser().parsebytes(archive.read(metadata))
+        if headers.get_all("Name") != ["impacts-protocol"] or headers.get_all("Version") != [version]:
+            raise ReleaseGuardError(f"Wheel headers must identify impacts-protocol {version} exactly once")
+        if root is not None:
+            expected = expected_wheel_members(root)
+            found: set[str] = set()
+            for name in names:
+                if name.endswith("/") or name.startswith(dist_info):
+                    continue
+                if name not in expected:
+                    raise ReleaseGuardError(f"Unexpected wheel member: {name}")
+                if archive.read(name) != (root / expected[name]).read_bytes():
+                    raise ReleaseGuardError(f"Wheel member differs from tracked checkout: {name}")
+                found.add(name)
+            missing = sorted(expected.keys() - found)
+            if missing:
+                raise ReleaseGuardError(f"Wheel omits expected members: {missing}")
 
 
 def verify_source_archive(root: Path, archive_path: Path, version: str) -> None:
@@ -200,6 +264,8 @@ def verify_source_archive(root: Path, archive_path: Path, version: str) -> None:
                 raise ReleaseGuardError(f"Source archive contains non-file member: {member.name}")
             if relative not in expected:
                 raise ReleaseGuardError(f"Unexpected source member: {relative}")
+            if relative in found:
+                raise ReleaseGuardError(f"Duplicate source member: {relative}")
             extracted = archive.extractfile(member)
             if extracted is None or extracted.read() != (root / relative).read_bytes():
                 raise ReleaseGuardError(f"Source member differs from tagged checkout: {relative}")
@@ -228,7 +294,7 @@ def verify_artifacts(root: Path, dist: Path, tag: str) -> str:
         observed = file_sha256(dist / name)
         if observed != claimed:
             raise ReleaseGuardError(f"Checksum mismatch for {name}: {claimed} != {observed}")
-    verify_wheel_version(dist / wheel_name, version)
+    verify_wheel_version(dist / wheel_name, version, root=root)
     verify_source_archive(root, dist / source_name, version)
     return version
 
@@ -322,7 +388,15 @@ def verify_release_payload(
             f"GitHub Release draft state is {draft!r}, expected {expected_draft!r}"
         )
     expected = set(expected_assets(version))
-    assets = {asset.get("name"): asset for asset in payload.get("assets", [])}
+    rows = payload.get("assets")
+    if not isinstance(rows, list):
+        raise ReleaseGuardError("GitHub Release assets must be a list")
+    assets = {}
+    for asset in rows:
+        name = asset.get("name") if isinstance(asset, dict) else None
+        if not isinstance(name, str) or not name.strip() or name in assets:
+            raise ReleaseGuardError(f"Missing, invalid or duplicate release asset name: {name!r}")
+        assets[name] = asset
     actual = set(assets)
     if not expected.issubset(actual):
         raise ReleaseGuardError(f"GitHub Release omits assets: {sorted(expected - actual)}")

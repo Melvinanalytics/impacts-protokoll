@@ -27,7 +27,7 @@ How to work:
    - What always requires my approval, and any holds or restrictions on sending or changing anything.
 2. Before creating files, give me one short plain-language overview of what belongs together, why, and what stays out for now.
 3. Assistant-only folder formatting rules (keep these invisible in conversation):
-   - Create ONLY folders that have content. Do not create empty folders, process pipelines, Git repos or YAML headers yet.
+   - Use only populated folders. For a recurring result, write one plain instruction with its inputs, work, recipient and check. Skip setup and YAML.
    - Write root `CONTEXT.md` with `Working language: <en|de>`, one unindented `Form:` line per created top-level folder (`Form: grundlagen/ Knowledge Bundle per topic` for standing rules/offerings/templates; `Form: records/ Record Library per <unit>` for cases), and direct relative Markdown links to each created folder's `CONTEXT.md`.
    - Inside each created top-level folder, write `CONTEXT.md` with `## What to load` and `## Overview` (German: `## Was laden` and `## Übersicht`) linking every file or subfolder directly inside it.
    - Keep `grundlagen/` flat (no subfolders unless declared with their own `Form:` line and `CONTEXT.md`), and never prefix filenames in `grundlagen/` with an ISO date (`YYYY-MM-DD`).
@@ -60,7 +60,7 @@ Keep first use plain and YAML-free. If a workflow later earns strict structural 
 ```yaml
 ---
 type: workspace
-protocol: v0.10.0
+protocol: v0.11.0
 ---
 ```
 
