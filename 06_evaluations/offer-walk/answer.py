@@ -82,11 +82,17 @@ def extract(source: bytes, section: Section) -> bytes:
     if not text.endswith('\n') or '\r' in text or '\x00' in text:
         raise ValueError('source requires LF and a final newline')
     lines = source.splitlines(keepends=True)
+    start_index = 0
+    if lines and lines[0] == b'---\n':
+        closing = next((i for i, raw in enumerate(lines[1:], 1) if raw == b'---\n'), None)
+        if closing is None:
+            raise ValueError('unclosed frontmatter')
+        start_index = closing + 1
     headings = []
     anchors = []
     fence = None
     pending = None
-    for index, raw in enumerate(lines):
+    for index, raw in enumerate(lines[start_index:], start=start_index):
         line = raw.decode('utf-8').rstrip('\n')
         marker = re.fullmatch(r' {0,3}(`{3,}|~{3,})(.*)', line)
         if fence:

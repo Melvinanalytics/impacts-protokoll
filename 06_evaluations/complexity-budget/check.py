@@ -152,13 +152,6 @@ def _baseline_tag() -> str | None:
     return None
 
 
-def _version_key(tag: str) -> tuple[int, int, int]:
-    match = RELEASE_TAG.fullmatch(tag)
-    if match is None:
-        raise ValueError(f"invalid release tag: {tag}")
-    return tuple(int(match.group(name)) for name in ("major", "minor", "patch"))
-
-
 def _validate_limits(value, label: str) -> None:
     if not isinstance(value, dict) or set(value) != set(METRICS):
         raise ValueError(f"{label} has an invalid shape")

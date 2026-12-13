@@ -5,14 +5,14 @@
   "output_contract": "Canonical results only; CLI runtime and diagnostic envelope are not step output.",
   "input": {
     "path": "scenario.json",
-    "sha256": "sha256:4ec1d7a73495e31fcbd86ba16e174d1805dcdeacef2ea959f1d0dfc88d588c14"
+    "sha256": "sha256:dd6b293a631a53b52688b31610cd1ed02ab46bba31a680b53eab7f14f1dd371b"
   },
   "rule": {
     "path": "run.py",
-    "sha256": "sha256:08cdc837676813b93c35c1964368374563440ff63b0371a7db4bdea289bb2f6c"
+    "sha256": "sha256:7a55de18a464eaf74513838c5a6c67c9ac463013e677345c62aa903330c7e0f4"
   },
   "output": {
     "path": "recorded-results.json",
-    "sha256": "sha256:105569c17dfbbe2f66100def1510ec099815ba0d73109c5d3333c18204ac967c"
+    "sha256": "sha256:461ff6431d05f30dee7bb26f4c4c762d9344eef6fb074d14217198d8947cb72a"
   }
 }

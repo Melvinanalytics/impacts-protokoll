@@ -7,6 +7,7 @@ import pytest
 from impacts_protocol import validate
 from impacts_protocol.cli import main
 from impacts_protocol.model import Issue, RULES
+from tests import PIN
 from tests.support import (
     committed_workspace, entry_active, make_attempt, read_context, replace_context,
     write_context, write_vorgang,
@@ -37,13 +38,13 @@ def test_status_counts_header_and_external_pointer(tmp_path, capsys, reference_i
     assert report.judged == expected
     assert main(["validate", str(root)]) == 0
     assert capsys.readouterr().out.splitlines()[0] == (
-        "impacts validate v0.10.0 against pin v0.10.0: 1 Hauptprozesse, 1 Teilprozesse, "
+        f"impacts validate {PIN} against pin {PIN}: 1 Hauptprozesse, 1 Teilprozesse, "
         "2 Arbeitsschritte, 1 Vorgänge, 2 Versuche judged; 0 Vorgänge not judged; 0 definition trees outside hauptprozesse/"
     )
     assert main(["validate", str(root), "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["judged"] == expected
-    assert data["release"] == data["pin"] == "v0.10.0"
+    assert data["release"] == data["pin"] == PIN
     assert data["superseded"] == []
     assert data["external_references"] == [{"vorgang": "vorgaenge/test/CONTEXT.md", "pointer": f"/laufpfad/0/gelesen/{reference_index}"}]
     assert data["external_references_not_verified"] == 1
@@ -131,7 +132,7 @@ def test_successor_can_restart_at_entry_or_waiting_predecessor_position(tmp_path
     assert json.loads(capsys.readouterr().out)["superseded"] == ["vorgaenge/test/CONTEXT.md"]
 
 
-def test_navigation_finding_keeps_the_superseded_relation(tmp_path):
+def test_topology_findings_keep_the_checked_superseded_relation(tmp_path):
     root, case, first, second = pair(tmp_path)
     second["status"] = "wartend"
     second["wiedereinstieg"] = {"ausloeser": "Synthetic response",
@@ -150,7 +151,8 @@ def test_navigation_finding_keeps_the_superseded_relation(tmp_path):
     (root / "odd").mkdir()
     (root / "odd" / "x.md").write_text("synthetic", encoding="utf-8")
     report = validate(root)
-    assert [issue.code for issue in report.issues] == ["topology.form_missing"] and report.superseded == ()
+    assert [issue.code for issue in report.issues] == ["topology.form_missing"]
+    assert report.superseded == ("vorgaenge/test/CONTEXT.md",)
 
 
 def test_missing_pin_names_the_fix_and_rule(tmp_path, capsys):
@@ -160,7 +162,7 @@ def test_missing_pin_names_the_fix_and_rule(tmp_path, capsys):
     lines = capsys.readouterr().out.splitlines()
     assert "against pin none" in lines[0]
     assert lines[1] == (
-        "schema.invalid: CONTEXT.md: protocol pin missing; add protocol: v0.10.0 to the frontmatter "
+        f"schema.invalid: CONTEXT.md: protocol pin missing; add protocol: {PIN} to the frontmatter "
         "(02_protocol/binding.md#validation-issue-codes)"
     )
 
@@ -178,7 +180,7 @@ def test_referenced_file_errors_group_under_referring_vorgang(tmp_path):
 def test_all_emitted_rule_anchors_resolve_in_protocol_docs():
     import ast
     from pathlib import Path
-    import re
+    from tests.test_public_release import anchors
 
     root = Path(__file__).resolve().parents[1]
     rules = set(RULES.values()) | {Issue("unknown.synthetic", "x", "x").rule}
@@ -192,10 +194,7 @@ def test_all_emitted_rule_anchors_resolve_in_protocol_docs():
         document, anchor = rule.split("#", 1)
         path = root / document
         assert path.is_file(), rule
-        text = path.read_text()
-        headings = re.findall(r"^#{1,6} +(.+?) *#* *$", text, re.M)
-        anchors = {re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-") for heading in headings}
-        assert anchor in anchors, rule
+        assert anchor in anchors(path.read_text()), rule
 
 
 @pytest.mark.parametrize("declaration,valid", [
@@ -214,7 +213,7 @@ def test_all_emitted_rule_anchors_resolve_in_protocol_docs():
 @pytest.mark.parametrize("field", ["gelesen", "geschrieben"])
 def test_external_store_requires_exact_root_body_declaration(tmp_path, declaration, valid, field):
     root, case, first, second = pair(tmp_path)
-    write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": "v0.10.0"}, declaration + "\nForm: records/ Record Library per source record\n[Records](records/CONTEXT.md)\n")
+    write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": PIN}, declaration + "\nForm: records/ Record Library per source record\n[Records](records/CONTEXT.md)\n")
     pointer = {"ablage": "synthetic-store", "schluessel": "unavailable-object", "sha256": "sha256:" + "a" * 64}
     if field == "gelesen":
         first[field] = [dict(pointer, eingabe="input/auftrag.md")]
@@ -250,7 +249,7 @@ def test_process_rules_select_specific_anchor_or_family_fallback(code, anchor):
 
 def test_undeclared_store_issue_names_each_reference_position(tmp_path):
     root, case, first, second = pair(tmp_path)
-    write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": "v0.10.0"}, "")
+    write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": PIN}, "")
     pointer = {"ablage": "synthetic-store", "schluessel": "unavailable-object", "sha256": "sha256:" + "a" * 64}
     first["gelesen"] = [dict(pointer, eingabe="input/auftrag.md"), dict(pointer, eingabe="input/auftrag.md", schluessel="other")]
     replace_context(case / "CONTEXT.md", dict(read_context(case / "CONTEXT.md"), laufpfad=[first, second]))

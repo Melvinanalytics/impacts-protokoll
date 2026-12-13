@@ -4,5 +4,5 @@ Request: {{request_ref}}
 
 {{positions}}
 
-Total of example items: {{total}} EUR
+Total of example items: {{total}} {{currency}}
 Use: internal draft; sending and acceptance are not confirmed.

@@ -125,7 +125,7 @@ def validate(root: Path, *, release: str | None = None, preview_pin: bool = Fals
     external_references: list[dict] = []
     judged = judged_counts()
     pin = None
-    held: tuple[dict, ...] = ()
+    topology = None
     top_level_forms: dict[str, str] = {}
     superseded: tuple[str, ...] = ()
     used_preview = False
@@ -180,23 +180,26 @@ def validate(root: Path, *, release: str | None = None, preview_pin: bool = Fals
                     return ValidationReport((), tuple(not_judged), release=release, pin=pin)
             if issues:
                 return ValidationReport(_ordered(issues), release=release, pin=pin)
-            topology_issues, held, forms = check_topology(
+            topology = check_topology(
                 root, SCHEMA_REGISTRY.schemas()["vorgang"]["$defs"]["freigabe"]["properties"]["by"]["pattern"],
                 protocol_source=checked_protocol_source)
-            top_level_forms = dict(sorted(forms.items()))
-            issues.extend(topology_issues)
-            superseded = _validate_workspace(root, issues, not_judged, release, effective_pin, external_references, judged, forms)
+            top_level_forms = {path.name: form for path, form in sorted(topology.forms.items()) if path.parent == topology.root}
+            issues.extend(topology.issues)
+            superseded = _validate_workspace(root, issues, not_judged, release, effective_pin, external_references, judged, top_level_forms)
         elif root_type == "hauptprozess":
             _validate_hauptprozess(root, issues, judged=judged)
             if checked_protocol_source is not None:
-                issues.extend(check_protocol_citations_tree(root, checked_protocol_source))
+                topology = check_protocol_citations_tree(root, checked_protocol_source)
+                issues.extend(topology.issues)
         elif metadata is not None:
             _add(issues, "routing.type", root / "CONTEXT.md", root, "Root type must be workspace or hauptprozess")
     except (OSError, RuntimeError) as error:
         _add(issues, "structure.level", root, root, f"Core tree cannot be read: {error}; restore read access to the workspace and its regular files")
     return ValidationReport(_ordered(issues), tuple(not_judged), superseded, len(external_references),
                             tuple({"vorgang": ref["vorgang"], "pointer": ref["pointer"]} for ref in external_references),
-                            release, pin, judged, held, top_level_forms, used_preview)
+                            release, pin, judged, tuple(topology.held) if topology else (), top_level_forms, used_preview,
+                            protocol_citations_checked=topology.protocol_citations_checked if topology else None,
+                            plans=tuple(topology.plans) if topology else ())
 
 
 def _declared_stores(body: str) -> set[str]:

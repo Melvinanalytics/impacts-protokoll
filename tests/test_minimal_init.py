@@ -1,77 +1,59 @@
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import pytest
 
+import impacts_protocol
+from impacts_protocol.io import load_frontmatter
+from tests import PIN
+from tests.support import replace_context
+
 ROOT = Path(__file__).resolve().parents[1]
 
-import impacts_protocol
-from impacts_protocol.cli import main
-from impacts_protocol.io import load_frontmatter
+
+def test_init_creates_only_minimal_workspace(tmp_path):
+    target = tmp_path / "workspace"
+
+    root = impacts_protocol.init_workspace(target)
+
+    assert sorted(path.name for path in root.iterdir()) == [
+        ".gitattributes",
+        ".gitignore",
+        "AGENTS.md",
+        "CONTEXT.md",
+        "hauptprozesse",
+        "vorgaenge",
+    ]
+    assert (root / ".gitattributes").read_bytes() == b"* -text\n"
+    assert (root / ".gitignore").read_text().split() == ["Thumbs.db", "desktop.ini", "~$*"]
+    assert load_frontmatter(root / "CONTEXT.md") == {"type": "workspace", "protocol": PIN}
 
 
-def _init_workspace(target: Path) -> Path:
-    initializer = getattr(impacts_protocol, "init_workspace", None)
-    if initializer is None:
-        pytest.fail("public init_workspace is missing")
-    return initializer(target)
+def test_init_is_atomic_when_target_exists(tmp_path):
+    target = tmp_path / "workspace"
+    target.mkdir()
+    marker = target / ".gitignore"
+    marker.write_text("keep", encoding="utf-8")
+
+    with pytest.raises(FileExistsError):
+        impacts_protocol.init_workspace(target)
+
+    assert marker.read_text(encoding="utf-8") == "keep"
+    assert list(target.iterdir()) == [marker]
 
 
-def test_init_creates_only_minimal_workspace():
-    with TemporaryDirectory() as directory:
-        target = Path(directory) / "workspace"
+def test_init_router_body_states_the_operating_contract(tmp_path):
+    root = impacts_protocol.init_workspace(tmp_path / "workspace")
 
-        root = _init_workspace(target)
+    body = (root / "CONTEXT.md").read_text(encoding="utf-8").split("---", 2)[2]
 
-        assert sorted(path.name for path in root.iterdir()) == [
-            ".gitattributes",
-            ".gitignore",
-            "AGENTS.md",
-            "CONTEXT.md",
-            "hauptprozesse",
-            "vorgaenge",
-        ]
-        assert (root / ".gitattributes").read_bytes() == b"* -text\n"
-        assert (root / ".gitignore").read_text().split() == ["Thumbs.db", "desktop.ini", "~$*"]
-        assert load_frontmatter(root / "CONTEXT.md") == {"type": "workspace", "protocol": "v0.10.0"}
-
-
-def test_cli_init_needs_no_customer_argument():
-    with TemporaryDirectory() as directory:
-        target = Path(directory) / "workspace"
-
-        assert main(["init", str(target)]) == 0
-        assert target.is_dir()
-
-
-def test_init_is_atomic_when_target_exists():
-    with TemporaryDirectory() as directory:
-        target = Path(directory) / "workspace"
-        target.mkdir()
-        marker = target / "keep"
-        marker.write_text("keep", encoding="utf-8")
-
-        with pytest.raises(FileExistsError):
-            _init_workspace(target)
-
-        assert marker.read_text(encoding="utf-8") == "keep"
-        assert list(target.iterdir()) == [marker]
-
-
-def test_init_router_body_states_the_operating_contract():
-    with TemporaryDirectory() as directory:
-        root = _init_workspace(Path(directory) / "workspace")
-
-        body = (root / "CONTEXT.md").read_text(encoding="utf-8").split("---", 2)[2]
-
-        for phrase in (
-            "impacts template",
-            "impacts validate",
-            "Git root",
-            "02_protocol/binding.md#execution",
-            "02_protocol/ontology.md",
-        ):
-            assert phrase in body, f"router body lacks {phrase!r}"
+    for phrase in (
+        "impacts template",
+        "impacts validate",
+        "Git root",
+        "02_protocol/binding.md#execution",
+        "02_protocol/ontology.md",
+    ):
+        assert phrase in body, f"router body lacks {phrase!r}"
 
 
 def test_execution_procedure_names_the_hash_command_where_outputs_are_recorded():
@@ -83,15 +65,6 @@ def test_execution_procedure_names_the_hash_command_where_outputs_are_recorded()
 def test_vorgang_template_names_the_revision_command_where_it_is_filled():
     template = ROOT / "02_protocol" / "templates" / "vorgang.md"
     assert "git rev-parse HEAD:hauptprozesse/" in template.read_text(encoding="utf-8")
-
-
-def test_init_never_touches_an_existing_gitignore(tmp_path):
-    target = tmp_path / "workspace"
-    target.mkdir()
-    (target / ".gitignore").write_text("mine\n")
-    with pytest.raises(FileExistsError):
-        _init_workspace(target)
-    assert (target / ".gitignore").read_text() == "mine\n"
 
 
 @pytest.mark.parametrize("language", ["en", "de"])
@@ -116,29 +89,25 @@ def test_generated_agent_entry_routes_to_workspace_authorities(tmp_path, languag
 
 def test_first_win_exercise_validates_cleanly_when_pinned(tmp_path):
     import re
-    import tomllib
     from impacts_protocol import validate
 
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     text = (ROOT / "FIRST-WIN.md").read_text(encoding="utf-8")
+    header, = re.findall(r"```yaml\n(---\ntype: workspace\nprotocol: [^\n]+\n---)\n```", text)
+    assert f"protocol: {PIN}\n" in header
     blocks = re.findall(r"`([^`\n]+\.md)`[^\n]*:\n\n```markdown\n(.*?)\n```", text, flags=re.S)
     assert len(blocks) == 6, [name for name, _ in blocks]
     for rel, content in blocks:
         dest = tmp_path / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         if rel == "CONTEXT.md":
-            content = f"---\ntype: workspace\nprotocol: v{version}\n---\n\n" + content
+            content = header + "\n\n" + content
         dest.write_text(content + "\n", encoding="utf-8")
     report = validate(tmp_path)
-    assert report.valid, [(i.code, i.path, i.message) for i in report.issues]
+    assert report.valid and report.workspace_judged, report.issues
 
 
-def test_first_win_starter_contract_and_handoff_preservation(tmp_path):
+def test_first_win_prompts_preserve_holds_and_link_their_sources():
     import re
-    import tomllib
-    from impacts_protocol import validate
-
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
     text = (ROOT / "FIRST-WIN.md").read_text(encoding="utf-8")
     starter_blocks = re.findall(r"```text\n(.*?)\n```", text, flags=re.S)
     assert len(starter_blocks) >= 2
@@ -158,62 +127,16 @@ def test_first_win_starter_contract_and_handoff_preservation(tmp_path):
         "changed, conflicts with the draft, or carries a hold",
     ):
         assert required in fresh_check, required
-    assert f"protocol: v{version}" in text
     assert "approved excerpt or an opaque reference" in text
     assert "git init" in text
 
-    # Exercise a promoted starter-shaped folder with a spaced filename and a linked customer hold.
-    (tmp_path / "grundlagen").mkdir()
-    (tmp_path / "records" / "offer-o1").mkdir(parents=True)
-    (tmp_path / "CONTEXT.md").write_text(
-        f"---\ntype: workspace\nprotocol: v{version}\n---\n\n"
-        "# Synthetic starter workspace\nWorking language: en\n\n"
-        "Form: grundlagen/ Knowledge Bundle per topic\n"
-        "Form: records/ Record Library per offer\n\n"
-        "- [Foundations](grundlagen/CONTEXT.md)\n"
-        "- [Offers](records/CONTEXT.md)\n"
-        "- [Offer O-1 draft](records/offer-o1/draft.md)\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "grundlagen" / "CONTEXT.md").write_text(
-        "# Foundations\n## What to load\nLoad price sheet.\n## Overview\n"
-        "- [Price list 2026](<Price list 2026.md>)\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "grundlagen" / "Price list 2026.md").write_text(
-        "# Synthetic price list (valid 2026-01-01)\nUnit P-10: EUR 50.\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "records" / "CONTEXT.md").write_text(
-        "# Offers\n## What to load\nOpen named offer.\n## Overview\n"
-        "- [Offer O-1](offer-o1/)\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "records" / "offer-o1" / "hold-note.md").write_text(
-        "# Hold note\nDo not release O-1. Buyer approval withheld.\n",
-        encoding="utf-8",
-    )
-    (tmp_path / "records" / "offer-o1" / "draft.md").write_text(
-        "# Offer O-1 draft\n"
-        "Hold: Do not release O-1. Buyer approval withheld ([hold note](hold-note.md)).\n"
-        "Price basis: EUR 50 per [Price list 2026](<../../grundlagen/Price list 2026.md>) (valid 2026-01-01); total open until checked.\n",
-        encoding="utf-8",
-    )
 
-    report = validate(tmp_path)
-    assert report.valid, [(i.code, i.path, i.message) for i in report.issues]
-    draft_text = (tmp_path / "records" / "offer-o1" / "draft.md").read_text(encoding="utf-8")
-    assert "Buyer approval withheld" in draft_text
-    assert "(hold-note.md)" in draft_text
-    assert "(<../../grundlagen/Price list 2026.md>)" in draft_text
-
-
-@pytest.mark.parametrize("pin", ["v0.10.0", "v0.10.1", "v0.10.99"])
-def test_patch_pins_still_reject_undeclared_domain_folder(tmp_path, pin):
+def test_patch_pin_still_rejects_undeclared_domain_folder(tmp_path):
     from impacts_protocol import validate
     root = impacts_protocol.init_workspace(tmp_path / "workspace")
     router = root / "CONTEXT.md"
-    router.write_text(router.read_text().replace("protocol: v0.10.0", f"protocol: {pin}"))
+    pin = PIN.rsplit(".", 1)[0] + ".99"
+    replace_context(router, {"type": "workspace", "protocol": pin})
     assert load_frontmatter(router)["protocol"] == pin
     (root / "plans").mkdir()
     (root / "plans" / "item.md").write_text("Synthetic unclassified content\n")

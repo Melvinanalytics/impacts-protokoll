@@ -196,13 +196,13 @@ The same output contract, with unchanged machine references and localized unit l
 
 ### Concrete Vorgang inputs
 
-Abbreviated `material/angebotsdaten.json`. AN-1 and PREIS-1 are synthetic fixtures; a real Vorgang needs their bound sources/control evidence. Calculate each `quantity × unit_price` then sum EUR positions. Quantities/prices are finite and nonnegative; IDs and price origins are explicit. Amounts must be exact to cents; otherwise a rounding rule is missing. There is no discount, conversion, tax or recurrence rule. This is not a complete binding commercial offer form.
+Abbreviated `material/angebotsdaten.json`. AN-1 and PREIS-1 are synthetic fixtures; a real Vorgang needs their bound sources/control evidence. Calculate each `quantity × unit_price` then sum positions in the declared currency (`CU`). Quantities/prices are finite and nonnegative; IDs and price origins are explicit. Amounts must be exact to two decimal places (minor units); otherwise a rounding rule is missing. There is no discount, conversion, tax or recurrence rule. This is not a complete binding commercial offer form.
 
 [Synthetic fixture](../../../06_evaluations/offer-walk/fixtures/data.json).
 
 ### Filled output
 
-The local arithmetic yields EUR 200.00 for OI-1 and EUR 960.00 for OI-2. Fill a copy of the bound blank with checked values; new prose needs its own declared check. Fixed numbers and references come from executed checks.
+The local arithmetic yields 200.00 CU for OI-1 and 960.00 CU for OI-2. Fill a copy of the bound blank with checked values; new prose needs its own declared check. Fixed numbers and references come from executed checks.
 
 [Synthetic fixture](../../../06_evaluations/offer-walk/fixtures/filled.md).
 

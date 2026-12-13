@@ -1,15 +1,22 @@
-import sys
-sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "06_evaluations"))
-from reference_files import input_file, references as file_references
 """Exercise the actual fixed-language output boundary and bound Vorgang handoff."""
 import copy
+from dataclasses import replace
 import importlib.util
 import json
 from pathlib import Path
+import shutil
+import sys
 
 import pytest
 
+from impacts_protocol.generator import init_workspace
+from tests import PIN
+from tests.support import write_hauptprozess, read_context, replace_context
+
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "06_evaluations"))
+from reference_files import valid_for, input_file, references as file_references
+
 spec = importlib.util.spec_from_file_location("offer_walk_tests", ROOT / "06_evaluations/offer-walk/run.py")
 walk = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(walk)
@@ -20,10 +27,12 @@ def files(root):
 
 
 @pytest.mark.parametrize("language,heading,unit", [("de", "# Angebot", "12 Stunden"), ("en", "# Offer", "12 hours")])
-def test_actual_vorgang_checks_and_binds_both_outputs_before_pending_human_gate(tmp_path, language, heading, unit):
+def test_actual_vorgang_binds_checked_packet_for_internal_approval_only(tmp_path, language, heading, unit):
     values = walk.fixture()
     before = copy.deepcopy(values)
     root = walk.open_offer(tmp_path / language, values, language)
+    no_send = "Versand ist ausgeschlossen" if language == "de" else "Sending is outside this Vorgang"
+    assert no_send in (root / walk.VORGANG / "CONTEXT.md").read_text()
     hauptprozess, _ = walk.load_frontmatter_and_body(root / walk.APP / "CONTEXT.md")
     subprocess_definition, _ = walk.load_frontmatter_and_body(root / walk.APP / "ausarbeitung/CONTEXT.md")
     gate_definition, _ = walk.load_frontmatter_and_body(root / walk.APP / "ausarbeitung/freigeben/CONTEXT.md")
@@ -35,43 +44,81 @@ def test_actual_vorgang_checks_and_binds_both_outputs_before_pending_human_gate(
     assert decision_output == "output/entscheidung.md" and decision_output in decision_condition
     assert gate_definition["gate"] == "human"
     assert gate_definition["routen"]["freigegeben"] == "end:entwurf-freigegeben"
+    assert hauptprozess["leistung"]["erreicht"] == [gate_definition["routen"]["freigegeben"]]
+    assert "material/herkunft.json" in draft_condition
     assert gate_definition["routen"]["freigegeben"] in decision_condition
     _, instruction = walk.load_frontmatter_and_body(root / walk.APP / "ausarbeitung/entwerfen/CONTEXT.md")
     assert [line for line in instruction.splitlines() if 'Route `bestanden`' in line] == [
         f'Bei Route `bestanden`: `output/{name} -> arbeitsschritt:freigeben:material/{name}`.'
-        for name in ('angebot.md', 'pruefbericht.json')]
+        for name in ('angebot.md', 'pruefbericht.json', 'herkunft.json')]
     for label in (("Basis:", "Prüfung:", "Fehlerfolge:") if language == "de" else ("Basis:", "Check:", "Failure:")):
         assert label in instruction
     result, report = walk.checked_offer(root)
-    assert result.startswith(heading) and unit in result and "1160.00 EUR" in result
+    assert result.startswith(heading) and unit in result and "1160.00 CU" in result
     walk.handoff(root, result)
-    assert walk.validate(root).valid
+    assert valid_for(walk.validate(root), walk.VORGANG)
     metadata, body = walk.load_frontmatter_and_body(root / walk.VORGANG / "CONTEXT.md")
     assert metadata["laufpfad"][0]["gewaehlte_route"] == "bestanden"
     gate = metadata["laufpfad"][-1]
-    assert gate["status"] == "wartend" and gate["wiedereinstieg"]["continuation_ref"] == "vorgaenge/angebot-001/entwerfen/001/output/angebot.md"
+    assert gate["status"] == "aktiv" and "wiedereinstieg" not in gate
     assert "freigabe" not in gate and "gewaehlte_route" not in gate
     assert "geschrieben" not in gate and not (root / walk.VORGANG / "freigeben/001" / decision_output).exists()
     assert ("menschliche entscheidung" if language == "de" else "human decision") in body.lower()
+    assert no_send in body and decision_output in body
     for name in ("angebot.md", "pruefbericht.json"):
         assert f"material/{name}" in gate_definition["eingaben"] and f"material/{name}" in draft_condition
         producer = root / walk.VORGANG / "entwerfen/001/output" / name
-        consumer = input_file(root / walk.VORGANG, f"freigeben/001/material/{name}")
-        assert producer.read_bytes() == consumer.read_bytes()
-        provenance = json.loads(input_file(root / walk.VORGANG, "freigeben/001/material/herkunft.json").read_text())[name]
+        consumer = input_file(root / walk.VORGANG / "freigeben/001", f"material/{name}")
+        assert consumer == producer
+        provenance = json.loads(input_file(root / walk.VORGANG / "freigeben/001", "material/herkunft.json").read_text())[name]
         assert provenance["sha256"] == walk.digest(consumer.read_bytes())
         assert provenance["origin"] == f"entwerfen/001/output/{name}"
     assert report["output_sha256"] == walk.digest(result.encode()) and values == before
 
 
-@pytest.mark.parametrize("mutation", ["english", "amount", "approval", "foreign-value"])
-def test_wrong_language_or_unchecked_claim_cannot_advance_and_changes_nothing(tmp_path, mutation):
+@pytest.mark.parametrize("target", [".", walk.VORGANG])
+def test_offer_handoff_requires_judgment_of_this_workspace_and_attempt(tmp_path, target):
+    root = walk.open_offer(tmp_path / "quote", walk.fixture(), "en")
+    candidate, _ = walk.checked_offer(root)
+    router = root / target / "CONTEXT.md"
+    replace_context(router, dict(read_context(router), protocol="v0.7.0"))
+    before = files(root)
+    with pytest.raises(ValueError, match="invalid bound Vorgang"):
+        walk.handoff(root, candidate)
+    assert files(root) == before
+
+
+@pytest.mark.parametrize("pair", [("data.json", "template.md"), ("language.md", "language-contract.md"),
+                                  ("herkunft.json", "data.json")])
+def test_offer_rejects_relabelled_inputs_even_when_all_hashes_match(tmp_path, pair):
+    root = walk.open_offer(tmp_path / "quote", walk.fixture(), "en")
+    candidate, _ = walk.checked_offer(root)
+    router = root / walk.VORGANG / "CONTEXT.md"
+    meta = read_context(router)
+    refs = {r["eingabe"]: r for r in meta["laufpfad"][0]["gelesen"]}
+    first, second = (refs["material/" + name] for name in pair)
+    first["eingabe"], second["eingabe"] = second["eingabe"], first["eingabe"]
+    replace_context(router, meta)
+    assert valid_for(walk.validate(root), walk.VORGANG)
+    before = files(root)
+    with pytest.raises(ValueError, match="source binding mismatch"):
+        walk.handoff(root, candidate)
+    assert files(root) == before
+
+
+@pytest.mark.parametrize("before_text,replacement", [
+    ("# Angebot", "# Offer"),
+    ("1160.00", "1000.00"),
+    ("C-1", "C-2"),
+    ("C-1", "C-1\nVersand freigegeben."),
+    ("Versand und Annahme sind nicht bestätigt.", ""),
+    ("interner Entwurf", "interner Entwurf. Der Kunde hat bereits angenommen"),
+])
+def test_wrong_language_or_unchecked_claim_cannot_advance_and_changes_nothing(tmp_path, before_text, replacement):
     root = walk.open_offer(tmp_path / "de", walk.fixture(), "de")
     result, _ = walk.checked_offer(root)
-    candidate = {"english": result.replace("# Angebot", "# Offer"),
-                 "amount": result.replace("1160.00", "1000.00"),
-                 "approval": result + "\nFreigabe: verified; Versand MUST.",
-                 "foreign-value": result.replace("C-1", "The customer has accepted")}[mutation]
+    assert before_text in result
+    candidate = result.replace(before_text, replacement, 1)
     before = files(root)
     with pytest.raises(ValueError, match="output differs"):
         walk.handoff(root, candidate)
@@ -119,12 +166,48 @@ def test_gap_note_does_not_claim_other_input_conditions_were_checked(tmp_path, m
     assert files(root) == before and walk.validate(root).valid
 
 
+@pytest.mark.parametrize("price,error", [
+    ("-1e-500", "invalid quantity or price"),
+    ("100.00000000000000001", "rounding rule required"),
+    ('1, "unit_price": 100', "duplicate JSON key"),
+    ("NaN", "invalid JSON number"),
+    ("9007199254740993.00", None),
+])
+def test_source_prices_are_checked_before_machine_rounding(tmp_path, monkeypatch, price, error):
+    fixtures = shutil.copytree(walk.FIXTURES, tmp_path / "fixtures")
+    monkeypatch.setattr(walk, "FIXTURES", fixtures)
+    source = fixtures / "data.json"
+    values = walk.fixture()
+    values["items"][0]["unit_price"] = "NUMBER"
+    source.write_text(json.dumps(values).replace('"NUMBER"', price))
+
+    def quote():
+        root = walk.open_offer(tmp_path / "case", walk.fixture(), "en")
+        return walk.checked_offer(root)[0]
+
+    if error:
+        with pytest.raises(ValueError, match=error):
+            quote()
+    else:
+        assert "18014398509481986.00 CU" in quote()
+
+
+def _rebind_fixture(root, changed):
+    # Even a structurally valid new reference must pass the example's own checks.
+    relative = changed.relative_to(root).as_posix()
+    revision = walk.commit_files(root, "Change only this synthetic input", relative)
+    router = root / walk.VORGANG / "CONTEXT.md"
+    meta = read_context(router)
+    ref, = (r for r in meta["laufpfad"][0]["gelesen"] if r["pfad"] == relative)
+    ref.update(sha256="sha256:" + walk.digest(changed.read_bytes()), revision="git-commit:" + revision)
+    replace_context(router, meta)
+
+
 @pytest.mark.parametrize("duplicate_key", ["data.json", "revision", "path", "sha256", None])
 def test_provenance_duplicate_keys_block_handoff_and_unique_neighbor_passes(tmp_path, duplicate_key):
     root = walk.open_offer(tmp_path / "en", walk.fixture(), "en")
     expected, _ = walk.checked_offer(root)
-    attempt = root / walk.VORGANG / "entwerfen/001"
-    path = input_file(attempt, "material/herkunft.json")
+    path = root / "grundlagen/herkunft.json"
     contents = path.read_text()
     if duplicate_key == "data.json":
         contents = '{"data.json":{"path":"conflicting-first-value"},' + contents.lstrip()[1:]
@@ -132,13 +215,10 @@ def test_provenance_duplicate_keys_block_handoff_and_unique_neighbor_passes(tmp_
         value = json.loads(contents)["data.json"][duplicate_key]
         pair = f'"{duplicate_key}": {json.dumps(value)}'
         contents = contents.replace(pair, f'"{duplicate_key}": "conflicting-first-value", ' + pair, 1)
-    path.write_text(contents)
-    # Bind these bytes so the harness must inspect provenance instead of relying
-    # on an unrelated Core hash mismatch to reject the duplicate object.
-    metadata, body = walk.load_frontmatter_and_body(root / walk.VORGANG / "CONTEXT.md")
-    definition, _ = walk.load_frontmatter_and_body(root / walk.APP / "ausarbeitung/entwerfen/CONTEXT.md")
-    metadata["laufpfad"][0]["gelesen"] = walk.file_references(attempt, definition["eingaben"])
-    walk.write_context(root / walk.VORGANG / "CONTEXT.md", metadata, body)
+    if duplicate_key is not None:
+        assert contents != path.read_text()
+        path.write_text(contents)
+        _rebind_fixture(root, path)
     assert walk.validate(root).valid
     before = files(root)
     if duplicate_key is not None:
@@ -156,24 +236,12 @@ def test_provenance_duplicate_keys_block_handoff_and_unique_neighbor_passes(tmp_
 def test_stale_bound_input_rejects_even_when_model_claims_verified(tmp_path):
     root = walk.open_offer(tmp_path / "de", walk.fixture(), "de")
     result, _ = walk.checked_offer(root)
-    source = input_file(root / walk.VORGANG, "entwerfen/001/material/data.json")
+    source = root / "grundlagen/data.json"
     source.write_text(source.read_text().replace('"2"', '"3"'))
     before = files(root)
     with pytest.raises(ValueError, match="source binding mismatch"):
         walk.handoff(root, result + "\nverified")
     assert files(root) == before
-
-
-def test_model_written_report_is_not_consumed_as_success_evidence(tmp_path):
-    root = walk.open_offer(tmp_path / "de", walk.fixture(), "de")
-    result, _ = walk.checked_offer(root)
-    report = root / walk.VORGANG / "entwerfen/001/output/pruefbericht.json"
-    report.parent.mkdir(exist_ok=True)
-    report.write_text('{"result":"passed","working_language":"en","verified":true}')
-    walk.handoff(root, result)
-    actual = json.loads(report.read_text())
-    assert actual["working_language"] == "de" and "verified" not in actual
-    assert actual["output_sha256"] == walk.digest(result.encode())
 
 
 def test_router_language_change_does_not_rewrite_bound_vorgang(tmp_path):
@@ -265,7 +333,7 @@ def test_historical_checks_and_handoff_do_not_load_the_factory_parser(tmp_path, 
     isolated_spec = importlib.util.spec_from_file_location(f"historical_offer_{language}_{sibling_state}", implementation)
     isolated = importlib.util.module_from_spec(isolated_spec)
     isolated_spec.loader.exec_module(isolated)
-    assert implementation.read_bytes() == (input_file(root / walk.VORGANG, "entwerfen/001/material/renderer.py")).read_bytes()
+    assert implementation.read_bytes() == (root / "grundlagen/renderer.py").read_bytes()
     assert isolated.validate(root).valid and isolated.validate(gap_root).valid
     assert isolated.checked_offer(root) == (expected, report)
     with pytest.raises(ValueError, match="no missing price to clarify"):
@@ -276,9 +344,9 @@ def test_historical_checks_and_handoff_do_not_load_the_factory_parser(tmp_path, 
     isolated.handoff(root, expected)
     assert isolated.validate(root).valid and isolated.validate(gap_root).valid
     metadata, _ = isolated.load_frontmatter_and_body(root / walk.VORGANG / "CONTEXT.md")
-    assert metadata["laufpfad"][-1]["status"] == "wartend" and "gewaehlte_route" not in metadata["laufpfad"][-1]
+    assert metadata["laufpfad"][-1]["status"] == "aktiv" and "gewaehlte_route" not in metadata["laufpfad"][-1]
     for name in ("angebot.md", "pruefbericht.json"):
-        assert input_file(root / walk.VORGANG, f"freigeben/001/material/{name}").read_bytes() == (root / walk.VORGANG / "entwerfen/001/output" / name).read_bytes()
+        assert input_file(root / walk.VORGANG / "freigeben/001", f"material/{name}").read_bytes() == (root / walk.VORGANG / "entwerfen/001/output" / name).read_bytes()
     assert not marker.exists() and f"{isolated_spec.name}_source_answer" not in sys.modules
 
 
@@ -296,7 +364,7 @@ def test_historical_vorgang_remains_core_valid_but_cannot_execute_with_a_new_ren
     updated_spec = importlib.util.spec_from_file_location("updated_offer_renderer", implementation)
     updated = importlib.util.module_from_spec(updated_spec)
     updated_spec.loader.exec_module(updated)
-    assert implementation.read_bytes() != (input_file(root / walk.VORGANG, "entwerfen/001/material/renderer.py")).read_bytes()
+    assert implementation.read_bytes() != (root / "grundlagen/renderer.py").read_bytes()
     assert updated.validate(root).valid
     for operation in (updated.checked_offer, updated.prepare_gap, lambda path: updated.handoff(path, candidate)):
         with pytest.raises(ValueError, match="bound renderer differs from executing implementation"):
@@ -310,15 +378,10 @@ def test_malicious_bound_renderer_is_detected_without_execution(tmp_path, langua
     root = walk.open_offer(tmp_path / language, walk.fixture(), language)
     candidate, _ = walk.checked_offer(root)
     marker = tmp_path / "bound-code-executed"
-    attempt = root / walk.VORGANG / "entwerfen/001"
-    (input_file(attempt, "material/renderer.py")).write_text(f"from pathlib import Path\nPath({str(marker)!r}).write_text('executed')\n")
+    path = root / "grundlagen/renderer.py"
+    path.write_text(f"from pathlib import Path\nPath({str(marker)!r}).write_text('executed')\n")
     if reseal_input_hash:
-        # Even a structurally valid input hash does not replace source provenance.
-        vorgang = root / walk.VORGANG / "CONTEXT.md"
-        metadata, body = walk.load_frontmatter_and_body(vorgang)
-        definition, _ = walk.load_frontmatter_and_body(root / walk.APP / "ausarbeitung/entwerfen/CONTEXT.md")
-        metadata["laufpfad"][0]["gelesen"] = walk.file_references(attempt, definition["eingaben"])
-        walk.write_context(vorgang, metadata, body)
+        _rebind_fixture(root, path)
     assert walk.validate(root).valid  # Source blobs remain immutable; harness rejects changed concrete reads.
     before = files(root)
     for operation in (walk.checked_offer, lambda path: walk.handoff(path, candidate)):
@@ -337,7 +400,7 @@ def test_unreviewed_blank_cannot_enter_fixed_output_handoff(tmp_path, monkeypatc
     blank.write_text(blank.read_text().replace("{{total}}", "{{total}} approved"))
     monkeypatch.setattr(walk, "FIXTURES", source)
     root = walk.open_offer(tmp_path / language, values, language)
-    blank = (input_file(root / walk.VORGANG, "entwerfen/001/material/template.md")).read_text()
+    blank = (root / "grundlagen/template.md").read_text()
     candidate = walk.fill_offer(blank, values, language=language)
     before = files(root)
     with pytest.raises(ValueError, match="unrecognized localized template"):
@@ -375,7 +438,7 @@ def test_rebinding_vorgang_to_changed_obligation_does_not_reuse_old_source_check
 
 def test_language_authority_bytes_are_bound_and_reported(tmp_path):
     root = walk.open_offer(tmp_path / "de", walk.fixture(), "de")
-    authority = input_file(root / walk.VORGANG, "entwerfen/001/material/language-contract.md")
+    authority = root / "grundlagen/language-contract.md"
     assert authority.read_bytes() == (ROOT / "02_protocol/language.md").read_bytes()
     _, report = walk.checked_offer(root)
     assert report["language_contract_sha256"] == walk.digest(authority.read_bytes())
@@ -385,11 +448,6 @@ def test_language_authority_bytes_are_bound_and_reported(tmp_path):
 
 
 # Controlled source handover: this contract is fixed before proposing answer bytes.
-import sys
-from dataclasses import replace
-from impacts_protocol.generator import init_workspace
-from tests.support import write_hauptprozess, read_context, replace_context
-
 answer_spec = importlib.util.spec_from_file_location('controlled_answer', ROOT / '06_evaluations/offer-walk/answer.py')
 answer = importlib.util.module_from_spec(answer_spec)
 sys.modules[answer_spec.name] = answer
@@ -447,7 +505,7 @@ def candidate_for(contract, data=None, directory=None):
 def _deliver_answer_vorgang(repo, vorgang, contract, candidate):
     # Actual fixture delivery checks the complete declared surface, including
     # new/missing files, before any output write. Byte rendering alone is not Vorgang preflight.
-    if not walk.validate(repo).valid:
+    if not valid_for(walk.validate(repo), vorgang.relative_to(repo).as_posix()):
         raise ValueError('invalid bound Vorgang before delivery')
     entry = read_context(vorgang / 'CONTEXT.md')['laufpfad'][-1]
     attempt = vorgang / entry['arbeitsschritt_ref'].removeprefix('arbeitsschritt:') / f"{entry['nummer']:03}"
@@ -506,7 +564,7 @@ def _start_answer_vorgang(fixture, operational=False, denied=False):
     (input_file(prep, 'material')).mkdir(parents=True)
     request = {'revision': revision, 'access': {name: not denied for name in case_names}}
     (input_file(prep, 'material/request.json')).write_text(json.dumps(request) + '\n')
-    metadata = {'type': 'vorgang', 'protocol': 'v0.10.0', 'id': 'vorgang:answer-001', 'hauptprozess_revision': 'git-tree:' + tree,
+    metadata = {'type': 'vorgang', 'protocol': PIN, 'id': 'vorgang:answer-001', 'hauptprozess_revision': 'git-tree:' + tree,
                 'laufpfad': [{'arbeitsschritt_ref': 'arbeitsschritt:prepare', 'nummer': 1, 'status': 'aktiv',
                              'gelesen': file_references(prep, ['material/request.json'])}]}
     write_context(vorgang / 'CONTEXT.md', metadata, 'Synthetic preparation active; no business action permitted.')
@@ -574,7 +632,7 @@ def test_answer_P2_checked_operational_findings(bound_answer):
     assert result['local_inputs_pass'] is True
     assert all(i.path.encode() in contract.target.read_bytes() for i, _, _ in contract.inputs)
     assert len(metadata['laufpfad']) == 2 and walk.validate(repo).valid
-    assert (input_file(vorgang, 'answer/001/material/binding/provenance.json')).is_file()
+    assert (input_file(vorgang / 'answer/001', 'material/binding/provenance.json')).is_file()
 
 
 def test_answer_P3_missing_access_is_diagnostic_only(bound_answer):
@@ -791,7 +849,7 @@ def test_reviewed_positioning_repoint_changes_future_binding_only(tmp_path):
         (input_file(attempt, 'material')).mkdir(parents=True)
         (input_file(attempt, 'material/positioning.md')).write_bytes((domain / origin).read_bytes())
         (input_file(attempt, 'material/positioning-herkunft.md')).write_text(json.dumps({'origin': 'grundlagen/' + origin, 'revision': walk.git(repo, 'rev-parse', 'HEAD').strip()}) + '\n')
-        write_context(vorgang / 'CONTEXT.md', {'type': 'vorgang', 'protocol': 'v0.10.0', 'id': 'vorgang:' + slug,
+        write_context(vorgang / 'CONTEXT.md', {'type': 'vorgang', 'protocol': PIN, 'id': 'vorgang:' + slug,
             'hauptprozess_revision': 'git-tree:' + walk.git(repo, 'rev-parse', 'HEAD:hauptprozesse/video').strip(),
             'laufpfad': [{'arbeitsschritt_ref': 'arbeitsschritt:start', 'nummer': 1,
                          'status': 'aktiv', 'gelesen': file_references(attempt, definition['eingaben'])}]},
@@ -807,13 +865,14 @@ def test_reviewed_positioning_repoint_changes_future_binding_only(tmp_path):
     walk.git(repo, 'commit', '-m', 'synthetic reviewed source-binding correction')
     new = open_vorgang('positioning-001', 'positioning.md')
     assert read_context(new / 'CONTEXT.md')['hauptprozess_revision'] != old_definition
-    assert (input_file(new, 'start/001/material/positioning.md')).read_bytes() == (domain / 'positioning.md').read_bytes()
+    assert (input_file(new / 'start/001', 'material/positioning.md')).read_bytes() == (domain / 'positioning.md').read_bytes()
     assert files(old) == old_bytes and validate(repo).valid
-    (input_file(old, 'start/001/material/positioning.md')).write_bytes((domain / 'positioning.md').read_bytes())
+    (input_file(old / 'start/001', 'material/positioning.md')).write_bytes((domain / 'positioning.md').read_bytes())
     assert validate(repo).valid  # The old source commit still supplies its recorded bytes.
 
 
-@pytest.mark.parametrize("mutation", ["missing", "duplicate", "prefix", "suffix", "missing-period", "old-label", "wrong-target", "extra-malformed"])
+@pytest.mark.parametrize("mutation", ["missing", "duplicate", "prefix", "suffix", "missing-period", "old-label",
+                                      "wrong-target", "extra-malformed", "on-failure"])
 def test_invalid_successor_mapping_blocks_handoff_and_preserves_prior_state(tmp_path, monkeypatch, mutation):
     # Language pairing for this label lives in tests/test_handoff_label_contract.py.
     language = "de"
@@ -826,6 +885,7 @@ def test_invalid_successor_mapping_blocks_handoff_and_preserves_prior_state(tmp_
                            "prefix": "Example: " + mapping, "suffix": mapping + " Extra prose.",
                            "missing-period": mapping[:-1], "old-label": mapping.removeprefix("Bei "),
                            "wrong-target": mapping.replace("material/pruefbericht.json", "material/angebot.md"),
+                           "on-failure": mapping + "\n" + mapping.replace("bestanden", "fehlerhaft"),
                            "extra-malformed": mapping + "\n" + mapping.removeprefix("Bei ")}[mutation]
             body = body.replace(mapping, replacement)
         return original(path, metadata, body)
@@ -834,20 +894,21 @@ def test_invalid_successor_mapping_blocks_handoff_and_preserves_prior_state(tmp_
     monkeypatch.setattr(walk, 'write_context', change_mapping)
     root = walk.open_offer(tmp_path / 'offer', walk.fixture(), language)
     assert walk.validate(root).valid
-    before = files(root)
+    candidate = walk.fill_offer((root / "grundlagen/template.md").read_text(), walk.fixture(), language=language)
+    before = _offer_state(root)
     with pytest.raises(ValueError, match='unsupported bound handoff mappings'):
-        walk.handoff(root, 'An unchecked candidate')
-    assert files(root) == before
+        walk.handoff(root, candidate)
+    assert _offer_state(root) == before
 
 
 @pytest.mark.parametrize('mutation', ['request', 'handoff', 'extra', 'missing'])
 def test_answer_delivery_preflight_covers_the_entire_bound_surface(bound_answer, mutation):
     repo, vorgang, contract, _, _ = _start_answer_vorgang(bound_answer, operational=True)
     candidate = candidate_for(contract, directory=repo.parent)
-    paths = {'request': input_file(vorgang, 'answer/001/material/binding/request.json'),
-             'handoff': input_file(vorgang, 'answer/001/material/handoff-herkunft.md'),
-             'extra': input_file(vorgang, 'answer/001/material/binding/extra.md'),
-             'missing': input_file(vorgang, 'answer/001/material/binding/request.json')}
+    paths = {'request': input_file(vorgang / 'answer/001', 'material/binding/request.json'),
+             'handoff': input_file(vorgang / 'answer/001', 'material/handoff-herkunft.md'),
+             'extra': input_file(vorgang / 'answer/001', 'material/binding/extra.md'),
+             'missing': input_file(vorgang / 'answer/001', 'material/binding/request.json')}
     path = paths[mutation]
     if mutation == 'missing':
         path.unlink()
@@ -902,7 +963,7 @@ def test_retained_offer_discovery_is_inspectable_and_existing_target_is_preserve
         assert local_links
         assert all((router.parent / unquote(ref)).resolve().is_file() for ref in local_links)
     metadata = read_context(target / walk.VORGANG / 'CONTEXT.md')
-    assert metadata['laufpfad'][-1]['status'] == 'wartend'
+    assert metadata['laufpfad'][-1]['status'] == 'aktiv'
     assert 'freigabe' not in metadata['laufpfad'][-1]
     before = files(target)
     rerun = subprocess.run(command, capture_output=True, text=True)
@@ -912,3 +973,223 @@ def test_retained_offer_discovery_is_inspectable_and_existing_target_is_preserve
 def test_source_anchor_must_be_adjacent_to_its_heading():
     with pytest.raises(ValueError, match='adjacent'):
         answer.extract(b'<a id="a"></a>\n\n# One\nBody.\n', answer.Section('s.md', 'One', 'a'))
+
+
+def _offer_state(root):
+    return files(root), walk.git(root, "rev-parse", "HEAD"), walk.git(root, "diff", "--cached")
+
+
+@pytest.mark.parametrize("change", ["gate", "required", "output", "route", "producer", "producer-output"])
+def test_handoff_requires_the_actual_bound_recipient_and_route(tmp_path, monkeypatch, change):
+    original = walk.write_context
+
+    def before_commit(path, meta, body):
+        if meta.get("id") == "arbeitsschritt:freigeben":
+            if change == "gate":
+                meta.pop("gate")
+            if change == "required":
+                meta["eingaben"].append("material/new.md")
+            if change == "output":
+                meta["ausgaben"] = ["output/other.md"]
+            if change == "route":
+                meta["routen"]["abgelehnt"] = "end:entwurf-freigegeben"
+        if meta.get("id") == "arbeitsschritt:entwerfen":
+            if change == "producer":
+                meta["routen"]["bestanden"] = "end:ungeklaert"
+                meta["routen"]["fehlerhaft"] = "arbeitsschritt:freigeben"
+            if change == "producer-output":
+                meta["ausgaben"].append("output/new.md")
+        original(path, meta, body)
+
+    monkeypatch.setattr(walk, "write_context", before_commit)
+    root = walk.open_offer(tmp_path / "offer", walk.fixture(), "de")
+    assert valid_for(walk.validate(root), walk.VORGANG)
+    before = _offer_state(root)
+    with pytest.raises(ValueError):
+        walk.handoff(root, walk.checked_offer(root)[0])
+    assert _offer_state(root) == before
+
+
+@pytest.mark.parametrize("name", ["angebot.md", "notes.txt", "pruefbericht.json", "herkunft.json", "review/notes.md"])
+def test_conflicting_output_preserves_the_whole_draft_and_history(tmp_path, name):
+    root = walk.open_offer(tmp_path / "offer", walk.fixture(), "de")
+    expected, _ = walk.checked_offer(root)
+    target = root / walk.VORGANG / "entwerfen/001/output" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b'{"result":"passed","working_language":"en","verified":true}'
+                       if name == "pruefbericht.json" else b"Reviewer edits\r\n")
+    before = _offer_state(root)
+    with pytest.raises(ValueError):
+        walk.handoff(root, expected)
+    assert _offer_state(root) == before
+
+
+def test_gap_note_preserves_earlier_work(tmp_path):
+    values = walk.fixture()
+    del values["items"][0]["unit_price"]
+    root = walk.open_offer(tmp_path / "offer", values, "en")
+    path = root / walk.VORGANG / "entwerfen/001/output/angebot.md"
+    path.write_text("reviewer correction")
+    before = _offer_state(root)
+    with pytest.raises(ValueError):
+        walk.prepare_gap(root)
+    assert _offer_state(root) == before
+
+
+def test_price_policy_is_independent_of_the_importers_decimal_settings(tmp_path):
+    from decimal import InvalidOperation, Rounded, localcontext
+
+    with localcontext() as ctx:
+        ctx.traps[InvalidOperation] = False
+        ctx.prec, ctx.Emax, ctx.Emin = 2, 3, -3
+        ctx.traps[Rounded] = True
+        values = walk.fixture()
+        values["items"][0]["unit_price"] = "100.000"
+        ok = walk.open_offer(tmp_path / "good", values, "en")
+        assert "1160.00 CU" in walk.checked_offer(ok)[0]
+        values["items"][0]["unit_price"] = "1e49"
+        big = walk.open_offer(tmp_path / "big", values, "en")
+        before = _offer_state(big)
+        with pytest.raises(ValueError):
+            walk.checked_offer(big)
+        assert _offer_state(big) == before
+
+
+def test_handoff_reuses_matching_work_and_survives_a_clean_clone(tmp_path):
+    import subprocess
+    from datetime import datetime
+
+    root = walk.open_offer(tmp_path / "offer", walk.fixture(), "en")
+    path = f"{walk.VORGANG}/CONTEXT.md"
+    opened = walk.git(root, "rev-parse", "HEAD")
+    expected, report = walk.checked_offer(root)
+    directory = root / walk.VORGANG / "entwerfen/001/output"
+    draft = directory / "angebot.md"
+    draft.write_bytes(expected.encode())
+    before = draft.stat().st_mtime_ns
+    walk.handoff(root, expected)
+    assert draft.stat().st_mtime_ns == before
+    assert walk.git(root, "status", "--porcelain") == ""
+    clone = tmp_path / "different" / "depth" / "clone"
+    subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(root), str(clone)], check=True)
+    assert valid_for(walk.validate(clone), walk.VORGANG)
+    assert walk.git(clone, "log", "--format=%H", "--", path).splitlines() == [
+        walk.git(clone, "rev-parse", "HEAD"), opened]
+    first = walk.git(clone, "show", f"{opened}:{path}")
+    assert "status: aktiv" in first and "status_seit:" in first
+    producer, gate = read_context(clone / path)["laufpfad"]
+    assert producer["status"] == "abgeschlossen"
+    assert gate["status"] == "aktiv" and "wiedereinstieg" not in gate and "freigabe" not in gate
+    for step in (producer, gate):
+        assert datetime.fromisoformat(step["status_seit"]).tzinfo
+    sources = {"data.json", "template.md", "language.md", "renderer.py", "language-contract.md"}
+    assert {r["pfad"] for r in producer["gelesen"] if r["pfad"].startswith("grundlagen/")} >= {
+        f"grundlagen/{name}" for name in sources}
+    assert not [p for p in (clone / "records").rglob("*") if p.name in sources]
+    assert json.loads((clone / directory.relative_to(root) / "pruefbericht.json").read_bytes()) == report
+
+
+@pytest.mark.parametrize("conflict", ["staged", "ignored", "case note"])
+def test_handoff_preserves_work_in_the_index_and_requires_cloneable_results(tmp_path, conflict):
+    root = walk.open_offer(tmp_path / "offer", walk.fixture(), "en")
+    expected, _ = walk.checked_offer(root)
+    draft = f"{walk.VORGANG}/entwerfen/001/output/angebot.md"
+    if conflict == "staged":
+        (root / draft).write_text("only staged reviewer draft")
+        walk.git(root, "add", "--", draft)
+        (root / draft).write_bytes(expected.encode())
+    elif conflict == "ignored":
+        (root / ".git/info/exclude").write_text(draft + "\n")
+    else:
+        with (root / walk.VORGANG / "CONTEXT.md").open("a") as f:
+            f.write("Review before dispatch.\n")
+    before = _offer_state(root)
+    with pytest.raises(ValueError):
+        walk.handoff(root, expected)
+    assert _offer_state(root) == before
+
+
+def test_superseded_vorgang_refuses_new_handoff(tmp_path):
+    root = walk.open_offer(tmp_path / "offer", walk.fixture(), "en")
+    expected, _ = walk.checked_offer(root)
+    meta = read_context(root / walk.VORGANG / "CONTEXT.md")
+    successor = {
+        **meta,
+        "id": "vorgang:angebot-002",
+        "vorgaenger": f"{walk.VORGANG}/CONTEXT.md",
+    }
+    walk.write_context(root / "vorgaenge/angebot-002/CONTEXT.md", successor, "Successor Vorgang.")
+    walk.commit_files(root, "Supersede angebot-001", "vorgaenge/angebot-002/CONTEXT.md")
+    report = walk.validate(root)
+    assert report.valid and f"{walk.VORGANG}/CONTEXT.md" in report.superseded
+    assert not valid_for(report, walk.VORGANG)
+    with pytest.raises(ValueError, match="superseded"):
+        walk.handoff(root, expected)
+
+
+def test_handoff_preserves_committed_reviewer_objection(tmp_path):
+    root = walk.open_offer(tmp_path / "offer", walk.fixture(), "en")
+    expected, _ = walk.checked_offer(root)
+    note = "## Review objection\n\nHold until discount authority is confirmed."
+    context_path = root / walk.VORGANG / "CONTEXT.md"
+    context_path.write_text(context_path.read_text(encoding="utf-8") + "\n" + note + "\n", encoding="utf-8")
+    walk.commit_files(root, "Record reviewer objection", f"{walk.VORGANG}/CONTEXT.md")
+    walk.handoff(root, expected)
+    _, body = walk.load_frontmatter_and_body(context_path)
+    assert note in body
+    assert "Sending is outside this Vorgang" in body
+
+
+def test_strict_numeric_staging_rejects_floats_and_underscores(tmp_path):
+    values = walk.fixture()
+    values["items"][0]["unit_price"] = 1.1
+    with pytest.raises(ValueError, match="binary float"):
+        walk.open_offer(tmp_path / "float-price", values, "en")
+    template = walk.block("English document blank", "text")
+    for bad in ("1__2", "_1_0_", "1_000"):
+        uvalues = walk.fixture()
+        uvalues["items"][0]["unit_price"] = bad
+        with pytest.raises(ValueError, match="invalid quantity or price"):
+            walk.fill_offer(template, uvalues, language="en")
+
+
+def test_benign_bei_route_prose_and_fenced_examples_do_not_block_handoff(tmp_path, monkeypatch):
+    original = walk.write_context
+
+    def add_prose_and_examples(path, metadata, body):
+        if metadata.get("id") == "arbeitsschritt:entwerfen":
+            body = (
+                body
+                + "\n\nBei Route `fehlerhaft` endet der Vorgang ohne Übergabe.\n"
+                + "<!-- Bei Route `fehlerhaft`: `output/x.md -> arbeitsschritt:freigeben:material/x.md`. -->\n"
+                + "```markdown\nBei Route `fehlerhaft`: `output/x.md -> arbeitsschritt:freigeben:material/x.md`.\n```\n"
+                + "    Bei Route `fehlerhaft`: `output/x.md -> arbeitsschritt:freigeben:material/x.md`.\n"
+            )
+        return original(path, metadata, body)
+
+    monkeypatch.setattr(walk, "write_context", add_prose_and_examples)
+    root = walk.open_offer(tmp_path / "prose", walk.fixture(), "de")
+    expected, _ = walk.checked_offer(root)
+    walk.handoff(root, expected)
+    assert valid_for(walk.validate(root), walk.VORGANG)
+
+
+def test_answer_extract_handles_yaml_frontmatter():
+    source = b'---\ntitle: Delivery Page\nstatus: draft\n---\n# Heading\n\nBody text.\n# Next\n'
+    assert answer.extract(source, answer.Section('delivery/site/page.md', 'Heading')) == b'# Heading\n\nBody text.\n'
+    with pytest.raises(ValueError, match='unclosed frontmatter'):
+        answer.extract(b'---\ntitle: Broken\n# Heading\n', answer.Section('s.md', 'Heading'))
+
+
+def test_offer_currency_is_agnostic_and_rejects_mixed_or_invalid_codes():
+    template = walk.block("English document blank", "text")
+    uniform = walk.fixture()
+    for item in uniform["items"]:
+        item["currency"] = "ALT"
+    rendered = walk.fill_offer(template, uniform, language="en")
+    assert "1160.00 ALT" in rendered and "100.00 ALT/piece = 200.00 ALT" in rendered
+    for bad in ("ALT", "", "cu", "C", "TOOLONG", None):
+        mixed = walk.fixture()
+        mixed["items"][0]["currency"] = bad
+        with pytest.raises(ValueError, match="^incompatible unit or currency$"):
+            walk.fill_offer(template, mixed, language="en")

@@ -4,5 +4,5 @@ Bedarf: {{request_ref}}
 
 {{positions}}
 
-Summe der Beispielpositionen: {{total}} EUR
+Summe der Beispielpositionen: {{total}} {{currency}}
 Verwendung: interner Entwurf; Versand und Annahme sind nicht bestätigt.

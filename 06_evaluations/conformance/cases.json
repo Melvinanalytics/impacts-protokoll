@@ -665,7 +665,7 @@
         "not_judged": [
           {
             "path": "vorgaenge/approval-001/CONTEXT.md",
-            "protocol": "v0.11.0"
+            "protocol": "v0.12.0"
           }
         ]
       }
@@ -1623,6 +1623,47 @@
         ],
         "not_judged": []
       }
+    },
+    {
+      "id": "plan-review-join",
+      "command": "validate",
+      "fixture": "fixtures/cases/plan-review-join",
+      "expected": {
+        "exit_code": 0,
+        "valid": true,
+        "issue_codes": [],
+        "not_judged": [],
+        "plans": [
+          {
+            "id": "edition",
+            "path": "delivery/edition",
+            "steps": {
+              "text": [],
+              "layout": [],
+              "review": ["text", "layout"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "plan-dependency-cycle",
+      "command": "validate",
+      "fixture": "fixtures/cases/plan-dependency-cycle",
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "topology.shape"
+        ],
+        "not_judged": []
+      },
+      "expected_issue_paths": [
+        "delivery/edition"
+      ],
+      "expected_issue_messages": [
+        "dependency cycle"
+      ]
     }
   ]
 }

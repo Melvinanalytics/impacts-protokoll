@@ -12,7 +12,7 @@ leistung:
 einstieg_ref: arbeitsschritt:pruefen
 ---
 
-<!-- Translation source: 02_protocol/templates/hauptprozess.md; sha256: ae2fb1b0870173ba4ff76b045747416cb91ad1706a4133b0f913ae38c9e8479f -->
+<!-- Translation source: 02_protocol/templates/hauptprozess.md; sha256: 57ef60450107585e12f0d9aa093c25ed279d14c720ffe390fce4334117f33b62 -->
 
 # Prüffall entscheiden
 
@@ -28,7 +28,7 @@ Empfänger, Beteiligte, Abhängigkeiten und Grenzen der Leistung. Markt-, Nachfr
 
 ## Wertfluss
 
-Wertobjekt und Empfänger; Kunde, Zahler und beteiligte Externe nur bei Relevanz. Jede geforderte Bedingung samt Urheber und Grundlage mit erzeugendem Job, Voraussetzungen und Abnahmenachweis verbinden. Für verbleibende Koordination die von ihr geregelte Abhängigkeit verlinken. Für deren Evidenz die Analysedatei verlinken. Bei einem Produkt oder Service dessen zugesagten oder vereinbarten Umfang vom Ergebnis dieses Prozesses und tatsächlicher Erfüllung unterscheiden. Bestehende Definitionen und Records referenzieren; ungeklärte Abhängigkeiten als `open` mit nächster Aktion und Nutzungsgrenze kennzeichnen.
+Wertobjekt und Empfänger; Kunde, Zahler und beteiligte Externe nur bei Relevanz. Jede geforderte Bedingung samt Urheber und Grundlage mit erzeugendem Job, Voraussetzungen und Abnahmenachweis verbinden. Für verbleibende Koordination die von ihr geregelte Abhängigkeit verlinken. Den Nachweis an seiner Quelle verlinken. Bei einem Produkt oder Service dessen zugesagten oder vereinbarten Umfang vom Ergebnis dieses Prozesses und tatsächlicher Erfüllung unterscheiden. Bestehende Definitionen und Records referenzieren; ungeklärte Abhängigkeiten als `open` mit nächster Aktion und Nutzungsgrenze kennzeichnen.
 
 ## Zielgröße und Leitplanken
 

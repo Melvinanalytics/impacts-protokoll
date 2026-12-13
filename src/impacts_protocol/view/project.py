@@ -406,7 +406,9 @@ def ist_title(model: dict) -> str:
 def overview(workspace: str, pages: dict[str, dict], heads: dict[str, str | None],
              workspace_issues: list[dict], has_head: bool, ist_skipped: list[dict] | None,
              schemas: dict[str, dict], *, records: list[dict] | None = None,
-             system_views: list[dict] | None = None) -> dict:
+             system_views: list[dict] | None = None, workspace_judged: bool = True,
+             pin: str | None = None, release: str | None = None,
+             not_judged: dict | None = None) -> dict:
     """Leistungen, each with its Vorgänge, and the Ist-Prozess files. No edges between Hauptprozesse:
     Core declares none, and the view does not invent them. A Vorgang whose Hauptprozess is
     no longer in the working files keeps the Leistung of the revision it binds."""
@@ -462,10 +464,14 @@ def overview(workspace: str, pages: dict[str, dict], heads: dict[str, str | None
     counts |= {"leistung": counts["hauptprozess"], "vorgang": sum(not m["issues"] and not m.get("not_judged") for m in vorgaenge),
                "versuch": sum(len(m["vorgang"]["meta"]["laufpfad"]) for m in vorgaenge if not m["issues"] and not m.get("not_judged"))}
     result = {"format": "impacts-view/5", "kind": "overview", "selection": {"workspace": workspace, "head": has_head},
+              "workspace_judged": workspace_judged,
+              "protocol": {"pin": pin, "release": release},
               "issues": workspace_issues, "population": population,
               "hauptprozesse": hauptprozesse, "unassigned": unassigned, "ist": ist,
               "due_list": due_list(pages), "funnel": funnel(pages, records), "step_queues": step_queues(pages),
               "data_model": data_model(schemas, counts)}
+    if not_judged is not None:
+        result["not_judged"] = not_judged
     if system_views:
         result["system_views"] = system_views
     return result

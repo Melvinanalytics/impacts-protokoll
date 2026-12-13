@@ -4,6 +4,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -20,7 +21,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from impacts_protocol import init_workspace, validate
 from impacts_protocol.model import derive_progress
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from reference_files import input_file, source_home, references as file_references, content_digest as _content_digest, git as _git
+from impacts_protocol.version import protocol_release
+from reference_files import (
+    HandoffMapping as Handoff,
+    can_continue,
+    content_digest as _content_digest,
+    git as _git,
+    input_file,
+    parse_handoff_mappings,
+    references as file_references,
+    register_record,
+    source_home,
+    valid_for,
+)
 from impacts_protocol.io import (
     DuplicateKeyError,
     load_frontmatter,
@@ -126,25 +139,6 @@ class SourceRef:
 
 
 @dataclass(frozen=True)
-class Handoff:
-    route: str
-    producer_output: str
-    consumer_slug: str
-    consumer_input: str
-
-    def origin(self, producer_slug: str, attempt: int) -> str:
-        return (
-            f"{producer_slug}/{attempt:03d}/"
-            f"{self.producer_output}"
-        )
-
-    @property
-    def provenance_input(self) -> str:
-        path = Path(self.consumer_input)
-        return (path.parent / f"{path.stem}-herkunft{path.suffix}").as_posix()
-
-
-@dataclass(frozen=True)
 class WalkResult:
     routers: tuple[str, ...]
     states: tuple[State, ...]
@@ -172,7 +166,10 @@ class Harness:
     def __init__(self, root: Path, revision: str):
         self.root = root
         self.revision = revision
-        self.vorgang_root = root / "vorgaenge" / VORGANG
+        self.case = f"vorgaenge/{VORGANG}"
+        self.binding = {"type": "vorgang", "protocol": protocol_release(), "id": f"vorgang:{VORGANG}",
+                        "hauptprozess_revision": f"git-tree:{revision}"}
+        self.vorgang_root = root / self.case
         self.laufpfad: list[dict] = []
         self.steps = _hauptprozess_steps(root, revision)
         _check_loop_bounds(root, revision, self.steps)
@@ -181,39 +178,64 @@ class Harness:
     def attempt(self, slug: str, versuch: int) -> Path:
         return self.vorgang_root / slug / f"{versuch:03d}"
 
-    def open(self, slug: str, versuch: int, inputs: dict[str, str]) -> dict:
+    def open(self, slug: str, inputs: dict[str, str]) -> dict:
         if self.laufpfad or self.vorgang_root.exists():
             raise ProofError("Successor must open through a checked advance")
-        proposed = self._proposed_active_entry(slug, versuch)
+        proposed = self._proposed_active_entry(slug)
         self._preflight_vorgang([proposed])
         if self.steps[slug].get("gate") == "human":
             raise ProofError("Human Gate must open through a proven producer handoff")
         # Initial opening has no current Vorgang, but still checks its bound entry
         # and complete input set before creating any attempt files.
         metadata, _ = _frontmatter_and_body(_git_show(self.root, self.revision, "CONTEXT.md").decode())
-        if metadata["einstieg_ref"] != f"arbeitsschritt:{slug}" or versuch != 1:
+        if metadata["einstieg_ref"] != f"arbeitsschritt:{slug}":
             raise ProofError("Initial attempt differs from the Hauptprozess entry")
         self._require_inputs(slug, inputs)
         report = validate(self.root)
-        if not report.valid:
+        if not valid_for(report, self.case, allow_superseded=True):
             raise ProofError("Initial workspace fails validation")
-        attempt = self.attempt(slug, versuch)
+        attempt = self.attempt(slug, proposed["nummer"])
+        if source_home(attempt).exists():
+            raise ProofError("Initial attempt already has source records")
         _preflight_files(attempt, inputs)
         _write_files(attempt, inputs)
-        entry = self._active_entry(slug, versuch, attempt)
+        entry = self._active_entry(slug, proposed["nummer"], attempt)
         self.laufpfad.append(entry)
         self._write()
         return entry
 
-    def wait(self, entry: dict, ausloeser: str, continuation_ref: str) -> None:
+    def wait(self, entry: dict, ausloeser: str, continuation_ref: str, *, faellig: str | None = None) -> None:
         self._preflight_current(entry)
+        if not isinstance(continuation_ref, str) or not continuation_ref.strip():
+            raise ProofError("Continuation request must be in the waiting attempt's output")
+        slug = entry["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
+        attempt = self.attempt(slug, entry["nummer"])
+        relative_ref = Path(continuation_ref)
+        if relative_ref.is_absolute() or ".." in relative_ref.parts or "\\" in continuation_ref:
+            raise ProofError("Continuation request must be in the waiting attempt's output")
+        request = self.root / relative_ref
+        try:
+            request.relative_to(attempt / "output")
+        except ValueError as error:
+            raise ProofError("Continuation request must be in the waiting attempt's output") from error
+        try:
+            if (request.is_symlink()
+                    or any(p.is_symlink() for p in request.parents if p.is_relative_to(self.root))
+                    or not request.is_file()
+                    or not request.read_text(encoding="utf-8").strip()):
+                raise ProofError("Wait requires an existing non-empty dispatch record in the waiting attempt's output")
+        except (OSError, UnicodeError) as error:
+            raise ProofError("Wait requires a readable dispatch record in the waiting attempt's output") from error
+        now = datetime.now(timezone.utc)
         resume = {
             "ausloeser": ausloeser,
             "continuation_ref": continuation_ref,
+            "faellig": faellig if faellig is not None else (now + timedelta(days=7)).isoformat(),
         }
-        proposed = dict(entry, status="wartend", wiedereinstieg=resume)
+        proposed = dict(entry, status="wartend", status_seit=now.isoformat(), wiedereinstieg=resume)
         self._preflight_vorgang([*self.laufpfad[:-1], proposed])
         entry["status"] = "wartend"
+        entry["status_seit"] = now.isoformat()
         entry["wiedereinstieg"] = resume
         self._write()
 
@@ -280,15 +302,17 @@ class Harness:
         outputs: dict[str, str],
         route: str,
         next_slug: str,
-        next_versuch: int,
         next_inputs: dict[str, str],
+        *,
         resume: dict[str, str] | None = None,
     ) -> dict:
         """Run mutation-free preflight, then perform one logical Harness transition."""
         self._preflight_current(entry)
-        proposed_next = self._opened_entry(self._proposed_active_entry(next_slug, next_versuch), resume)
+        proposed_next = self._opened_entry(self._proposed_active_entry(next_slug), resume)
+        next_versuch = proposed_next["nummer"]
+        next_attempt = self.attempt(next_slug, next_versuch)
         self._preflight_completion(entry, route, successor=proposed_next)
-        if self.attempt(next_slug, next_versuch).exists() or source_home(self.attempt(next_slug, next_versuch)).exists():
+        if next_attempt.exists() or source_home(next_attempt).exists():
             raise ProofError("Successor attempt already exists")
         slug = entry["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
         if self.steps[slug].get("gate") == "human":
@@ -298,7 +322,6 @@ class Harness:
         self._require_outputs(slug, outputs)
         self._require_inputs(next_slug, next_inputs)
         attempt = self.attempt(slug, entry["nummer"])
-        next_attempt = self.attempt(next_slug, next_versuch)
         # Both surfaces must be writable under known caller-controlled
         # preconditions before either group creates files. This is not I/O rollback.
         _preflight_files(attempt, outputs)
@@ -337,11 +360,16 @@ class Harness:
         if resume is None and self.steps[slug].get("gate") == "human":
             resume = {"ausloeser": "Entscheidung der benannten prüfenden Person",
                       "continuation_ref": (self.attempt(slug, entry["nummer"]) / "output/warten.md").relative_to(self.root).as_posix()}
-        return entry if resume is None else dict(entry, status="wartend", wiedereinstieg=dict(resume))
+        if resume is None:
+            return entry
+        now = datetime.now(timezone.utc)
+        full_resume = dict(resume)
+        full_resume.setdefault("faellig", (now + timedelta(days=7)).isoformat())
+        return dict(entry, status="wartend", status_seit=now.isoformat(), wiedereinstieg=full_resume)
 
     def state(self, label: str) -> State:
         report = validate(self.root)
-        return State(label, report.valid, tuple(sorted({issue.code for issue in report.issues})))
+        return State(label, valid_for(report, self.case, allow_superseded=True), tuple(sorted({issue.code for issue in report.issues})))
 
     def _active_entry(self, slug: str, versuch: int, attempt: Path) -> dict:
         declared = self.steps[slug]["eingaben"]
@@ -360,16 +388,15 @@ class Harness:
         return {"arbeitsschritt_ref": f"arbeitsschritt:{slug}", "nummer": versuch,
                 "status": "aktiv", "gelesen": records}
 
-    def _proposed_active_entry(self, slug: str, versuch: int) -> dict:
+    def _proposed_active_entry(self, slug: str) -> dict:
         if not isinstance(slug, str) or slug not in self.steps:
             raise ProofError("Attempt names no bound Arbeitsschritt")
-        if not isinstance(versuch, int):
-            raise ProofError("Attempt number must support integer folder naming")
+        step = f"arbeitsschritt:{slug}"
         # Schema-shaped placeholder is only for proposed metadata checks.
         # _active_entry computes the stored hash from actual files after preflight.
         return {
-            "arbeitsschritt_ref": f"arbeitsschritt:{slug}",
-            "nummer": versuch,
+            "arbeitsschritt_ref": step,
+            "nummer": 1 + sum(e["arbeitsschritt_ref"] == step for e in self.laufpfad),
             "status": "aktiv",
             "gelesen": [],
         }
@@ -384,12 +411,7 @@ class Harness:
             raise ProofError(f"Proposed {name} metadata fails schema: {details}")
 
     def _preflight_vorgang(self, entries: list[dict]) -> None:
-        metadata = {
-            "type": "vorgang", "protocol": "v0.10.0",
-            "id": f"vorgang:{VORGANG}",
-            "hauptprozess_revision": f"git-tree:{self.revision}",
-            "laufpfad": entries,
-        }
+        metadata = dict(self.binding, laufpfad=entries)
         self._check_schema("vorgang", metadata)
         try:
             json.dumps(metadata, ensure_ascii=False).encode("utf-8")
@@ -482,8 +504,7 @@ class Harness:
         if not self.laufpfad or self.laufpfad[-1] is not entry or entry.get("status") not in {"aktiv", "wartend"}:
             raise ProofError("Transition requires the current unresolved entry")
         persisted = load_frontmatter(self.vorgang_root / "CONTEXT.md")
-        binding = {"type": "vorgang", "protocol": "v0.10.0", "id": f"vorgang:{VORGANG}", "hauptprozess_revision": f"git-tree:{self.revision}"}
-        if any(persisted.get(key) != value for key, value in binding.items()):
+        if any(persisted.get(key) != value for key, value in self.binding.items()):
             raise ProofError("Vorgang binding differs from the current harness binding")
         if persisted.get("laufpfad") != self.laufpfad:
             raise ProofError("Vorgang state differs from the current harness state")
@@ -493,8 +514,9 @@ class Harness:
                 if not source.is_file() or "sha256:" + _content_digest(source.read_bytes()) != reference["sha256"]:
                     raise ProofError("Harness read differs from recorded reference")
         report = validate(self.root)
-        if not report.valid:
-            raise ProofError("Current Vorgang fails validation: " + ", ".join(sorted({issue.code for issue in report.issues})))
+        if not can_continue(report, self.case):
+            codes = sorted({issue.code for issue in report.issues})
+            raise ProofError("Current Vorgang fails validation: " + (", ".join(codes) or "not judged or superseded"))
 
     def _require_inputs(self, slug: str, inputs: dict[str, str]) -> None:
         if not isinstance(inputs, dict):
@@ -520,28 +542,58 @@ class Harness:
             raise ProofError("Nonterminal route requires a checked advance")
         self._require_outputs(slug, outputs)
 
+    _MANAGED_LINES = frozenset({
+        "# Prüffall 001",
+        "Synthetischer Vorgang des Cold Walk.",
+        "## Nachweise",
+        "Position und Status aus `laufpfad` nach der Protokollregel ableiten.",
+    })
+    _MANAGED_OUTPUT_RE = re.compile(r"^Ausgabe: \[[^\]]+\]\([^)]+\)\.$")
+
+    @classmethod
+    def _preserved_notes(cls, context_path: Path) -> str:
+        if not context_path.is_file():
+            return ""
+        text = context_path.read_text(encoding="utf-8")
+        if text.startswith("---\n"):
+            end = text.find("\n---", 4)
+            if end != -1:
+                after = text.find("\n", end + 4)
+                body = "" if after == -1 else text[after + 1 :]
+            else:
+                body = text
+        else:
+            body = text
+        kept: list[str] = []
+        for line in body.splitlines():
+            stripped = line.strip()
+            if stripped in cls._MANAGED_LINES or cls._MANAGED_OUTPUT_RE.fullmatch(stripped):
+                continue
+            kept.append(line)
+        return "\n".join(kept).strip()
+
     def _write(self) -> None:
-        metadata = {
-            "type": "vorgang", "protocol": "v0.10.0",
-            "id": f"vorgang:{VORGANG}",
-            "hauptprozess_revision": f"git-tree:{self.revision}",
-            "laufpfad": self.laufpfad,
-        }
+        metadata = dict(self.binding, laufpfad=self.laufpfad)
         frontmatter = yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False).rstrip()
         current = self.laufpfad[-1]
         slug = current["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
         attempt = self.attempt(slug, current["nummer"])
         stand = []
         for output in self.steps[slug]["ausgaben"]:
-            path = input_file(attempt, output)
+            path = attempt / output
             if path.is_file():
                 stand.append(f"Ausgabe: [{output}]({path.relative_to(self.vorgang_root).as_posix()}).")
         body = "\n\n".join(stand)
         self.vorgang_root.mkdir(parents=True, exist_ok=True)
-        (self.vorgang_root / "CONTEXT.md").write_text(
-            f"---\n{frontmatter}\n---\n\n# Prüffall 001\n\nSynthetischer Vorgang des Cold Walk.\n\n## Nachweise\n\nPosition und Status aus `laufpfad` nach der Protokollregel ableiten.\n\n{body}\n",
-            encoding="utf-8",
+        context_path = self.vorgang_root / "CONTEXT.md"
+        preserved = self._preserved_notes(context_path)
+        managed = (
+            f"---\n{frontmatter}\n---\n\n# Prüffall 001\n\nSynthetischer Vorgang des Cold Walk.\n\n"
+            f"## Nachweise\n\nPosition und Status aus `laufpfad` nach der Protokollregel ableiten.\n\n{body}\n"
         )
+        if preserved:
+            managed = managed.rstrip("\n") + "\n\n" + preserved + "\n"
+        context_path.write_text(managed, encoding="utf-8")
 
 
 def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
@@ -745,7 +797,6 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
 
     entry = harness.open(
         "pruefen",
-        1,
         {**_record_inputs(root, "records/antrag-001/erstantrag.md", first_record.decode("utf-8")), **common_inputs},
     )
     states.append(harness.state("pruefen 001 aktiv"))
@@ -759,7 +810,6 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         {"output/pruefbericht.md": first_report},
         "klaerung",
         "nachfordern",
-        1,
         {
             clarification.consumer_input: first_report,
             clarification.provenance_input: _handoff_provenance(
@@ -835,7 +885,7 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
     outputs = {"output/nachforderung.md": draft, response_handoff.producer_output: second_record}
     before_response = _directory_digest(harness.vorgang_root)
     if _is_rejected(
-        lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", 2, response_inputs),
+        lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", response_inputs),
         "no received source file",
     ):
         if _directory_digest(harness.vorgang_root) == before_response:
@@ -844,7 +894,7 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
     # External receipt and a human edit are synthetic fixtures, not agent-generated approval.
     _write_files(root, {response_ref: "Nicht der behauptete Eingang\n"})
     if _is_rejected(
-        lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", 2, response_inputs),
+        lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", response_inputs),
         "differs from received source",
     ):
         if _directory_digest(harness.vorgang_root) == before_response:
@@ -864,7 +914,7 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
                 response_handoff.provenance_input: response_provenance.replace(response_ref, unsafe),
             }
             refused.append(_is_rejected(
-                lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", 2, candidate_inputs),
+                lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", candidate_inputs),
                 "Unsafe response source path",
             ))
     finally:
@@ -877,7 +927,7 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
     draft_path.write_text(edited_draft, encoding="utf-8")
     before_retry = _directory_digest(harness.vorgang_root)
     try:
-        harness.advance(entry, outputs, "nachgereicht", "pruefen", 2, response_inputs)
+        harness.advance(entry, outputs, "nachgereicht", "pruefen", response_inputs)
     except ProofError as error:
         if "Existing output differs" in str(error) and _directory_digest(harness.vorgang_root) == before_retry:
             rejections.add("wait.stale_draft_overwrite")
@@ -892,7 +942,6 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         outputs,
         "nachgereicht",
         "pruefen",
-        2,
         response_inputs,
     )
     states.append(harness.state("pruefen 002 aktiv nach nachgereicht"))
@@ -976,7 +1025,6 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
                 {handoff.producer_output: second_report},
                 "bestanden",
                 handoff.consumer_slug,
-                1,
                 mutated_inputs,
             )
         )
@@ -995,7 +1043,6 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         {handoff.producer_output: second_report},
         "bestanden",
         handoff.consumer_slug,
-        1,
         valid_gate_inputs,
     )
     states.append(harness.state("entscheiden 001 wartend nach bestanden human-gate"))
@@ -1053,8 +1100,14 @@ def _prepare_workspace(base: Path) -> tuple[Path, str, str, str, str]:
     shutil.copytree(BEISPIEL, root / "hauptprozesse" / HAUPTPROZESS)
     shutil.copytree(CAPABILITY, root / "capabilities" / "vollstaendigkeitsgrad")
     shutil.copytree(GRUNDLAGEN, root / "grundlagen")
-    with (root / "CONTEXT.md").open("a") as router:
-        router.write("\nForm: capabilities/ Capability\nForm: grundlagen/ Knowledge Bundle per topic\n[Grundlagen](grundlagen/CONTEXT.md)\n")
+    (root / "CONTEXT.md").write_text(
+        f"---\ntype: workspace\nprotocol: {protocol_release()}\n---\n\n"
+        "Working language: de\n\n"
+        "Form: capabilities/ Capability\n"
+        "Form: grundlagen/ Knowledge Bundle per topic\n"
+        "[Grundlagen](grundlagen/CONTEXT.md)\n",
+        encoding="utf-8",
+    )
     _git(root, "init", "-q", "-b", "main")
     _git(root, "config", "user.email", "cold-walk@example.invalid")
     _git(root, "config", "user.name", "Cold Walk")
@@ -1175,26 +1228,21 @@ def _hauptprozess_handoff(
     if step_path is None:
         raise ProofError(f"Hauptprozess has no producer step {producer_slug}")
     text = _hauptprozess_body(root, hauptprozess_revision, step_path)
-    pattern = re.compile(
-        r"(?m)^Bei Route `([^`]+)`: `([^`]+) -> "
-        r"arbeitsschritt:([^:/`]+):([^`]+)`\.$"
-    )
-    matches = [match for match in pattern.finditer(text) if match.group(1) == route]
+    try:
+        mappings = parse_handoff_mappings(text)
+    except ValueError as error:
+        raise ProofError(f"Hauptprozess handoff for {producer_slug}/{route} is not unique or malformed: {error}") from error
+    matches = [mapping for mapping in mappings if mapping.route == route]
     if len(matches) != 1:
         raise ProofError(
             f"Hauptprozess handoff for {producer_slug}/{route} is not unique"
         )
     match = matches[0]
     steps = _hauptprozess_steps(root, hauptprozess_revision)
-    consumer = steps.get(match.group(3))
-    if consumer is None or match.group(4) not in consumer["eingaben"]:
+    consumer = steps.get(match.consumer_slug)
+    if consumer is None or match.consumer_input not in consumer["eingaben"]:
         raise ProofError("Handoff target does not name a declared consumer input slot")
-    return Handoff(
-        route=match.group(1),
-        producer_output=match.group(2),
-        consumer_slug=match.group(3),
-        consumer_input=match.group(4),
-    )
+    return match
 
 
 def _hauptprozess_context_paths(root: Path, hauptprozess_revision: str) -> tuple[str, ...]:
@@ -1452,6 +1500,10 @@ def _import_into_second_repository(
     source_commit = _reachable_commit(source, source_workspace_revision)
     source_reference = f"{Path(source).resolve().as_posix()}@{source_commit}"
     kunde = init_workspace(Path(base) / "kunde", language="de")
+    (kunde / "CONTEXT.md").write_text(
+        f"---\ntype: workspace\nprotocol: {protocol_release()}\n---\n\nWorking language: de\n",
+        encoding="utf-8",
+    )
     target = kunde / "hauptprozesse" / HAUPTPROZESS
     target.mkdir()
     hauptprozess_root = f"hauptprozesse/{HAUPTPROZESS}"
@@ -1534,7 +1586,6 @@ def _import_into_second_repository(
     harness = Harness(kunde, imported)
     harness.open(
         "pruefen",
-        1,
         {
             **_record_inputs(kunde, "records/antrag-001/erstantrag.md", record.decode("utf-8")),
             imported_source.input_path: rules.decode("utf-8"),
@@ -1627,10 +1678,16 @@ def _router_chain(root: Path) -> list[str]:
 def _write_outputs(attempt: Path, outputs: dict[str, str]) -> None:
     """Bind existing editable files only if the caller used their actual current bytes."""
     for relative, value in outputs.items():
-        path = input_file(attempt, relative)
+        path = attempt / relative
         if path.exists() and path.read_bytes() != value.encode("utf-8"):
             raise ProofError(f"Existing output differs; read and review current file: {relative}")
-    _write_files(attempt, outputs)
+    _write_files(attempt, {name: data for name, data in outputs.items() if not (attempt / name).exists()})
+
+
+def _destination(attempt: Path, relative: Path) -> Path:
+    if relative.parts[0] == "material":
+        return source_home(attempt) / relative.relative_to("material")
+    return attempt / relative
 
 
 def _preflight_files(attempt: Path, files: dict[str, str]) -> None:
@@ -1669,30 +1726,22 @@ def _preflight_files(attempt: Path, files: dict[str, str]) -> None:
         if any(portable_key[:length] in portable_paths for length in range(1, len(portable_key))):
             raise ProofError(f"File mapping has a parent-file collision: {relative!r}")
     for relative in paths:
-        path = input_file(attempt, relative)
+        path = _destination(attempt, relative)
         if path.is_symlink() or (path.exists() and not path.is_file()):
             raise ProofError(f"File mapping target is not a regular file: {relative.as_posix()!r}")
         for parent in path.parents:
             if parent.exists() and not parent.is_dir():
                 raise ProofError(f"File mapping parent is not a directory: {parent}")
-            if parent == attempt or attempt in parent.parents:
-                if parent.is_symlink():
-                    raise ProofError(f"File mapping parent is a symlink: {parent}")
+            if parent == attempt.parents[3]:
+                break
+            if parent.is_symlink():
+                raise ProofError(f"File mapping parent is a symlink: {parent}")
 
 
 def _record_inputs(root: Path, path: str, payload: str) -> dict[str, str]:
     """Supply an external synthetic receipt, then capture its actual bytes and source."""
     _write_files(root, {path: payload})
-    router = root / "CONTEXT.md"
-    for line in ("Form: records/ Record Library per source record", "[Records](records/CONTEXT.md)"):
-        if line not in router.read_text():
-            with router.open("a") as handle:
-                handle.write("\n" + line + "\n")
-    records = root / "records" / "CONTEXT.md"
-    link = f"- [{Path(path).parts[1]}]({Path(path).parts[1]}/)\n"
-    body = records.read_text(encoding="utf-8") if records.is_file() else "# Records\n\n## What to load\n\n## Overview\n\n"
-    if link not in body:
-        records.write_text(body + link, encoding="utf-8")
+    register_record(root, Path(path).parts[1])
     received = (root / path).read_bytes()
     return {
         "material/antrag.md": received.decode("utf-8"),
@@ -1706,7 +1755,7 @@ def _record_inputs(root: Path, path: str, payload: str) -> dict[str, str]:
 
 def _write_files(attempt: Path, files: dict[str, str]) -> None:
     for relative, content in files.items():
-        path = input_file(attempt, relative)
+        path = _destination(attempt, Path(relative))
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
 

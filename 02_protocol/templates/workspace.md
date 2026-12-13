@@ -1,6 +1,6 @@
 ---
 type: workspace
-protocol: v0.10.0
+protocol: v0.11.0
 ---
 
 Working language: en
@@ -35,6 +35,7 @@ Separate work from read-only questions (`02_protocol/impacts-method.md#load-cont
 | Intent | Open | Additional, only when triggered | Output and target | Check |
 |---|---|---|---|---|
 | `<recurring job without Core Arbeitsschritt>` | `<link to owning file#job-section>` | `<when <observable trigger>: <link to the source then needed>>` | `<artifact and target path>` | `<observable check>` |
+| `<ordinary Pipeline or dependency plan>` | `<link to <pipeline-home>/<slug>/CONTEXT.md>` | `<when <observable trigger>: <link to the source then needed>>` | `<result and target path>` | `<delivery check or impacts validate>` |
 | `<selected Core Pipeline>` | `<link to hauptprozesse/<slug>/CONTEXT.md>` | — | `<Vorgang output>` | `impacts validate` |
 
 The standard case reads only Open; "Additional" names a trigger and the source it then needs, so whoever works the standard case knows what to skip. Each level router follows `impacts template ebene`.
@@ -53,7 +54,7 @@ A pure read question goes straight to this table and skips the work rules above.
 
 `init` creates `AGENTS.md`, this router, `hauptprozesse/`, `vorgaenge/`, `.gitattributes` (`* -text`, so a checkout keeps bound bytes and hashes) and a `.gitignore` for system and office leftovers. Absent `hauptprozesse/` or `vorgaenge/` count as empty. An empty valid workspace is not an executable process.
 
-Add `analyse/`, `capabilities/`, `grundlagen/` and `records/` only with content. Place new or moved files by `02_protocol/impacts-architect/references/formwahl.md#folder-structure-by-form` and `02_protocol/impacts-architect/references/formwahl.md#data-kinds`. Name domain folders by `02_protocol/impacts-architect/references/zuschnitt.md#naming`; Core layouts, slugs and identities follow `02_protocol/binding.md#hauptprozess-tree-rules`.
+Add `analyse/`, `capabilities/`, `grundlagen/`, `records/` and plain Pipeline homes only with content. Place new or moved files by `02_protocol/impacts-architect/references/formwahl.md#folder-structure-by-form` and `02_protocol/impacts-architect/references/formwahl.md#data-kinds`. Name domain folders by `02_protocol/impacts-architect/references/zuschnitt.md#naming`; Core layouts, slugs and identities follow `02_protocol/binding.md#hauptprozess-tree-rules`.
 
 ## Tree clearance and imports
 
@@ -75,6 +76,6 @@ One import line per imported tree, outside that tree; first import and reviewed 
 4. Run Vorgänge under `02_protocol/binding.md#execution` of the pinned release.
 5. Run `impacts validate` for required Core conformance; a commit gate runs `impacts validate --require-judged`, which fails when the pin names another release line. It checks structure only (`02_protocol/ontology.md#enforcement-and-completion`) and replaces no domain check or human decision.
 6. The bound Arbeitsschritt body supplies the prompt, operations, permitted effects and checks; the configured harness loads declared inputs and retains actual output evidence (`02_protocol/impacts-method.md#compose-an-arbeitsschritt`).
-7. Keep each recurring job without a Core Arbeitsschritt in one section of its owning file (`02_protocol/impacts-method.md#maintain-agent-instructions`).
+7. Keep each recurring job without a Core Arbeitsschritt in one section of its owning file (`02_protocol/impacts-method.md#document-a-recurring-job`, `02_protocol/impacts-method.md#maintain-agent-instructions`), or promote it to an ordinary Pipeline (`02_protocol/impacts-architect/references/formwahl.md#ordinary-pipeline`) with an opt-in dependency plan (`02_protocol/binding.md#dependency-plans`) when parallel contributions must meet.
 8. Agents never invent an `Ablage`, write a clearance line or create a human decision.
 9. When ordinary work shows a demonstrated defect or consequential repeated friction, open the recorded Architect entry (`Choose a mode`) and apply `02_protocol/impacts-method.md#reviewed-correction`.

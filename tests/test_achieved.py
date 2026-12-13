@@ -5,6 +5,7 @@ from impacts_protocol import validate
 from impacts_protocol.view import selection, write
 from pathlib import Path
 from impacts_protocol import init_workspace
+from tests import PIN
 from tests.support import fixture_path, fixture_references, git, write_context, write_workstep
 from tests.test_view import render_page, text_content
 
@@ -45,7 +46,7 @@ def _vorgang(tmp_path: Path, entries: list, erreicht: list | None = None) -> Pat
             (attempt / "output" / "ergebnis.md").write_text("fertig", encoding="utf-8")
             entry |= {"gewaehlte_route": route, "geschrieben": fixture_references(attempt, ["output/ergebnis.md"])}
         laufpfad.append(entry)
-    write_context(folder / "CONTEXT.md", {"type": "vorgang", "protocol": "v0.10.0", "id": "vorgang:video-001",
+    write_context(folder / "CONTEXT.md", {"type": "vorgang", "protocol": PIN, "id": "vorgang:video-001",
                                           "hauptprozess_revision": f"git-tree:{revision}", "laufpfad": laufpfad}, "# Video 001")
     return folder / "CONTEXT.md"
 

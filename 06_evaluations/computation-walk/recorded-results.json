@@ -67,7 +67,7 @@
       "resources.review.effort",
       "resources.review.hours"
     ],
-    "unit": "EUR/window",
+    "unit": "CU/window",
     "value": "12000"
   },
   "unit_contribution": {
@@ -76,7 +76,7 @@
       "economics.price",
       "economics.variable_cost"
     ],
-    "unit": "EUR/case",
+    "unit": "CU/case",
     "value": "400"
   }
 }

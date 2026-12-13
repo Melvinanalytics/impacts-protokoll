@@ -1,6 +1,3 @@
-import sys
-sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "06_evaluations"))
-from reference_files import input_file, references as file_references
 from contextlib import redirect_stdout
 from copy import deepcopy
 from importlib.util import module_from_spec, spec_from_file_location
@@ -19,6 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 COLD_WALK = ROOT / "06_evaluations" / "cold-walk"
 CHECK_PATH = COLD_WALK / "check.py"
 BEISPIEL = COLD_WALK / "beispiel" / "hauptprozesse" / "prueffall"
+sys.path.insert(0, str(ROOT / "06_evaluations"))
+from reference_files import input_file
 from impacts_protocol import validate
 
 
@@ -32,7 +31,7 @@ def _producer(tmp_path):
     source = check._hauptprozess_source(root, revision)
     rules, provenance = check._materialize_source(root, source)
     harness = check.Harness(root, revision)
-    entry = harness.open("pruefen", 1, {
+    entry = harness.open("pruefen", {
         "material/antrag.md": "Synthetic hauptprozess.\n",
         "material/antrag-herkunft.md": "Herkunft: synthetic\n",
         source.input_path: rules.decode(), source.provenance_input: provenance,
@@ -64,7 +63,7 @@ def _terminal(tmp_path, *, open_attempt=True):
     git(root, "add", ".")
     git(root, "commit", "-m", "synthetic terminal Hauptprozess")
     harness = check.Harness(root, git(root, "rev-parse", "HEAD:hauptprozesse/prueffall"))
-    entry = harness.open("finish", 1, {"material/auftrag.md": "Synthetic task"}) if open_attempt else None
+    entry = harness.open("finish", {"material/auftrag.md": "Synthetic task"}) if open_attempt else None
     return check, harness, entry
 
 
@@ -76,13 +75,12 @@ def _vorgang_snapshot(harness):
     )
 
 
-@pytest.mark.parametrize("attempt", [True, False, 0, -1, 1000, "1", None, 1.0])
-def test_proposed_successor_attempt_rejects_before_writes(tmp_path, attempt):
-    check, harness, entry, handoff, payload, inputs = _producer(tmp_path)
-    before = _vorgang_snapshot(harness)
-    with pytest.raises(check.ProofError):
-        harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", attempt, inputs)
-    assert _vorgang_snapshot(harness) == before
+def test_first_successor_is_numbered_from_the_run(tmp_path):
+    _, harness, entry, handoff, payload, inputs = _producer(tmp_path)
+    gate = harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", inputs)
+    assert gate["nummer"] == 1
+    assert (harness.vorgang_root / "entscheiden/001/output/warten.md").is_file()
+    assert validate(harness.root).valid
 
 
 @pytest.mark.parametrize("trigger,reference", [
@@ -113,7 +111,7 @@ def test_proposed_wait_metadata_rejects_before_writes(tmp_path, trigger, referen
 ])
 def test_proposed_human_approval_rejects_before_writes(tmp_path, approval):
     check, harness, entry, handoff, payload, inputs = _producer(tmp_path)
-    gate = harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", 1, inputs)
+    gate = harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", inputs)
     decision = check._load_human_decision(check.HUMAN_DECISION)
     decision["freigabe"] = approval
     before = _vorgang_snapshot(harness)
@@ -163,7 +161,7 @@ def test_proposed_handoff_mapping_rejects_before_either_surface_writes(tmp_path,
             files["output/blocker/child"] = "extra"
     before = _vorgang_snapshot(harness)
     with pytest.raises(check.ProofError):
-        harness.advance(current, outputs, "bestanden", "entscheiden", 1, inputs)
+        harness.advance(current, outputs, "bestanden", "entscheiden", inputs)
     assert _vorgang_snapshot(harness) == before
 
 
@@ -178,7 +176,7 @@ def test_unsupported_filename_components_reject_before_either_surface_writes(tmp
     files[relative] = "Synthetic extra file.\n"
     before = _vorgang_snapshot(harness)
     with pytest.raises(check.ProofError, match="unsupported filename component"):
-        harness.advance(entry, outputs, "bestanden", "entscheiden", 1, inputs)
+        harness.advance(entry, outputs, "bestanden", "entscheiden", inputs)
     assert _vorgang_snapshot(harness) == before
 
 
@@ -191,7 +189,7 @@ def test_255_byte_filename_components_preserve_valid_handoff_and_raw_hashes(tmp_
     extra = "Synthetic extra file.\n"
     outputs = {handoff.producer_output: payload, f"output/{suffix}": extra}
     inputs[f"material/{suffix}"] = extra
-    consumer = harness.advance(entry, outputs, "bestanden", "entscheiden", 1, inputs)
+    consumer = harness.advance(entry, outputs, "bestanden", "entscheiden", inputs)
     assert (harness.attempt("pruefen", 1) / f"output/{suffix}").read_bytes() == extra.encode()
     assert input_file(harness.attempt("entscheiden", 1), f"material/{suffix}").read_bytes() == extra.encode()
     assert entry["geschrieben"] == check.file_references(harness.attempt("pruefen", 1), ["output"])
@@ -213,7 +211,7 @@ def test_initial_filename_components_reject_before_writes(tmp_path, component):
     check, harness, _ = _terminal(tmp_path, open_attempt=False)
     before = _vorgang_snapshot(harness)
     with pytest.raises(check.ProofError, match="unsupported filename component"):
-        harness.open("finish", 1, {"material/auftrag.md": "task", f"material/{component}": "extra"})
+        harness.open("finish", {"material/auftrag.md": "task", f"material/{component}": "extra"})
     assert _vorgang_snapshot(harness) == before
     assert not harness.vorgang_root.exists()
 
@@ -245,7 +243,7 @@ def test_proposed_portable_name_collisions_reject_before_writes(tmp_path, surfac
     files[alias] = "different alias content"
     before = _vorgang_snapshot(harness)
     with pytest.raises(check.ProofError):
-        harness.advance(current, outputs, "bestanden", "entscheiden", 1, inputs)
+        harness.advance(current, outputs, "bestanden", "entscheiden", inputs)
     assert _vorgang_snapshot(harness) == before
 
 
@@ -253,7 +251,7 @@ def test_distinct_unicode_and_case_names_preserve_valid_handoff(tmp_path):
     check, harness, current, handoff, payload, inputs = _producer(tmp_path)
     inputs.update({"material/caf\u00e9-1.md": "first", "material/CAF\u00c9-2.md": "second"})
     outputs = {handoff.producer_output: payload, "output/caf\u00e9-1.md": "first", "output/CAF\u00c9-2.md": "second"}
-    consumer = harness.advance(current, outputs, "bestanden", "entscheiden", 1, inputs)
+    consumer = harness.advance(current, outputs, "bestanden", "entscheiden", inputs)
     assert consumer["status"] == "wartend" and consumer["wiedereinstieg"]["continuation_ref"] == "vorgaenge/prueffall-001/entscheiden/001/output/warten.md"
     assert (input_file(harness.attempt("entscheiden", 1), "material/caf\u00e9-1.md")).read_text() == "first"
     assert (input_file(harness.attempt("entscheiden", 1), "material/CAF\u00c9-2.md")).read_text() == "second"
@@ -268,7 +266,7 @@ def test_valid_proposed_transition_neighbors_keep_extra_files_and_real_hashes(tm
     harness.wait(entry, "resume", request.relative_to(harness.root).as_posix())
     outputs = {handoff.producer_output: payload, "output/notes/context.md": "extra output"}
     inputs["material/notes/context.md"] = "extra input"
-    consumer = harness.advance(entry, outputs, "bestanden", "entscheiden", 1, inputs)
+    consumer = harness.advance(entry, outputs, "bestanden", "entscheiden", inputs)
     decision = check._load_human_decision(check.HUMAN_DECISION)
     decision["freigabe"]["at"] = "2040-02-29T23:59:59+02:00"
     harness.close_human(consumer, decision)
@@ -310,7 +308,7 @@ def test_transition_rejects_before_any_vorgang_writes(tmp_path, mutation):
             assert validate(harness.root).valid
     before = _tree_bytes(harness.vorgang_root)
     with pytest.raises(check.ProofError):
-        harness.advance(candidate, {handoff.producer_output: payload}, "klaerung" if mutation == "wrong-route" else "bestanden", "entscheiden", 1, inputs)
+        harness.advance(candidate, {handoff.producer_output: payload}, "klaerung" if mutation == "wrong-route" else "bestanden", "entscheiden", inputs)
     assert _tree_bytes(harness.vorgang_root) == before
 
 
@@ -326,9 +324,9 @@ def test_all_local_successor_mutations_recheck_current_bound_input(tmp_path, ope
         elif operation == "close":
             harness.close(entry, {handoff.producer_output: payload}, "bestanden")
         elif operation == "open":
-            harness.open("entscheiden", 1, inputs)
+            harness.open("entscheiden", inputs)
         else:
-            harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", 1, inputs)
+            harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", inputs)
     assert _vorgang_snapshot(harness) == before
 
 
@@ -340,7 +338,7 @@ def test_immediate_consumer_requires_declared_route_and_complete_surfaces(tmp_pa
     outputs = {} if mutation == "missing-output" else {handoff.producer_output: payload}
     before = _vorgang_snapshot(harness)
     with pytest.raises(check.ProofError):
-        harness.advance(entry, outputs, "absent" if mutation == "wrong-route" else "bestanden", "entscheiden", 1, inputs)
+        harness.advance(entry, outputs, "absent" if mutation == "wrong-route" else "bestanden", "entscheiden", inputs)
     assert _vorgang_snapshot(harness) == before
 
 
@@ -386,7 +384,7 @@ def test_final_rejection_ends_new_vorgang_negatively(tmp_path):
 ])
 def test_gate_requires_actual_matching_decision_output_before_writes(tmp_path, output):
     check, harness, entry, handoff, payload, inputs = _producer(tmp_path)
-    gate = harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", 1, inputs)
+    gate = harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", inputs)
     decision = check._load_human_decision(check.HUMAN_DECISION)
     decision["output"] = output
     before = _tree_bytes(harness.vorgang_root)
@@ -402,6 +400,21 @@ def test_public_close_cannot_leave_a_half_closed_nonterminal_vorgang(tmp_path):
         harness.close(entry, {handoff.producer_output: payload}, "bestanden")
     assert _tree_bytes(harness.vorgang_root) == before
     assert entry["status"] == "aktiv"
+
+
+@pytest.mark.parametrize("started", [False, True])
+def test_unjudged_workspace_cannot_open_or_advance_an_attempt(tmp_path, started):
+    from tests.support import replace_context
+    check, harness, entry = _terminal(tmp_path, open_attempt=started)
+    replace_context(harness.root / "CONTEXT.md", {"type": "workspace", "protocol": "v0.7.0"})
+    before = _vorgang_snapshot(harness)
+    with pytest.raises(check.ProofError, match="validation"):
+        if started:
+            harness.close(entry, {"output/ergebnis.md": "final result"}, "fertig")
+        else:
+            harness.open("finish", {"material/auftrag.md": "Synthetic task"})
+    assert _vorgang_snapshot(harness) == before
+    assert not harness.state("unjudged").valid
 
 
 @pytest.mark.parametrize("mutation", ["material", "binding"])
@@ -425,15 +438,15 @@ def test_terminal_close_rechecks_current_inputs_and_identity_before_writes(tmp_p
 @pytest.mark.parametrize("operation", ["close", "advance", "open"])
 def test_gate_cannot_bypass_dedicated_decision_check(tmp_path, operation):
     check, harness, entry, handoff, payload, inputs = _producer(tmp_path)
-    gate = harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", 1, inputs)
+    gate = harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", inputs)
     before = _tree_bytes(harness.vorgang_root)
     with pytest.raises(check.ProofError):
         if operation == "close":
             harness.close(gate, {"output/entscheidung.md": "unverified"}, "freigegeben", {"by": "human:synthetic", "at": "2040-01-01T00:00:00Z"})
         elif operation == "advance":
-            harness.advance(gate, {"output/entscheidung.md": "unverified"}, "freigegeben", "pruefen", 2, {})
+            harness.advance(gate, {"output/entscheidung.md": "unverified"}, "freigegeben", "pruefen", {})
         else:
-            harness.open("entscheiden", 2, inputs)
+            harness.open("entscheiden", inputs)
     assert _tree_bytes(harness.vorgang_root) == before
 
 EXPECTED_STATES = (
@@ -500,62 +513,47 @@ def test_walk_main_prints_the_router_chain_and_passes(main_result):
     assert output.rstrip().endswith("PASS cold walk")
 
 
-def test_cold_walk_script_binds_its_checkout_source(tmp_path):
-    checkout = tmp_path / "checkout"
-    shutil.copytree(COLD_WALK, checkout / "06_evaluations" / "cold-walk")
-    shutil.copyfile(ROOT / "06_evaluations/reference_files.py", checkout / "06_evaluations/reference_files.py")
-    shutil.copytree(ROOT / "02_protocol", checkout / "02_protocol")
-    shutil.copytree(ROOT / "src", checkout / "src")
-    hashing = checkout / "src" / "impacts_protocol" / "hashing.py"
-    source = hashing.read_text(encoding="utf-8")
-    hashing.write_text(
-        source.replace(
-            'hashlib.file_digest(content, "sha256").hexdigest()',
-            '"0" * 64',
-            1,
-        ),
-        encoding="utf-8",
+@pytest.fixture
+def checkout(tmp_path):
+    root = tmp_path / "checkout"
+    shutil.copytree(COLD_WALK, root / "06_evaluations/cold-walk")
+    shutil.copyfile(ROOT / "06_evaluations/reference_files.py", root / "06_evaluations/reference_files.py")
+    for folder in ("02_protocol", "src"):
+        shutil.copytree(ROOT / folder, root / folder)
+    return root
+
+
+def run_checkout(root):
+    return subprocess.run(
+        [sys.executable, str(root / "06_evaluations/cold-walk/check.py")],
+        cwd=root.parent, text=True, capture_output=True,
     )
 
-    result = subprocess.run(
-        [sys.executable, str(checkout / "06_evaluations" / "cold-walk" / "check.py")],
-        cwd=tmp_path,
-        text=True,
-        capture_output=True,
-    )
 
+def test_cold_walk_script_binds_its_checkout_source(checkout):
+    # Corrupt the public reference result in this copy, independent of how bytes are hashed.
+    with (checkout / "src/impacts_protocol/__init__.py").open("a", encoding="utf-8") as package:
+        package.write("""
+real_references = file_references
+def file_references(*args, **kwargs):
+    return [dict(ref, sha256="sha256:" + "0" * 64) for ref in real_references(*args, **kwargs)]
+""")
+
+    result = run_checkout(checkout)
     assert result.returncode == 1
     assert "Harness read differs from recorded reference" in result.stderr
 
 
-def test_cold_walk_rejects_duplicate_human_decision_keys_in_subprocess(tmp_path):
-    checkout = tmp_path / "checkout"
-    shutil.copytree(COLD_WALK, checkout / "06_evaluations" / "cold-walk")
-    shutil.copyfile(ROOT / "06_evaluations/reference_files.py", checkout / "06_evaluations/reference_files.py")
-    shutil.copytree(ROOT / "02_protocol", checkout / "02_protocol")
-    shutil.copytree(ROOT / "src", checkout / "src")
-    decision = (
-        checkout
-        / "06_evaluations"
-        / "cold-walk"
-        / "beispiel"
-        / "fixtures"
-        / "human-decision-final.yaml"
-    )
+def test_cold_walk_rejects_duplicate_human_decision_keys_in_subprocess(checkout):
+    decision = checkout / "06_evaluations/cold-walk/beispiel/fixtures/human-decision-final.yaml"
+    line = len(decision.read_text().splitlines()) + 1
     with decision.open("a", encoding="utf-8") as fixture:
         fixture.write("route: abgelehnt\n")
 
-    check_path = checkout / "06_evaluations" / "cold-walk" / "check.py"
-    result = subprocess.run(
-        [sys.executable, str(check_path)],
-        cwd=tmp_path,
-        text=True,
-        capture_output=True,
-    )
-
+    result = run_checkout(checkout)
     assert result.returncode == 1
     assert "FAIL cold walk:" in result.stdout
-    assert "human-decision-final.yaml:9" in result.stdout
+    assert f"{decision.name}:{line}" in result.stdout
     assert "duplicate key: 'route'" in result.stdout
     assert "remove duplicate" in result.stdout
     assert "Traceback" not in result.stdout + result.stderr
@@ -929,3 +927,74 @@ def test_handoff_rejects_old_syntax_and_undeclared_slot(tmp_path, target):
     revision = git(root, 'rev-parse', 'HEAD:hauptprozesse/prueffall')
     with pytest.raises(check.ProofError, match='not unique|declared consumer input slot'):
         check._hauptprozess_handoff(root, revision, 'pruefen', 'bestanden')
+
+
+def test_output_subfolders_cannot_redirect_results_to_input_storage(tmp_path):
+    _, harness, entry = _terminal(tmp_path)
+    outputs = {"output/ergebnis.md": "final",
+               "output/001/material/notes.md": "A", "output/001/input/notes.md": "B"}
+    before = _tree_bytes(harness.root / "records")
+    harness.close(entry, outputs, "fertig")
+    attempt = harness.attempt("finish", 1)
+    assert {name: (attempt / name).read_text() for name in outputs} == outputs
+    assert {r["pfad"] for r in entry["geschrieben"]} == {
+        (attempt / name).relative_to(harness.root).as_posix() for name in outputs
+    }
+    assert _tree_bytes(harness.root / "records") == before
+    assert validate(harness.root).valid
+
+
+def test_open_preserves_a_preexisting_source_record(tmp_path):
+    check, harness, _ = _terminal(tmp_path, open_attempt=False)
+    record = input_file(harness.attempt("finish", 1), "material/auftrag.md")
+    record.parent.mkdir(parents=True)
+    record.write_text("existing work")
+    check.register_record(harness.root, harness.vorgang_root.name)
+    assert validate(harness.root).valid
+    before = _tree_bytes(harness.root)
+    with pytest.raises(check.ProofError):
+        harness.open("finish", {"material/auftrag.md": "other"})
+    assert _tree_bytes(harness.root) == before
+
+
+def test_wait_requires_dispatch_proof_and_records_faellig_and_status_seit(tmp_path):
+    from datetime import datetime
+
+    check, harness, entry, *_ = _producer(tmp_path)
+    before = _vorgang_snapshot(harness)
+    # Arbitrary workspace CONTEXT.md or missing/empty file cannot satisfy dispatch proof.
+    for bad_ref in ("CONTEXT.md", "vorgaenge/prueffall-001/pruefen/001/output/missing.md"):
+        with pytest.raises(check.ProofError):
+            harness.wait(entry, "resume", bad_ref)
+    assert _vorgang_snapshot(harness) == before
+    empty_file = harness.attempt("pruefen", 1) / "output/empty.md"
+    empty_file.parent.mkdir(parents=True, exist_ok=True)
+    empty_file.write_text("   \n", encoding="utf-8")
+    before_empty = _vorgang_snapshot(harness)
+    with pytest.raises(check.ProofError):
+        harness.wait(entry, "resume", empty_file.relative_to(harness.root).as_posix())
+    assert _vorgang_snapshot(harness) == before_empty
+    # Actual dispatch record in the waiting attempt's output succeeds and records faellig + status_seit.
+    dispatch = harness.attempt("pruefen", 1) / "output/warten.md"
+    dispatch.write_text("Dispatched request to applicant.\n", encoding="utf-8")
+    harness.wait(entry, "resume", dispatch.relative_to(harness.root).as_posix())
+    assert entry["status"] == "wartend"
+    assert datetime.fromisoformat(entry["status_seit"]).tzinfo
+    assert datetime.fromisoformat(entry["wiedereinstieg"]["faellig"]).tzinfo
+    assert "<" not in (harness.root / "CONTEXT.md").read_text(encoding="utf-8")
+    assert validate(harness.root).valid
+
+
+def test_write_preserves_existing_reviewer_notes_across_transitions(tmp_path):
+    _, harness, entry, handoff, payload, inputs = _producer(tmp_path)
+    context = harness.vorgang_root / "CONTEXT.md"
+    note = "## Prüfernotiz\n\nManuelle Rücksprache mit Fachabteilung dokumentiert."
+    context.write_text(context.read_text(encoding="utf-8") + "\n" + note + "\n", encoding="utf-8")
+    harness.advance(entry, {handoff.producer_output: payload}, "bestanden", "entscheiden", inputs)
+    after_advance = context.read_text(encoding="utf-8")
+    assert note in after_advance
+    assert after_advance.count("Manuelle Rücksprache mit Fachabteilung dokumentiert.") == 1
+    harness._write()
+    after_rewrite = context.read_text(encoding="utf-8")
+    assert after_rewrite.count("Manuelle Rücksprache mit Fachabteilung dokumentiert.") == 1
+    assert validate(harness.root).valid

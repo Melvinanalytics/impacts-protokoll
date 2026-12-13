@@ -215,7 +215,7 @@ def _validate_expected(case: dict[str, Any]) -> None:
     if codes != sorted(codes):
         raise ConformanceError(f"{case_id}: issue_codes must be sorted")
     if case["command"] == "validate":
-        if set(expected) - {"external_references_not_verified", "held"} != {"exit_code", "valid", "issue_codes", "not_judged"}:
+        if set(expected) - {"external_references_not_verified", "held", "plans"} != {"exit_code", "valid", "issue_codes", "not_judged"}:
             raise ConformanceError(f"{case_id}: malformed validate expectation")
         count = expected.get("external_references_not_verified", 0)
         if type(count) is not int or count < 0:
@@ -552,7 +552,7 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
     expected = case["expected"]
     command = case["command"]
     if command == "validate":
-        required = {"report_version", "command", "tool", "root", "valid", "issues", "not_judged", "external_references_not_verified", "release", "pin", "preview_pin", "judged", "not_judged_counts", "superseded", "external_references", "held", "top_level_forms", "workspace_judged"}
+        required = {"report_version", "command", "tool", "root", "valid", "issues", "not_judged", "external_references_not_verified", "release", "pin", "preview_pin", "judged", "not_judged_counts", "superseded", "external_references", "held", "top_level_forms", "workspace_judged", "protocol_citations_checked", "plans"}
     else:
         required = {"report_version", "command", "tool", "attempt", "surfaces", "references", "issues"}
     if set(report) != required:
@@ -656,6 +656,8 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
             raise ConformanceError("workspace_judged must be false exactly when the root is not judged")
         if type(report["preview_pin"]) is not bool or report["preview_pin"] is not False:
             raise ConformanceError("preview_pin must be false without --preview-pin")
+        if report["protocol_citations_checked"] is not None:
+            raise ConformanceError("protocol_citations_checked must be null without --protocol-source")
         forms = report["top_level_forms"]
         valid_forms = {"Record Library", "Knowledge Bundle", "Context Map", "Pipeline", "Capability", "Tool", "Check", "none"}
         if (not isinstance(forms, dict)
@@ -664,6 +666,35 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
             raise ConformanceError("top_level_forms must map folder names to declared form tokens")
         if not report["workspace_judged"] and forms:
             raise ConformanceError("top_level_forms must be empty when workspace_judged is false")
+        plans = report["plans"]
+        if not isinstance(plans, list):
+            raise ConformanceError("plans must be a list")
+        if not report["workspace_judged"] and plans:
+            raise ConformanceError("plans must be empty when workspace_judged is false")
+        if "plans" in expected:
+            actual_plans = [
+                {
+                    "id": plan.get("id"),
+                    "path": plan.get("path"),
+                    "steps": {
+                        step.get("id"): sorted(step.get("depends_on", []))
+                        for step in plan.get("steps", [])
+                        if isinstance(step, dict)
+                    },
+                }
+                for plan in plans
+                if isinstance(plan, dict)
+            ]
+            expected_plans = [
+                {
+                    "id": plan["id"],
+                    "path": plan["path"],
+                    "steps": {sid: sorted(deps) for sid, deps in plan["steps"].items()},
+                }
+                for plan in expected["plans"]
+            ]
+            if actual_plans != expected_plans:
+                raise ConformanceError(f"plans {actual_plans!r}; expected {expected_plans!r}")
         valid = report["valid"]
         if type(valid) is not bool:
             raise ConformanceError("validate valid field must be boolean")

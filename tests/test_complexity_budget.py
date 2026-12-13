@@ -157,3 +157,53 @@ def test_root_dirs_count_tracked_folders_once_including_non_ascii_paths(tmp_path
     (tmp_path / ".gitignore").write_text("ignored/\n", encoding="utf-8")
     monkeypatch.setattr(module, "REPO", tmp_path)
     assert module._root_dirs() == ["alpha", "beta"]
+
+
+def test_navigation_separates_file_reads_and_bytes():
+    from runpy import run_path
+    measure = run_path(str(CHECK_PATH.with_name("navigation.py")))["measure"]
+    files = {
+        "CONTEXT.md": (b"---\ntitle: '[metadata](unlinked.md)'\n---\n"
+                       b"[a](a.md) [`b`](b/) [twice](a.md#section) `[c](c.md)`"
+                       b" ](unlinked.md) \\[escaped](unlinked.md) [ ](unlinked.md)"
+                       b" <!--[hidden](unlinked.md)--> ![icon](unlinked.md)"
+                       b" [bad](%FF) [x](a.md#%FF) [dir](unlinked.md/) [bad](a.md/../unlinked.md)"
+                       b" [bad](ghost/../unlinked.md) [bad](../unlinked.md)"),
+        "a.md": b"[end](result%20one.md)" + b"a" * 100,
+        "b/CONTEXT.md": b"[c](../c.md)",
+        "c.md": b"[end](<result one.md>)",
+        "result one.md": b"[b](b/) [self](#local)",
+        "unlinked.md": b"data",
+    }
+    result = measure(files, "CONTEXT.md")
+    assert result["edges"] == 6 and result["unreachable"] == 1
+    assert result["paths"]["unlinked.md"]["min_reads"] is None
+    target = result["paths"]["result one.md"]
+    assert target["min_reads"] == 3 and target["in"] == 2
+    assert target["min_bytes"] == sum(len(files[name]) for name in ("CONTEXT.md", "b/CONTEXT.md", "c.md", "result one.md"))
+
+
+def test_navigation_compares_commits_without_opening_held_content(tmp_path):
+    from runpy import run_path
+    snapshot = run_path(str(CHECK_PATH.with_name("navigation.py")))["snapshot"]
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), "-c", "user.name=Test",
+                                        "-c", "user.email=test@example.invalid", *args])
+
+    git("init", "-q")
+    entry = tmp_path / "CONTEXT.md"
+    entry.write_text("Form: Cafe\u0301/ none: synthetic; decided by human:example\n")
+    for folder in ("Café", ".hidden"):
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "data.md").write_bytes(b"\xff")
+    (tmp_path / "target.md").write_text("goal")
+    git("add", "-f", ".")
+    git("commit", "-qm", "closed")
+    with entry.open("a") as out:
+        out.write("[link](target.md)\n")
+    git("commit", "-qam", "open")
+    entry.write_bytes(b"\xff")
+    before, after = [snapshot(tmp_path, ref, "CONTEXT.md") for ref in ("HEAD~1", "HEAD")]
+    assert before["commit"] != after["commit"]
+    assert before["unreachable"] == 1 and after["unreachable"] == 0
+    assert before["skipped_markdown"] == after["skipped_markdown"] == 2

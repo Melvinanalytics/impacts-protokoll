@@ -1,4 +1,3 @@
-from tests.support import fixture_path, fixture_references
 from pathlib import Path
 from collections import Counter
 from hashlib import sha256
@@ -17,7 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 from impacts_protocol import init_workspace, validate
 import impacts_protocol.validator as validator
+from tests import PIN
 from tests.support import (
+    fixture_path, fixture_references,
     HUMAN, codes, committed_workspace, entry_active, entry_completed, entry_waiting, git,
     issues_for, make_attempt, read_context, replace_context, rewrite_vorgang, write_hauptprozess,
     write_context, write_vorgang,
@@ -168,7 +169,7 @@ def _prepare_workspace(base: Path) -> tuple[Path, Path]:
     write_context(
         vorgang / "CONTEXT.md",
         {
-            "type": "vorgang", "protocol": "v0.10.0",
+            "type": "vorgang", "protocol": PIN,
             "id": "vorgang:video-001",
             "hauptprozess_revision": f"git-tree:{revision}",
             "laufpfad": entries,
@@ -1381,7 +1382,7 @@ def test_reference_harness_consumes_a_fabricated_fixture_syntactically(tmp_path)
 
         # Direct opening of the human gate is refused: it must arrive via handoff.
         with pytest.raises(check.ProofError, match="proven producer handoff"):
-            harness.open("entscheiden", 1, {})
+            harness.open("entscheiden", {})
 
         # But a fabricated "human" decision dict is consumed without authentication.
         fabricated = {
@@ -1391,14 +1392,14 @@ def test_reference_harness_consumes_a_fabricated_fixture_syntactically(tmp_path)
         }
         source = check._hauptprozess_source(root, revision)
         rules, provenance = check._materialize_source(root, source)
-        producer = harness.open("pruefen", 1, {
+        producer = harness.open("pruefen", {
             "material/antrag.md": "synthetic hauptprozess\n",
             "material/antrag-herkunft.md": "synthetic origin\n",
             source.input_path: rules.decode(), source.provenance_input: provenance,
         })
         report = "synthetic report\n"
         handoff = check._hauptprozess_handoff(root, revision, "pruefen", "bestanden")
-        entry = harness.advance(producer, {handoff.producer_output: report}, "bestanden", "entscheiden", 1, {
+        entry = harness.advance(producer, {handoff.producer_output: report}, "bestanden", "entscheiden", {
             handoff.consumer_input: report,
             handoff.provenance_input: check._handoff_provenance(handoff.origin("pruefen", 1), report.encode()),
         })
@@ -1740,7 +1741,7 @@ def test_documented_transport_preserves_tree_oid_and_old_vorgaenge(tmp_path):
     target = kunde / "hauptprozesse" / "video"
     target.mkdir()
     archive = subprocess.check_output(
-        ["git", "-C", str(source), "archive", "--format=tar", f"HEAD:hauptprozesse/video"]
+        ["git", "-C", str(source), "archive", "--format=tar", "HEAD:hauptprozesse/video"]
     )
     subprocess.run(["tar", "-x", "-C", str(target)], input=archive, check=True)
     git(kunde, "init", "-b", "main")
@@ -1783,7 +1784,7 @@ def test_export_attributes_inside_hauptprozess_tree_fail_closed(tmp_path):
 
     # The hazard is real: the documented archive path silently drops the file.
     archive = subprocess.check_output(
-        ["git", "-C", str(source), "archive", "--format=tar", f"HEAD:hauptprozesse/video"]
+        ["git", "-C", str(source), "archive", "--format=tar", "HEAD:hauptprozesse/video"]
     )
     target = tmp_path / "export"
     target.mkdir()

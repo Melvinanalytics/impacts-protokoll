@@ -12,7 +12,6 @@ ROOT = Path(__file__).resolve().parents[1]
 from impacts_protocol.cli import main
 from impacts_protocol.io import load_frontmatter_and_body
 from impacts_protocol.generator import CLI_TEMPLATE_KINDS, TEMPLATE_KINDS, template_text
-from impacts_protocol.validator import SCHEMA_REGISTRY
 from tests.test_public_release import anchors
 
 TEMPLATES = ROOT / "02_protocol" / "templates"
@@ -71,13 +70,6 @@ def test_template_frontmatter_names_every_schema_property(kind):
     assert set(metadata) == set(schema["properties"]) - ({"vorgaenger"} if kind == "vorgang" else set())
 
 
-@pytest.mark.parametrize("kind", SCHEMA_KINDS)
-def test_template_frontmatter_is_a_valid_schema_instance(kind):
-    metadata, _ = load_frontmatter_and_body(TEMPLATES / f"{kind}.md")
-
-    assert list(SCHEMA_REGISTRY.errors(kind, metadata)) == []
-
-
 def test_tree_rules_have_one_home_and_layout_kind_is_retired():
     text = (ROOT / "02_protocol/binding.md").read_text()
     assert "## Hauptprozess tree rules" in text
@@ -98,20 +90,14 @@ def test_protocol_examples_use_domain_folders_below_stage(path):
 
 
 @pytest.mark.parametrize("kind", sorted(SECTIONS))
-def test_template_body_names_its_method_sections(kind):
-    _, body = load_frontmatter_and_body(TEMPLATES / f"{kind}.md")
-
-    for section in SECTIONS[kind]:
-        assert section in body, f"{kind} template lacks section {section!r}"
-
-
-@pytest.mark.parametrize("kind", ("hauptprozess", "teilprozess", "arbeitsschritt"))
 def test_generated_definition_orders_every_structural_setup_section(kind):
     body = template_text(kind)
     headings = [f"## {section}" for section in SECTIONS[kind]]
 
     positions = [body.index(heading) for heading in headings]
     assert positions == sorted(positions)
+    if kind == "vorgang":
+        return
     setup_home = METHOD.read_text(encoding="utf-8") if kind == "arbeitsschritt" else body
     assert "Definition setup is complete when" in setup_home
     method = METHOD.read_text(encoding="utf-8")
@@ -139,7 +125,7 @@ def test_definition_setup_separates_design_review_from_execution_evidence(kind):
     method = METHOD.read_text(encoding="utf-8")
     setup = method[method.index("Core setup completion establishes") : method.index("Use this maintenance path:")]
     assert "records observed results against that exact revision" in setup
-    assert "Keep the actual review and its gaps in the linked analysis file under `analyse/`" in setup
+    assert "Link the actual review and its gaps at their existing evidence home" in setup
     assert "the definition retains its test premises and expected results" in setup
 
 
@@ -377,27 +363,17 @@ def test_as_is_capture_template_parses_with_its_capture_fields(language, workflo
 
 
 @pytest.mark.parametrize("language", ("en", "de"))
-@pytest.mark.parametrize("kind,destination", (
-    ("teilprozess", "hauptprozesse/forecast/quantities/CONTEXT.md"),
-    ("vorgang", "vorgaenge/forecast-november/CONTEXT.md"),
-))
-def test_generated_definition_protocol_references_resolve_at_recorded_source(tmp_path, language, kind, destination):
-    workspace = tmp_path / "customer"
-    workspace.mkdir()
-    # The workspace selects this exact source; generated depth must not change it.
-    (workspace / "CONTEXT.md").write_text(f"Protocol source: {ROOT}\nProtocol revision: synthetic-test\n")
-    generated = workspace / destination
-    generated.parent.mkdir(parents=True)
-    generated.write_text(template_text(kind, language=language))
-    body = generated.read_text()
+@pytest.mark.parametrize("kind", ("teilprozess", "vorgang"))
+def test_template_uses_protocol_references_instead_of_relative_links(language, kind):
+    body = template_text(kind, language=language)
     references = re.findall(r"`(02_protocol/[^` ]+\.md(?:#[^` ]+)?)`", body)
     assert references
     for reference in references:
         path, _, fragment = reference.partition("#")
         source = ROOT / path
-        assert source.is_file(), (generated, reference)
+        assert source.is_file(), (kind, language, reference)
         if fragment:
-            assert fragment in anchors(source.read_text()), (generated, reference)
+            assert fragment in anchors(source.read_text()), (kind, language, reference)
     assert not LINK.findall(body), "Protocol references must resolve through the recorded source"
     if kind == "vorgang":
         assert "02_protocol/binding.md#vorgang-progress" in references

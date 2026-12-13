@@ -1,4 +1,3 @@
-from tests.support import fixture_path, fixture_references
 """Tests for `impacts view`, the read-only HTML view of IMPACTS files."""
 import base64
 import hashlib
@@ -7,13 +6,15 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 from impacts_protocol import init_workspace
-from tests.support import git, read_context, replace_context, write_hauptprozess, write_context
+from tests import PIN
+from tests.support import (
+    fixture_path, fixture_references, git, read_context, replace_context, write_hauptprozess, write_context,
+)
 
 from impacts_protocol.cli import main
 from impacts_protocol.view import blocks, choose_language, project, read, selection, working_language, write
@@ -377,7 +378,7 @@ def _workspace(base: Path, hauptprozesse=("video",), vorgaenge=(("video-001", "v
                 (attempt / "output" / "ergebnis.md").write_text("fertig", encoding="utf-8")
                 entry |= {"gewaehlte_route": "weiter", "geschrieben": fixture_references(attempt, ["output/ergebnis.md"])}
             entries.append(entry)
-        write_context(vorgang / "CONTEXT.md", {"type": "vorgang", "protocol": "v0.10.0", "id": f"vorgang:{slug}",
+        write_context(vorgang / "CONTEXT.md", {"type": "vorgang", "protocol": PIN, "id": f"vorgang:{slug}",
                                            "hauptprozess_revision": f"git-tree:{revision}", "laufpfad": entries}, f"# {slug}")
     return root
 
@@ -453,7 +454,7 @@ def test_link_notes_also_show_on_a_refused_hauptprozess_page_in_german(tmp_path)
     assert "blockieren die Ansicht nicht" in sheet and "missing.md" in sheet
 
 
-def test_unreadable_level_still_refuses_the_vorgang_page(tmp_path):
+def test_missing_process_router_does_not_block_independent_single_case(tmp_path):
     root = _workspace(tmp_path)
     process = root / "ablauf" / "erster"
     process.mkdir(parents=True)
@@ -461,7 +462,8 @@ def test_unreadable_level_still_refuses_the_vorgang_page(tmp_path):
     router = root / "CONTEXT.md"
     router.write_text(router.read_text(encoding="utf-8") + "\nForm: ablauf/ Pipeline per process\n[ablauf](ablauf/)\n", encoding="utf-8")
     model = selection.single_vorgang(root / "vorgaenge" / "video-001" / "CONTEXT.md")
-    assert "nodes" not in model and {i["code"] for i in model["issues"]} == {"topology.shape"}
+    assert "topology.shape" in {i.code for i in selection.validate(root).issues}
+    assert model["nodes"] and not model["issues"]
 
 
 def test_broken_workspace_router_blocks_the_vorgang(tmp_path):
@@ -752,6 +754,8 @@ def test_vorgang_evidence_changed_after_validation_is_refused(tmp_path, monkeypa
 
 def test_head_moved_and_restored_cannot_relabel_the_definition(tmp_path, monkeypatch):
     root = _workspace(tmp_path)
+    git(root, "add", "CONTEXT.md", "records/CONTEXT.md")
+    git(root, "commit", "-qm", "Include the record routes in the restored revision")
     first = git(root, "rev-parse", "HEAD")
     hauptprozess_page, vorgang_page = selection.hauptprozess_page, selection.vorgang_page
 
@@ -869,8 +873,10 @@ def test_ist_prozess_without_analysis_keeps_every_section(tmp_path):
     assert node["meta_lines"] == [2, 4] and node["path_in_revision"] == "angebot.md"
 
 
-def _ist_workspace(tmp_path, files: dict) -> Path:
-    root = _workspace(tmp_path)
+def _ist_workspace(tmp_path, files: dict, **kwargs) -> Path:
+    root = _workspace(tmp_path, **kwargs)
+    with (root / "CONTEXT.md").open("a") as out:
+        out.write("\nForm: analyse/ Context Map per capture\n[Map](analyse/)\n")
     folder = root / "analyse"
     folder.mkdir(parents=True)
     for name, text in files.items():
@@ -944,8 +950,8 @@ def test_ist_change_during_generation_writes_nothing(tmp_path, monkeypatch):
     root = _ist_workspace(tmp_path, {"antrag.md": TEMPLATE_DE.read_text(encoding="utf-8")})
     real = selection.validate
 
-    def validate_and_edit(path):
-        report = real(path)
+    def validate_and_edit(workspace, *args, **kwargs):
+        report = real(workspace, *args, **kwargs)
         (root / "analyse" / "antrag.md").write_text("geändert", encoding="utf-8")
         return report
 
@@ -1109,6 +1115,8 @@ def test_answer_marks_a_caveat_behind_the_word(tmp_path):
 
 def test_linked_analysis_is_listed_not_followed(tmp_path):
     root = _workspace(tmp_path)
+    with (root / "CONTEXT.md").open("a") as out:
+        out.write("\nForm: analyse/ Context Map per capture\n")
     outside = tmp_path / "draussen" / "analyse"
     outside.mkdir(parents=True)
     (outside / "x.md").write_text("---\ntype: ist-prozess\nname: Geheim ausserhalb\n---\n# X\n", encoding="utf-8")
@@ -1176,9 +1184,8 @@ def test_ist_targets_resolve_only_within_this_view(tmp_path):
 
 
 def test_a_step_in_two_hauptprozesse_is_a_gap_not_a_choice(tmp_path):
-    root = _workspace(tmp_path, hauptprozesse=("video", "schnitt"), vorgaenge=())
+    root = _ist_workspace(tmp_path, {}, hauptprozesse=("video", "schnitt"), vorgaenge=())
     folder = root / "analyse"
-    folder.mkdir(parents=True)
     ist_text(folder / "antrag.md", lambda t: t.replace("Trennung aufheben: Eingang legt die Fallakte direkt an (`hypothesis`)",
                                                       "Trennung aufheben (`hypothesis`); arbeitsschritt:start"))
     git(root, "add", ".")
@@ -1908,3 +1915,58 @@ def test_english_quotes_active_gate_icon_contrast_and_mobile_rules(tmp_path):
     assert "--derived:#78590d" in page and '"--derived": "#78590d"' in page
     assert ".mock-sheet .row{grid-template-columns:minmax(0,1fr)}" in page
     assert ".mock-sheet .kv{grid-template-columns:minmax(0,1fr);gap:4px;align-items:start}" in page
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_held_material_is_never_opened_via_capture_view_or_subject(tmp_path, monkeypatch, conflict):
+    root = _workspace(tmp_path)
+    with (root / "CONTEXT.md").open("a") as out:
+        if conflict:
+            out.write("\nForm: analyse/ Context Map per capture\n")
+        out.write("\nForm: analyse/ none: historical drafts; decided by human:fixture\n"
+                  "View: analyse/bridge.md | Local map\nView: analyse/chart.html\n")
+    held = root / "analyse"
+    held.mkdir()
+    (held / "bridge.md").write_text("# Hidden\n\nStage: suspended\n\nHELD_FIXTURE_TEXT")
+    (held / "chart.html").write_text("<p>HELD_FIXTURE_HTML</p>")
+    case = root / "vorgaenge/video-001/CONTEXT.md"
+    with case.open("a") as out:
+        out.write("\n## Subject\n\n[Case](../../analyse/bridge.md)\n")
+
+    def guard(fn):
+        def checked(p, *a, **kw):
+            if isinstance(p, (Path, str)):
+                assert not Path(p).is_relative_to(held)
+            return fn(p, *a, **kw)
+        return checked
+
+    monkeypatch.setattr(Path, "iterdir", guard(Path.iterdir))
+    monkeypatch.setattr(Path, "open", guard(Path.open))
+    monkeypatch.setattr(os, "open", guard(os.open))
+    pages = selection.workspace_site(root)
+    if conflict:
+        assert "topology.form_invalid" in {i["code"] for i in pages["index.html"]["issues"]}
+    assert not any(p["kind"] == "ist-prozess" for p in pages.values())
+    views = [p for p in pages.values() if p["kind"] == "system-view"]
+    assert len(views) == 2 and all("held" in v["issues"][0]["message"] for v in views)
+    assert not selection.single_vorgang(case).get("subject")
+    dest = tmp_path / "view"
+    write.write_site(dest, root, pages, True)
+    for file in dest.iterdir():
+        assert b"HELD_FIXTURE" not in file.read_bytes() and b"suspended" not in file.read_bytes()
+
+
+def test_active_context_maps_keep_distinct_captures_with_the_same_name(tmp_path):
+    root = _workspace(tmp_path)
+    for name in ("analyse", "landscape"):
+        with (root / "CONTEXT.md").open("a") as out:
+            out.write(f"\nForm: {name}/ Context Map per capture\n[Map]({name}/CONTEXT.md)\n")
+        folder = root / name
+        folder.mkdir()
+        (folder / "CONTEXT.md").write_text("## Overview\n\n## What to load\n\n[Draft](bridge.md)\n")
+        (folder / "bridge.md").write_text(f"# Draft in {name}")
+    assert selection.validate(root).valid
+    pages = selection.workspace_site(root)
+    assert {v["selection"]["ist_prozess"]: v["nodes"][0]["title"]
+            for v in pages.values() if v["kind"] == "ist-prozess"} == {
+        "analyse/bridge.md": "Draft in analyse", "landscape/bridge.md": "Draft in landscape"}

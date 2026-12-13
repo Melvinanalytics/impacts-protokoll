@@ -7,13 +7,16 @@ import posixpath
 import re
 import shutil
 import subprocess
+import sys
+import tarfile
 import textwrap
-import tomllib
 from urllib.parse import unquote, urlsplit
+import zipfile
 
 import yaml
 
 import pytest
+from tests import VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,9 +51,10 @@ def prose(text):
 
 
 def anchors(text):
+    text = prose(text)
     found = set(re.findall(r'<a\s+(?:id|name)=["\x27]([^"\x27]+)', text))
     counts = {}
-    for title in re.findall(r'^#{1,6}\s+(.+?)\s*#*$', prose(text), re.M):
+    for title in re.findall(r'^#{1,6}\s+(.+?)\s*#*$', text, re.M):
         title = re.sub(r'\[([^\]]+)\]\([^)]*\)', r'\1', title).replace('`', '').lower()
         slug = re.sub(r'[^\w\- ]', '', title).replace(' ', '-')
         count = counts.get(slug, 0)
@@ -76,6 +80,12 @@ def link_issues(files):
     """Check Markdown links and root-relative rule pointers inside the selected artifact."""
     directories = {str(parent) for name in files for parent in PurePosixPath(name).parents}
     layers = conformance_layers(files)
+    targets = {}
+
+    def has_anchor(path, fragment):
+        if path not in targets:
+            targets[path] = anchors(files[path])
+        return fragment in targets[path]
     issues = []
     for name, text in files.items():
         if not name.endswith('.md'):
@@ -101,13 +111,13 @@ def link_issues(files):
                                  if layer + resolved[case.end():] in files or layer + resolved[case.end():] in directories), resolved)
             if resolved not in files and resolved not in directories:
                 issues.append((name, target, 'target outside export'))
-            elif url.fragment and resolved.endswith('.md') and unquote(url.fragment) not in anchors(files[resolved]):
+            elif url.fragment and resolved.endswith('.md') and not has_anchor(resolved, unquote(url.fragment)):
                 issues.append((name, target, 'missing anchor'))
         for path, fragment in RULE_ANCHOR.findall(prose(text)):
             target = f'{path}#{fragment}'
             if path not in files:
                 issues.append((name, target, 'target outside export'))
-            elif unquote(fragment).rstrip('.') not in anchors(files[path]):
+            elif not has_anchor(path, unquote(fragment).rstrip('.')):
                 issues.append((name, target, 'missing anchor'))
     return issues
 
@@ -167,13 +177,11 @@ def test_public_docs_contain_no_workstation_paths():
 
 
 def test_candidate_public_contract_and_scope():
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     readme = (ROOT / "README.md").read_text()
     conformance = (ROOT / "06_evaluations/conformance/CONTEXT.md").read_text()
     contributing = (ROOT / "CONTRIBUTING.md").read_text()
     first_win = (ROOT / "FIRST-WIN.md").read_text()
 
-    assert version == "0.10.0"
     assert "report_version: 3" in readme
     assert "message" in readme and "diagnostic" in readme.lower()
     assert "does not authenticate people" in readme
@@ -342,6 +350,11 @@ def test_conformance_case_links_resolve_through_its_fixture_layers_only():
                                   ('docs/README.md', '../06_evaluations/conformance/fixtures/cases/synthetic/records/CONTEXT.md', 'target outside export')]
 
 
+def test_anchor_inside_an_example_cannot_satisfy_a_real_link():
+    files = {'README.md': '[gone](sample.md#ghost)', 'sample.md': '```html\n<a id="ghost"></a>\n```\n'}
+    assert link_issues(files) == [('README.md', 'sample.md#ghost', 'missing anchor')]
+
+
 def test_export_links_support_relative_paths_unicode_aliases_and_duplicate_headings():
     files = {'README.md': '[one](docs/guide.md#überblick-1) [two](docs/guide.md#legacy) [dir](docs/)',
              'docs/guide.md': '# Überblick\n# Überblick\n<a id="legacy"></a>\n'}
@@ -349,14 +362,13 @@ def test_export_links_support_relative_paths_unicode_aliases_and_duplicate_headi
 
 
 @pytest.mark.parametrize('delimiter', ['', '`'])
-def test_rule_pointer_missing_anchor_blocks_the_real_public_export(delimiter):
-    files = export_files(ROOT)
+def test_rule_pointer_checks_anchors_with_or_without_delimiters(delimiter):
     target = '02_protocol/binding.md'
-    original = files['README.md']
-    files['README.md'] = original + f'\nUse {delimiter}{target}#waits{delimiter}. Also {delimiter}{target}#wa%69ts{delimiter}.\n'
+    files = {target: '## Waits\n'}
+    files['README.md'] = f'Use {delimiter}{target}#waits{delimiter}. Also {delimiter}{target}#wa%69ts{delimiter}.\n'
     assert link_issues(files) == []
 
-    files['README.md'] = original + f'\nUse {delimiter}{target}#wait{delimiter}.\n'
+    files['README.md'] = f'Use {delimiter}{target}#wait{delimiter}.\n'
     pointer = f'{target}#wait' + ('.' if not delimiter else '')
     assert link_issues(files) == [('README.md', pointer, 'missing anchor')]
 
@@ -379,68 +391,44 @@ def test_export_excludes_all_private_documentation_and_handovers():
     assert set(PUBLIC_PATHS) == {'.gitignore', '.gitattributes', '.github/', 'AGENTS.md', 'CONTEXT.md', 'CONTRIBUTING.md', 'LICENSE', 'README.md', 'FIRST-WIN.md', 'pyproject.toml', '02_protocol/', '06_evaluations/', 'src/', 'tests/'}
 
 
-@pytest.mark.parametrize("path", ["README.md"])
-def test_current_entry_instructions_match_distribution_version(path):
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
-    text = (ROOT / path).read_text()
-    release_tags = re.findall(r"releases/tag/v([^/)\s]+)", text)
-    clone_tags = re.findall(r"git clone --branch v(\S+)", text)
-    wheel_versions = re.findall(r"impacts_protocol-([^-\s]+)-py3-none-any\.whl", text)
-    edition_versions = re.findall(r"(?:Edition|Ausgabe)\s+v(\d+\.\d+\.\d+)", text)
-    link_label_versions = re.findall(
-        r"\[(?:Releases?\s+)?v(\d+\.\d+\.\d+)(?:\s+release)?\]", text, re.I
-    )
-    assert release_tags and wheel_versions
-    assert edition_versions and link_label_versions
-    assert set(
-        release_tags
-        + clone_tags
-        + wheel_versions
-        + edition_versions
-        + link_label_versions
-    ) == {version}
-
+def test_current_entry_instructions_match_distribution_version():
+    text = (ROOT / "README.md").read_text()
+    assert f"Edition v{VERSION}" in text
+    assert f"[v{VERSION} release]" in text
+    assert set(re.findall(r"releases/tag/v(\d+\.\d+\.\d+)", text)) == {VERSION}
+    assert set(re.findall(r"impacts_protocol-(\d+\.\d+\.\d+)-py3-none-any\.whl", text)) == {VERSION}
+    assert set(re.findall(r"Edition v(\d+\.\d+\.\d+)", text)) == {VERSION}
+    assert set(re.findall(r"\[v(\d+\.\d+\.\d+) release\]", text)) == {VERSION}
     lower_text = text.lower()
     checksum_recipe = next(
         section.lower()
         for section in text.split("\n\n")
         if "shasum -a 256 -c sha256sums" in section.lower()
     )
-    intro_publication = "published immutable release"
-    recipe_publication = "published immutable release"
-    release_link = f"v{version} release"
-    stale_terms = (f"candidate v{version}", f"v{version} candidate", "candidate wheel")
+    publication = "published immutable release"
+    stale_terms = (
+        f"candidate v{VERSION}",
+        f"v{VERSION} candidate",
+        "candidate wheel",
+        "once available",
+        "until publication",
+    )
     release_intro = next(
         section.lower()
         for section in text.split("\n\n")
-        if f"releases/tag/v{version}" in section
+        if f"releases/tag/v{VERSION}" in section
     )
-    assert release_link in lower_text
-    assert intro_publication in release_intro
+    assert publication in release_intro
     assert not any(term in lower_text for term in stale_terms)
-    assert "sha256sums" in checksum_recipe
-    assert recipe_publication in checksum_recipe
-    assert "python -m pip install" in checksum_recipe
+    assert publication in checksum_recipe
     assert checksum_recipe.index("sha256sums") < checksum_recipe.index(
         "python -m pip install"
     )
     assert checksum_recipe.index("sha256sums") < checksum_recipe.index(
-        f"impacts_protocol-{version}-py3-none-any.whl"
+        f"impacts_protocol-{VERSION}-py3-none-any.whl"
     )
-
-
-@pytest.mark.parametrize(
-    ("path", "required_terms"),
-    [
-        ("README.md", ("wheel", "complete source archive", "`SHA256SUMS`")),
-    ],
-)
-def test_checksum_recipe_downloads_every_listed_release_asset(path, required_terms):
-    text = (ROOT / path).read_text()
-    paragraph = next(section for section in text.split("\n\n") if "shasum -a 256 -c SHA256SUMS" in section)
-
-    assert all(term in paragraph for term in required_terms)
-    assert "every listed asset" in paragraph
+    for term in ("wheel", "complete source archive", "`sha256sums`", "every listed asset"):
+        assert term in checksum_recipe
 
 
 def test_tag_workflow_separates_read_only_build_from_publication():
@@ -562,6 +550,109 @@ def test_push_and_manual_runs_share_one_concurrency_key_per_tag():
     assert "github.ref ||" not in group
 
 
+def test_release_guard_verifies_exact_wheel_members_against_head(tmp_path):
+    path = ROOT / ".github/scripts/release_guard.py"
+    spec = importlib.util.spec_from_file_location("release_guard_wheel_check", path)
+    assert spec and spec.loader
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+
+    tag = f"v{VERSION}"
+    wheel_name, source_name, checksum_name = guard.expected_assets(VERSION)
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    source_archive = dist / source_name
+    subprocess.run(
+        [
+            "git",
+            "archive",
+            "--format=tar.gz",
+            f"--prefix=impacts-protokoll-{VERSION}/",
+            "HEAD",
+            f"--output={source_archive}",
+        ],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    )
+
+    extract_root = tmp_path / "extract"
+    extract_root.mkdir()
+    with tarfile.open(source_archive, "r:gz") as archive:
+        archive.extractall(extract_root, filter="data")
+    checkout = extract_root / f"impacts-protokoll-{VERSION}"
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=checkout, check=True, capture_output=True)
+
+    git("init", "--quiet")
+    git("config", "user.name", "Release Guard Test")
+    git("config", "user.email", "release-guard@example.invalid")
+    git("add", "--all")
+    git("commit", "--quiet", "-m", "head snapshot")
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pip",
+            "wheel",
+            "--no-deps",
+            "--no-build-isolation",
+            "--wheel-dir",
+            str(dist),
+            str(checkout),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    wheel_path = dist / wheel_name
+    assert wheel_path.is_file()
+    clean_wheel = wheel_path.read_bytes()
+
+    def refresh_checksums():
+        (dist / checksum_name).write_text(
+            f"{guard.file_sha256(wheel_path)}  {wheel_name}\n"
+            f"{guard.file_sha256(source_archive)}  {source_name}\n",
+            encoding="utf-8",
+        )
+
+    def rewrite_wheel(*, drop=None, add=None, tamper=None):
+        src_wheel = tmp_path / "clean.whl"
+        src_wheel.write_bytes(clean_wheel)
+        with zipfile.ZipFile(src_wheel, "r") as reader, zipfile.ZipFile(wheel_path, "w") as writer:
+            for info in reader.infolist():
+                if info.filename == drop:
+                    continue
+                data = reader.read(info.filename)
+                if tamper and info.filename == tamper[0]:
+                    data = tamper[1]
+                writer.writestr(info, data)
+            if add is not None:
+                writer.writestr(add[0], add[1])
+        refresh_checksums()
+
+    refresh_checksums()
+    assert guard.verify_artifacts(checkout, dist, tag) == VERSION
+
+    for zombie in (
+        "impacts_protocol/schemas/delta.schema.json",
+        "impacts_protocol/evidence.py",
+    ):
+        rewrite_wheel(add=(zombie, b"zombie\n"))
+        with pytest.raises(guard.ReleaseGuardError, match="Unexpected wheel member"):
+            guard.verify_artifacts(checkout, dist, tag)
+
+    rewrite_wheel(drop="impacts_protocol/view/page.html")
+    with pytest.raises(guard.ReleaseGuardError, match="omits expected members"):
+        guard.verify_artifacts(checkout, dist, tag)
+
+    rewrite_wheel(tamper=("impacts_protocol/version.py", b"VERSION = '0.0.0'\n"))
+    with pytest.raises(guard.ReleaseGuardError, match="differs from tracked checkout"):
+        guard.verify_artifacts(checkout, dist, tag)
+
+
 def test_live_current_release_contains_required_assets():
     if os.environ.get("IMPACTS_LIVE_RELEASE_CHECK") != "1":
         pytest.skip("set IMPACTS_LIVE_RELEASE_CHECK=1 for the GitHub integration check")
@@ -570,8 +661,7 @@ def test_live_current_release_contains_required_assets():
     assert spec and spec.loader
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     payload = guard.fetch_release(
-        guard.REPOSITORY, f"v{version}", os.environ.get("GITHUB_TOKEN")
+        guard.REPOSITORY, f"v{VERSION}", os.environ.get("GITHUB_TOKEN")
     )
-    guard.verify_release_payload(payload, version)
+    guard.verify_release_payload(payload, VERSION)

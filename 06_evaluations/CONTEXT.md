@@ -3,7 +3,7 @@
 This directory contains optional deterministic Core checks and synthetic reading cases. Load only the branch needed by the question; synthetic fixtures establish no customer facts, authority or business effects.
 
 - [Cold walk](cold-walk/CONTEXT.md): execution state, loop/wait/gate and handoff.
-- [Computation walk](computation-walk/CONTEXT.md): independent synthetic calculation and dependent blockers.
+- [Computation walk](computation-walk/CONTEXT.md): capacity, bound inputs and replay.
 - [Offer walk](offer-walk/CONTEXT.md): fixed German/English output, controlled source handover and reviewed-correction fixtures; commercial claims route to the ontology/example.
 - [Delivery replay](delivery-replay/CONTEXT.md): deterministic synthetic delivery calculation with a resumable workspace and an open human decision.
 - [Nontechnical reconstruction](nontechnical-reconstruction/CONTEXT.md): shared reading instructions, separate spreadsheet-reconstruction, work-design and listening cases, blinded expectations and external follow-up gates.

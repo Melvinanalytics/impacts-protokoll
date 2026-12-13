@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+from tests import PIN
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,7 +75,7 @@ if command == "validate":
     report["not_judged"] = []
     report["not_judged_counts"] = {{"vorgang": 0, "definition_tree": 0}}
     report["external_references_not_verified"] = 0
-    report.update(release="v0.4.0", pin="v0.4.0", preview_pin=False, judged={{"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}}, superseded=[], external_references=[], held=[], top_level_forms={{}}, workspace_judged=True)
+    report.update(release="v0.4.0", pin="v0.4.0", preview_pin=False, judged={{"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}}, superseded=[], external_references=[], held=[], top_level_forms={{}}, protocol_citations_checked=None, workspace_judged=True, plans=[])
 else:
     report["attempt"] = sys.argv[2]
     report["surfaces"] = sys.argv[3:-1]
@@ -122,7 +123,7 @@ report = {
     "root": sys.argv[2],
     "valid": True,
     "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0}, "external_references_not_verified": 0, "release": "v0.4.0", "pin": "v0.4.0",
-        "judged": {"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True,
+        "judged": {"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}, "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "plans": [],
     "issues": [],
 }
 print(json.dumps(report, separators=(",", ":")))
@@ -210,7 +211,7 @@ def test_unicode_equivalent_folder_spellings_keep_distinct_issue_occurrences(tmp
         "root": str(root),
         "valid": False,
         "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0}, "external_references_not_verified": 0, "release": "v0.4.0", "pin": "v0.4.0",
-        "judged": {"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True,
+        "judged": {"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}, "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "plans": [],
         "issues": [
             {
                 "code": "structure.level",
@@ -489,7 +490,7 @@ def test_runner_checks_frozen_issue_explanations():
     report = {"report_version": 3, "command": "validate", "tool": {
         "name": "synthetic", "version": None, "version_source": "test"},
         "root": "/synthetic", "valid": False, "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0}, "external_references_not_verified": 0, "release": "v0.4.0", "pin": "v0.4.0",
-        "judged": {"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "issues": [{
+        "judged": {"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}, "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "plans": [], "issues": [{
             "code": "structure.level", "path": "24-x",
             "message": "misleading numeric prefix diagnostic", "rule": "binding.md#hauptprozess-tree-rules"}]}
     with pytest.raises(runner.ConformanceError, match="frozen explanations"):
@@ -574,10 +575,9 @@ def test_runner_rejects_empty_issue_rule(tmp_path):
     assert "issue rule must be a non-empty Markdown anchor" in result.stderr
 
 
-@pytest.mark.parametrize("case_id,refused", [
-    ("topology-navigation-vorgang-readable", None), ("topology-structure-vorgang-refused", "topology.shape")])
-def test_frozen_topology_case_decides_the_vorgang_page(tmp_path, case_id, refused):
-    """The runner covers validate only; the Vorgang page result is the reference view's contract."""
+@pytest.mark.parametrize("case_id", ["topology-navigation-vorgang-readable", "topology-structure-vorgang-refused"])
+def test_frozen_topology_finding_preserves_the_independent_case(tmp_path, case_id):
+    """The historical case IDs describe v0.10. The CLI corpus freezes validation, not view policy."""
     from impacts_protocol.view import selection
     runner = _runner_module()
     manifest, cases = runner._load_manifest()
@@ -586,74 +586,68 @@ def test_frozen_topology_case_decides_the_vorgang_page(tmp_path, case_id, refuse
     root.mkdir()
     runner._prepare_workspace(case, manifest, root)
     model = selection.single_vorgang(root / "vorgaenge" / "approval-001" / "CONTEXT.md")
-    if refused is None:
-        assert model["issues"] == [] and model["nodes"]
-    else:
-        assert "nodes" not in model and {issue["code"] for issue in model["issues"]} == {refused}
+    assert model["issues"] == [] and model["nodes"]
 
 
-@pytest.mark.parametrize("workspace_judged", [True, "false"])
-def test_runner_rejects_workspace_judged_that_contradicts_the_root_skip(workspace_judged):
-    runner = _runner_module()
-    skipped = [{"path": "CONTEXT.md", "protocol": "v0.3.31"}]
-    case = {"command": "validate", "expected": {
-        "exit_code": 0, "valid": True, "issue_codes": [], "not_judged": skipped}}
-    report = {"report_version": 3, "command": "validate", "tool": {
-        "name": "synthetic", "version": None, "version_source": "test"},
-        "root": "/synthetic", "valid": True, "not_judged": skipped, "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
-        "external_references_not_verified": 0, "release": "v0.10.0", "pin": "v0.3.31", "preview_pin": False,
-        "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": {}, "superseded": [],
-        "external_references": [], "workspace_judged": workspace_judged, "issues": []}
-    with pytest.raises(runner.ConformanceError, match="workspace_judged"):
-        runner._check_report(report, case, Path("/synthetic"), 0)
-    report["workspace_judged"] = False
-    runner._check_report(report, case, Path("/synthetic"), 0)
-
-
-@pytest.mark.parametrize("bad_forms,expected_error", [
-    ([], "top_level_forms must map folder names"),
-    ({"records": "UnknownForm"}, "top_level_forms must map folder names"),
-    ({"": "Record Library"}, "top_level_forms must map folder names"),
+@pytest.mark.parametrize("skipped,field,value,reason", [
+    (True, "workspace_judged", True, "workspace_judged"),
+    (True, "workspace_judged", "false", "workspace_judged"),
+    (True, "top_level_forms", {"records": "Record Library"}, "top_level_forms must be empty"),
+    (False, "top_level_forms", [], "top_level_forms must map folder names"),
+    (False, "top_level_forms", {"records": "UnknownForm"}, "top_level_forms must map folder names"),
+    (False, "top_level_forms", {"": "Record Library"}, "top_level_forms must map folder names"),
+    (False, "preview_pin", True, "preview_pin"),
+    (False, "preview_pin", "false", "preview_pin"),
+    (False, "preview_pin", None, "preview_pin"),
+    (False, "protocol_citations_checked", 0, "protocol_citations_checked"),
+    (True, "plans", [{"id": "x"}], "plans must be empty"),
+    (False, "plans", {}, "plans must be a list"),
 ])
-def test_runner_rejects_malformed_top_level_forms(bad_forms, expected_error):
+def test_validate_report_distinguishes_skipped_from_checked(skipped, field, value, reason):
     runner = _runner_module()
+    release = PIN
+    pin = "v0.3.31" if skipped else release
+    outside = [{"path": "CONTEXT.md", "protocol": pin}] if skipped else []
     case = {"command": "validate", "expected": {
-        "exit_code": 0, "valid": True, "issue_codes": [], "not_judged": []}}
-    report = {"report_version": 3, "command": "validate", "tool": {
-        "name": "synthetic", "version": None, "version_source": "test"},
-        "root": "/synthetic", "valid": True, "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
-        "external_references_not_verified": 0, "release": "v0.10.0", "pin": "v0.10.0", "preview_pin": False,
-        "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": bad_forms, "superseded": [],
-        "external_references": [], "workspace_judged": True, "issues": []}
-    with pytest.raises(runner.ConformanceError, match=expected_error):
-        runner._check_report(report, case, Path("/synthetic"), 0)
+        "exit_code": 0, "valid": True, "issue_codes": [], "not_judged": outside}}
+    report = {
+        "report_version": 3, "command": "validate",
+        "tool": {"name": "synthetic", "version": None, "version_source": "test"},
+        "root": "/synthetic", "valid": True, "not_judged": outside,
+        "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
+        "external_references_not_verified": 0, "release": release, "pin": pin, "preview_pin": False,
+        "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0},
+        "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [],
+        "external_references": [], "workspace_judged": not skipped, "plans": [], "issues": [],
+    }
+    runner._check_report(report, case, Path("/synthetic"), 0)
+    with pytest.raises(runner.ConformanceError, match=reason):
+        runner._check_report({**report, field: value}, case, Path("/synthetic"), 0)
 
 
-def test_runner_rejects_nonempty_top_level_forms_when_workspace_not_judged():
+def test_plan_review_join_distinguishes_full_join_from_single_dependency():
     runner = _runner_module()
-    skipped = [{"path": "CONTEXT.md", "protocol": "v0.3.31"}]
-    case = {"command": "validate", "expected": {
-        "exit_code": 0, "valid": True, "issue_codes": [], "not_judged": skipped}}
-    report = {"report_version": 3, "command": "validate", "tool": {
-        "name": "synthetic", "version": None, "version_source": "test"},
-        "root": "/synthetic", "valid": True, "not_judged": skipped, "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
-        "external_references_not_verified": 0, "release": "v0.10.0", "pin": "v0.3.31", "preview_pin": False,
-        "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": {"records": "Record Library"}, "superseded": [],
-        "external_references": [], "workspace_judged": False, "issues": []}
-    with pytest.raises(runner.ConformanceError, match="top_level_forms must be empty"):
-        runner._check_report(report, case, Path("/synthetic"), 0)
-
-
-@pytest.mark.parametrize("bad_preview", [True, "false", None])
-def test_runner_rejects_unexpected_preview_pin(bad_preview):
-    runner = _runner_module()
-    case = {"command": "validate", "expected": {
-        "exit_code": 0, "valid": True, "issue_codes": [], "not_judged": []}}
-    report = {"report_version": 3, "command": "validate", "tool": {
-        "name": "synthetic", "version": None, "version_source": "test"},
-        "root": "/synthetic", "valid": True, "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
-        "external_references_not_verified": 0, "release": "v0.10.0", "pin": "v0.10.0", "preview_pin": bad_preview,
-        "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0}, "held": [], "top_level_forms": {}, "superseded": [],
-        "external_references": [], "workspace_judged": True, "issues": []}
-    with pytest.raises(runner.ConformanceError, match="preview_pin"):
-        runner._check_report(report, case, Path("/synthetic"), 0)
+    _, cases = runner._load_manifest()
+    case, = [c for c in cases if c["id"] == "plan-review-join"]
+    base = {
+        "report_version": 3, "command": "validate",
+        "tool": {"name": "synthetic", "version": None, "version_source": "test"},
+        "root": "/synthetic", "valid": True, "not_judged": [],
+        "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
+        "external_references_not_verified": 0, "release": PIN, "pin": PIN, "preview_pin": False,
+        "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0},
+        "held": [], "protocol_citations_checked": None, "top_level_forms": {"delivery": "Pipeline"},
+        "superseded": [], "external_references": [], "workspace_judged": True, "issues": [],
+    }
+    full = {**base, "plans": [{"id": "edition", "path": "delivery/edition", "steps": [
+        {"id": "text", "depends_on": []}, {"id": "layout", "depends_on": []},
+        {"id": "review", "depends_on": ["text", "layout"]},
+    ]}]}
+    runner._check_report(full, case, Path("/synthetic"), 0)
+    for partial_deps in (["text"], ["layout"], []):
+        partial = {**base, "plans": [{"id": "edition", "path": "delivery/edition", "steps": [
+            {"id": "text", "depends_on": []}, {"id": "layout", "depends_on": []},
+            {"id": "review", "depends_on": partial_deps},
+        ]}]}
+        with pytest.raises(runner.ConformanceError, match="plans"):
+            runner._check_report(partial, case, Path("/synthetic"), 0)

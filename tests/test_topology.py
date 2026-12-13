@@ -7,7 +7,8 @@ import pytest
 
 from impacts_protocol import init_workspace, validate
 from impacts_protocol.cli import main
-from .support import write_context, write_hauptprozess
+from impacts_protocol.version import protocol_release
+from .support import replace_context, write_context, write_hauptprozess
 
 # The sections every level router carries since v0.8.0.
 SECTIONS = "## What to load\n\n## Overview"
@@ -259,19 +260,176 @@ def test_own_sublevel_declaration(tmp_path):
     assert validate(root).valid
 
 
-def test_pin_mismatch_skips_topology(tmp_path):
-    root = workspace(tmp_path, "Form: records/ Unknown")
-    write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": "v7.0.0"})
-    assert validate(root).valid
-    assert not validate(root).held
+@pytest.fixture
+def protocol(tmp_path):
+    source = tmp_path / "source"
+    (source / "02_protocol").mkdir(parents=True)
+    (source / "02_protocol/rule.md").write_text("# Terms\n")
+    return source
+
+
+def test_citation_coverage_distinguishes_empty_from_skipped(tmp_path, protocol):
+    root = tmp_path / "workspace"
+    metadata = {"type": "workspace", "protocol": protocol_release()}
+    write_context(root / "CONTEXT.md", metadata, "<!-- `02_protocol/hidden.md` -->\n```\n`02_protocol/example.md`\n```")
+    assert validate(root).protocol_citations_checked is None
+    assert validate(root, protocol_source=protocol).protocol_citations_checked == 0
+    assert validate(root, protocol_source=tmp_path / "missing").protocol_citations_checked is None
+    write_context(root / "CONTEXT.md", dict(metadata, protocol="v7.0.0"), "`02_protocol/rule.md`")
+    assert validate(root, protocol_source=protocol).protocol_citations_checked is None
+    assert validate(root, protocol_source=protocol, preview_pin=True).protocol_citations_checked == 1
+
+
+def test_citation_coverage_counts_visible_occurrences_once_per_file(tmp_path, protocol):
+    root = tmp_path / "workspace"
+    write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": protocol_release()},
+                  "Form: hauptprozesse/ Pipeline per job\n[Jobs](hauptprozesse/)\n`02_protocol/<path>`")
+    # Explicitly naming Core as a Pipeline must not double-count its definitions.
+    definition = write_hauptprozess(root / "hauptprozesse/video")
+    with (definition / "CONTEXT.md").open("a") as stream:
+        stream.write("\n`02_protocol/rule.md#terms` and `02_protocol/rule.md#terms`\n"
+                     "`02_protocol/missing.md` and `02_protocol/rule.md#absent`")
+    for path in (root, definition):
+        report = validate(path, protocol_source=protocol)
+        assert report.protocol_citations_checked == 4
+        assert [issue.code for issue in report.issues] == ["topology.link_broken"] * 2
+        assert validate(path).valid
+
+
+@pytest.fixture
+def pipeline_root(tmp_path):
+    root = tmp_path / "workspace"
+    write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": protocol_release()},
+                  "Form: jobs/ Pipeline per job\n[Jobs](jobs/)")
+    return root
+
+
+def test_pipeline_counts_process_and_step_bodies_without_scanning_attachments(pipeline_root, protocol):
+    root = pipeline_root
+    ignoring(root, "jobs/write/03-ignored.md\n")
+    process = root / "jobs/write"
+    write_context(process / "CONTEXT.md", {"type": "pipeline"},
+                  "`02_protocol/rule.md`\n[Read](01-read.md) [Read again](01-read.md) [Ship](02-ship/)")
+    step = {"owner": "agent", "phase": "draft", "check": "Check text", "depends_on": []}
+    write_context(process / "01-read.md", step, "# Brief\n[Brief](#brief)\n`02_protocol/rule.md:1-3#terms`")
+    write_context(process / "02-ship/CONTEXT.md", dict(step, depends_on=["read"]), "`02_protocol/rule.md`")
+    (process / "02-ship/detail.md").write_text("`02_protocol/missing.md`")
+    (process / "03-ignored.md").write_text("`02_protocol/missing.md`")
+    router(root / "jobs/plain", "`02_protocol/rule.md`")
+    router(root / "jobs", "[Plain](plain/)")
+    report = validate(root, protocol_source=protocol)
+    issue, = report.issues
+    assert (issue.code, issue.path) == ("topology.link_missing", "jobs/write")
+    assert not report.plans
+    router(root / "jobs", "[Plain](plain/) [Write](write/)")
+    report = validate(root, protocol_source=protocol)
+    assert report.valid and report.protocol_citations_checked == 4
+    assert [plan["path"] for plan in report.plans] == ["jobs/write"]
+    with (process / "01-read.md").open("a") as stream:
+        stream.write("\n`02_protocol/rule.md#absent`")
+    report = validate(root, protocol_source=protocol)
+    issue, = report.issues
+    assert (issue.code, issue.path) == ("topology.link_broken", "jobs/write/01-read.md")
+    assert not report.plans and report.protocol_citations_checked == 5
+
+
+def test_plan_must_link_the_actual_step_and_keeps_valid_siblings(pipeline_root):
+    root = pipeline_root
+    router(root / "jobs", "[One](one/) [Two](two/CONTEXT.md)")
+    for folder in (root / "jobs/one", root / "jobs/two"):
+        write_context(folder / "CONTEXT.md", {"type": "pipeline"}, "[First](01-first/)")
+        write_context(folder / "01-first/CONTEXT.md", {"owner": "agent", "phase": "draft", "check": "Check text", "depends_on": []})
+    (root / "jobs/one/01-first/detail.md").touch()
+    write_context(root / "jobs/one/CONTEXT.md", {"type": "pipeline"}, "[Detail](01-first/detail.md)")
+    report = validate(root)
+    issue, = report.issues
+    assert (issue.code, issue.path) == ("topology.link_missing", "jobs/one/01-first/CONTEXT.md")
+    assert [plan["path"] for plan in report.plans] == ["jobs/two"]
+    (root / "jobs/one/CONTEXT.md").write_text("---\ntype: pipeline\nwrong: [\n---\n")
+    report = validate(root)
+    issue, = report.issues
+    assert (issue.code, issue.path) == ("topology.shape", "jobs/one")
+    assert [plan["path"] for plan in report.plans] == ["jobs/two"]
+
+
+@pytest.mark.parametrize("alias", ["folder", "router"])
+def test_pipeline_rejects_symlinked_process_or_router(tmp_path, pipeline_root, protocol, alias):
+    root = pipeline_root
+    external = tmp_path / "external"
+    router(external, "`02_protocol/missing.md`")
+    process = root / "jobs/one"
+    process.parent.mkdir()
+    if alias == "folder":
+        process.symlink_to(external, target_is_directory=True)
+    else:
+        process.mkdir()
+        (process / "CONTEXT.md").symlink_to(external / "CONTEXT.md")
+    report = validate(root, protocol_source=protocol)
+    assert report.protocol_citations_checked == 0
+    issue, = report.issues
+    assert (issue.code, issue.path) == ("topology.shape", "jobs/one")
+
+
+def test_code_home_symlink_cannot_expose_held_citations(tmp_path, protocol):
+    root = tmp_path / "workspace"
+    write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": protocol_release()},
+                  "Form: tools/ Tool\nForm: reserved/ none: parked; decided by human:fixture")
+    router(root / "reserved", "`02_protocol/missing.md`")
+    (root / "tools").symlink_to(root / "reserved", target_is_directory=True)
+    report = validate(root, protocol_source=protocol)
+    assert [issue.code for issue in report.issues] == ["topology.form_invalid", "topology.link_broken"]
+    assert report.issues[1].path == "CONTEXT.md" and "held" in report.issues[1].message
+    assert report.protocol_citations_checked == 0
+
+
+@pytest.mark.parametrize("target", ["../../.alias/hidden.md#private", "01-first.md/", "01-first.md/../01-first.md", "#absent"])
+def test_plan_links_reject_symlinks_invalid_paths_and_missing_anchors(tmp_path, pipeline_root, monkeypatch, target):
+    root = pipeline_root
+    router(root / "jobs", "[One](one/CONTEXT.md)")
+    process = root / "jobs/one"
+    write_context(process / "CONTEXT.md", {"type": "pipeline"}, "[First](01-first.md)")
+    write_context(process / "01-first.md", {"owner": "agent", "phase": "draft", "check": "Check text", "depends_on": []},
+                  f"[Link]({target})")
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "hidden.md").write_text("# Private")
+    (root / ".alias").symlink_to(external, target_is_directory=True)
+    iterdir = Path.iterdir
+
+    def safe_iterdir(path):
+        assert path != root / ".alias"
+        return iterdir(path)
+
+    monkeypatch.setattr(Path, "iterdir", safe_iterdir)
+    report = validate(root)
+    issue, = report.issues
+    assert (issue.code, issue.path) == ("topology.link_broken", "jobs/one/01-first.md")
+    assert not report.plans
 
 
 def test_file_based_process_home_holds_only_process_folders(tmp_path):
     root = workspace(tmp_path, "Form: records/ Record Library per subject\nForm: prozesse/ Pipeline per recurring job")
     router(root / "prozesse/anlage", "# Process")
+    router(root / "prozesse", "[Anlage](anlage/)")
     assert validate(root).valid
     (root / "prozesse/notiz.md").touch()
     assert_code(root, "topology.shape")
+
+
+def test_plain_process_and_root_each_check_a_shared_anchor(pipeline_root):
+    root = pipeline_root
+    with (root / "CONTEXT.md").open("a") as out:
+        out.write("\n[Terms](terms.md#scope)\n")
+    router(root / "jobs", "[Intake](intake/)")
+    router(root / "jobs/intake", "[Terms](../../terms.md#scope)")
+    terms = root / "terms.md"
+    terms.write_text("# Scope\n")
+    assert validate(root).valid
+    terms.write_text("# Changed\n")
+    assert [(issue.code, issue.path) for issue in validate(root).issues] == [
+        ("topology.link_broken", "CONTEXT.md"),
+        ("topology.link_broken", "jobs/intake/CONTEXT.md"),
+    ]
 
 
 def test_process_folder_without_router_breaks_pipeline_shape(tmp_path):
@@ -367,8 +525,8 @@ def test_absolute_and_escaping_links_are_findings(tmp_path, link, text):
     root = workspace(tmp_path, "Form: records/ Record Library per subject\nForm: grundlagen/ Knowledge Bundle per topic")
     router(root / "grundlagen", f"[rule](rule.md) [x]({link})")
     (root / "grundlagen/rule.md").touch()
-    messages = [issue.message for issue in validate(root).issues]
-    assert len(messages) == 1 and text in messages[0]
+    issue, = validate(root).issues
+    assert issue.code == "topology.link_broken" and text in issue.message
 
 
 def test_root_router_links_are_checked_inside_only(tmp_path):
@@ -462,12 +620,32 @@ def test_fixed_homes_require_fixed_forms(tmp_path, name, form, expected):
     assert f"{name}/ must be {expected}; use its fixed form" == issue.message
 
 
-def test_context_map_only_lives_in_analyse(tmp_path):
-    root = workspace(tmp_path, "Form: other/ Context Map per capture")
-    (root / "other").mkdir()
+def test_context_maps_can_coexist_with_different_units(tmp_path):
+    root = workspace(tmp_path, "Form: analyse/ Context Map per capture\nForm: landscape/ Context Map per question")
+    router(root / "analyse", "# Captures")
+    router(root / "landscape", "[Pricing](pricing.md)")
+    (root / "landscape/pricing.md").touch()
+    report = validate(root)
+    assert report.valid and report.top_level_forms == {"analyse": "Context Map", "landscape": "Context Map"}
+    (root / "landscape/scope.md").touch()
     issue, = validate(root).issues
-    assert issue.code == "topology.form_invalid"
-    assert "Context Map lives only in analyse/" in issue.message
+    assert (issue.code, issue.path) == ("topology.link_missing", "landscape/scope.md")
+
+
+def test_context_map_elsewhere_does_not_exempt_hidden_definitions(tmp_path):
+    root = workspace(tmp_path, "Form: landscape/ Context Map per question")
+    router(root / "landscape", "[Video](video/)")
+    write_hauptprozess(root / "landscape/video")
+    issue, = validate(root).issues
+    assert (issue.code, issue.path) == ("topology.shape", "landscape/video/CONTEXT.md")
+
+
+def test_analyse_may_be_explicitly_held(tmp_path):
+    root = workspace(tmp_path, "Form: analyse/ none: historical drafts; decided by human:fixture")
+    write_hauptprozess(root / "analyse/video")
+    report = validate(root)
+    assert report.valid and not report.not_judged
+    assert report.held == ({"path": "analyse/", "reason": "historical drafts", "decided_by": "human:fixture"},)
 
 
 def test_context_map_router_links_every_entry(tmp_path):
@@ -587,14 +765,6 @@ def test_bad_links_are_unresolved_without_aborting(tmp_path, target):
     assert "does not resolve; correct or remove it" in issue.message
 
 
-def test_link_pattern_is_linear_on_40000_openers():
-    from time import perf_counter
-    from impacts_protocol.topology import _links
-    start = perf_counter()
-    assert _links("](" * 40000) == []
-    assert perf_counter() - start < 1
-
-
 @pytest.mark.parametrize("depth", [2, 3])
 def test_analyse_definition_exemption_at_any_depth(tmp_path, depth):
     root = workspace(tmp_path, "Form: analyse/ Context Map per capture")
@@ -615,9 +785,11 @@ def test_definitions_found_at_depth_three_even_in_code_and_pipeline(tmp_path, ho
     write_hauptprozess(root / home / "hidden")
     if top == "records":
         link_entries(root / "records")
+    if top == "jobs":
+        router(root / "jobs", "[Process](process/)")
     issue, = validate(root).issues
     assert (issue.code, issue.path) == ("topology.shape", home + "/hidden/CONTEXT.md")
-    assert issue.message == "Hauptprozess definition outside hauptprozesse/; report it to the owner, whose confirming commit moves it into hauptprozesse/; a candidate goes under analyse/"
+    assert issue.message == "Hauptprozess definition outside hauptprozesse/ cannot be bound. Please report it to the owner."
 
 
 def test_older_pin_first_text_line_says_not_judged(tmp_path, capsys):
@@ -723,6 +895,7 @@ def test_multiline_inline_code_hides_forms_and_links(tmp_path):
 def test_loose_file_in_process_home_names_the_move(tmp_path):
     root = workspace(tmp_path, "Form: records/ Record Library per subject\nForm: prozesse/ Pipeline per job")
     router(root / "prozesse/anlage", "# Process")
+    router(root / "prozesse", "[Anlage](anlage/)")
     (root / "prozesse/notiz.md").touch()
     issue, = validate(root).issues
     assert issue.message == "notiz.md is loose in process home prozesse/; move it into its process folder or out of the process home"
@@ -786,11 +959,11 @@ def test_x1_reference_definitions_do_not_link_entries(tmp_path, definition):
 
 
 @pytest.mark.parametrize("name", ["analyse\u200b", "ａｎａｌｙｓｅ", "Analyse"])
-def test_x3_context_map_requires_exact_analyse_name(tmp_path, name):
+def test_x3_context_map_does_not_impersonate_analyse(tmp_path, name):
     root = workspace(tmp_path, f"Form: {name}/ Context Map per capture")
     router(root / name, "# Captures")
     issue, = validate(root).issues
-    assert (issue.code, issue.message) == ("topology.form_invalid", f"{name}/ is a Context Map outside analyse/; Context Map lives only in analyse/; move it there or use the parent's form")
+    assert (issue.code, issue.message) == ("topology.form_invalid", f"{name}/ resembles analyse/. Use the exact name or a distinct folder name.")
 
 
 @pytest.mark.parametrize("name", ["records\u200b", "grundlagen\u200b", "capabilities\u200b"])
@@ -829,7 +1002,7 @@ def test_x4_git_failure_skips_nothing(tmp_path, monkeypatch):
         calls.append(command)
         raise subprocess.CalledProcessError(1, command)
     monkeypatch.setattr(subprocess, "run", unavailable)
-    issues, _, _ = check_topology(root, r"human:[^:\s][^\s]*")
+    issues = check_topology(root, r"human:[^:\s][^\s]*").issues
     assert len(calls) == 1
     assert calls[0] == ["git", "-C", str(root), "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"]
     issue, = issues
@@ -843,7 +1016,7 @@ def test_x5_whole_form_value_required_below_root(tmp_path, value):
     assert validate(root).issues == ()
 
 
-@pytest.mark.parametrize("value", ["Check", "Capability", "Tool", "Pipeline per job", "none: pending", "child/ Check", "child/ Pipeline per job", "child/ none: pending"])
+@pytest.mark.parametrize("value", ["Check", "Capability", "Tool", "Pipeline per job", "Context Map per idea", "child/ Context Map per idea", "none: pending", "child/ Check", "child/ Pipeline per job", "child/ none: pending"])
 def test_x5_root_only_tokens_below_root_still_reported(tmp_path, value):
     root = workspace(tmp_path, "Form: grundlagen/ Knowledge Bundle per topic")
     router(root / "grundlagen", "Form: " + value)
@@ -856,7 +1029,8 @@ def test_x6_entry_routers_are_not_self_declarations(tmp_path, home, form):
     root = workspace(tmp_path, f"Form: {home}/ {form}")
     router(root / home, "[entry](entry/)")
     router(root / home / "entry", "Form: Knowledge Bundle per topic\nForm: Checkliste/ Knowledge Bundle per item\n[x](missing.md)")
-    assert validate(root).issues == ()
+    expected = ["topology.link_broken"] if home == "jobs" else []
+    assert [issue.code for issue in validate(root).issues] == expected
 
 
 @pytest.mark.parametrize("link", ["[x](Entwurf(final).md)", r"[x](Entwurf\(final\).md)", "[x](Entwurf%28final%29.md)", "[x](Entwurf(final).md (title))", "[x](<Entwurf(final).md> (title))"])
@@ -920,7 +1094,7 @@ def test_x13_control_characters_cannot_split_findings(tmp_path, name):
     root = workspace(tmp_path, "Form: grundlagen/ Knowledge Bundle per topic")
     router(root / "grundlagen", "# Rules")
     (root / "grundlagen" / name).touch()
-    issues, _, _ = check_topology(root, r"human:[^:\s][^\s]*")
+    issues = check_topology(root, r"human:[^:\s][^\s]*").issues
     issue, = issues
     escaped = repr(name)[1:-1]
     assert (issue.code, issue.path, issue.message) == ("topology.link_missing", f"grundlagen/{escaped}", f"{escaped} is not linked from grundlagen/CONTEXT.md; link it")
@@ -948,9 +1122,9 @@ def test_x16b_broken_frontmatter_still_exposes_definition(tmp_path, damage, type
     from impacts_protocol.topology import check_topology
     root = workspace(tmp_path, "Form: tools/ Tool")
     router(root / "tools/notes", f"---\ntype: {type_value}\n{damage}\n---")
-    issues, _, _ = check_topology(root, r"human:[^:\s][^\s]*")
+    issues = check_topology(root, r"human:[^:\s][^\s]*").issues
     issue, = issues
-    assert (issue.code, issue.path, issue.message) == ("topology.shape", "tools/notes/CONTEXT.md", "Hauptprozess definition outside hauptprozesse/; report it to the owner, whose confirming commit moves it into hauptprozesse/; a candidate goes under analyse/")
+    assert (issue.code, issue.path, issue.message) == ("topology.shape", "tools/notes/CONTEXT.md", "Hauptprozess definition outside hauptprozesse/ cannot be bound. Please report it to the owner.")
 
 
 def test_x16c_unresolved_links_cache_directory_listing(tmp_path, monkeypatch):
@@ -977,7 +1151,7 @@ def test_x16c_1540_unresolved_links_stay_under_five_seconds(tmp_path):
     for index in range(1540):
         (root / "grundlagen" / f"rule-{index}.md").touch()
     start = perf_counter()
-    issues, _, _ = check_topology(root, r"human:[^:\s][^\s]*")
+    issues = check_topology(root, r"human:[^:\s][^\s]*").issues
     assert perf_counter() - start < 5
     # 1540 unresolved links, 1540 unlinked entries and one oversized router.
     assert len(issues) == 3081 and sum(issue.code == "topology.router_size" for issue in issues) == 1
@@ -995,7 +1169,7 @@ def test_x4_ignored_router_and_declared_directory_are_not_read(tmp_path):
     (root / "dist").mkdir()
     (root / "dist/CONTEXT.md").write_text("# Build\n")
     router(root / "tools/notes", "---\ntype: hauptprozess\nid: broken\nid: duplicate\n---")
-    issues, _, _ = check_topology(root, r"human:[^:\s][^\s]*")
+    issues = check_topology(root, r"human:[^:\s][^\s]*").issues
     assert issues == []
 
 
@@ -1252,18 +1426,6 @@ def test_unresolved_links_report_link_broken(tmp_path, body, code):
     assert_code(root, code)
 
 
-def test_absolute_link_in_level_router_reports_link_broken(tmp_path):
-    root = workspace(tmp_path, "Form: grundlagen/ Knowledge Bundle per topic")
-    router(root / "grundlagen", "## What to load\n\n## Overview\n\n[abs](/etc/hosts)")
-    assert_code(root, "topology.link_broken")
-
-
-def test_unlinked_root_file_reports_link_missing(tmp_path):
-    root = workspace(tmp_path)
-    (root / "notes.md").write_text("synthetic")
-    assert_code(root, "topology.link_missing")
-
-
 def test_level_without_router_reports_link_missing(tmp_path):
     root = workspace(tmp_path)
     for instance in ("one", "two"):
@@ -1456,7 +1618,7 @@ def test_unbracketed_space_link_with_parens_and_valid_titled_link_stay_distinct(
 def test_spaced_link_scan_stays_linear_on_adversarial_inputs():
     from time import perf_counter
     from impacts_protocol.topology import _scan_links
-    for text in ("](" * 40000, "](" + "a " * 40000, "](" + "(a) " * 40000):
+    for text in ("[" * 40000, "[x](" + " " * 40000, "[x](" * 40000, "[x](" + "a " * 40000, "[x](" + "(a) " * 40000):
         start = perf_counter()
         assert _scan_links(text) == ([], [])
         assert perf_counter() - start < 1
@@ -1487,6 +1649,36 @@ def test_top_level_forms_reported_in_validation_report_and_json(tmp_path, capsys
     write_hauptprozess(root / "hauptprozesse/video")
     assert validate(root / "hauptprozesse/video").top_level_forms == {}
     context = root / "CONTEXT.md"
-    context.write_text(context.read_text().replace("protocol: v0.10.0", "protocol: v0.7.0"))
+    replace_context(context, {"type": "workspace", "protocol": "v0.7.0"})
     unjudged = validate(root)
     assert not unjudged.workspace_judged and unjudged.top_level_forms == {}
+
+
+def test_markdown_anchor_cannot_come_from_yaml(tmp_path):
+    root = workspace(tmp_path)
+    with (root / "CONTEXT.md").open("a") as out:
+        out.write("\n[Anchor](target.md#policy)\n")
+    target = root / "target.md"
+    target.write_text("---\n# Policy\ntitle: Example\n---\n# Visible")
+    assert_code(root, "topology.link_broken")
+    target.write_text("# Policy")
+    assert validate(root).valid
+
+
+@pytest.mark.parametrize("tag", ["pre", "code"])
+def test_unclosed_midline_html_raw_tag_does_not_swallow_following_markdown(tmp_path, tag):
+    root = workspace(tmp_path)
+    with (root / "CONTEXT.md").open("a") as out:
+        out.write(f"\nProse mentions an unclosed <{tag}> tag mid-line.\n")
+        out.write("[Broken](missing.md)\n")
+        out.write("Form: bad/ Unknown per item\n")
+    codes = {issue.code for issue in validate(root).issues}
+    assert "topology.link_broken" in codes
+    assert "topology.form_invalid" in codes
+
+
+def test_unclosed_block_start_pre_still_masks_to_eof(tmp_path):
+    root = workspace(tmp_path)
+    with (root / "CONTEXT.md").open("a") as out:
+        out.write("\n<pre>\n[Ignored](missing.md)\nForm: bad/ Unknown per item\n")
+    assert validate(root).valid

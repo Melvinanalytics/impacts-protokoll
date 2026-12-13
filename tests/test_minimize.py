@@ -172,6 +172,16 @@ def test_generated_source_requirement_blocks_carry_the_kind():
         assert project.source_kinds({'sections': sections})[0]['kind'] == 'Foundations'
 
 
+@pytest.mark.parametrize("language", ["", "de"])
+def test_bridge_is_readable_under_a_domain_name_without_a_minimize_verdict(tmp_path, language):
+    template = ROOT / "02_protocol/impacts-architect/templates" / language / "bridge.md"
+    capture = tmp_path / "brief.md"
+    capture.write_bytes(template.read_bytes())
+    page = selection.ist_page(capture, capture.name)
+    assert page["bridge"] and not page["issues"]
+    assert not page["necessity"]["rows"]
+
+
 @pytest.mark.parametrize('name', project.MOVE_NAMES)
 def test_every_move_prefix_is_taught_and_compares_the_proposal(name):
     sources = [ROOT / '02_protocol/impacts-method.md',

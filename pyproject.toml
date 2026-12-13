@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "impacts-protocol"
-version = "0.10.0"
+version = "0.11.0"
 description = "File-based process design and reliable work for people and agents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -30,6 +30,9 @@ test = [
 
 [project.scripts]
 impacts = "impacts_protocol.cli:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
 
 [tool.setuptools]
 packages = [

@@ -2,8 +2,8 @@
 
 A Hauptprozess is copied first, so Core and the view see the same bytes. A Vorgang is
 drawn on the Git tree it binds. A workspace is the inventory of every entry under
-hauptprozesse/ and vorgaenge/, each its own selection, plus the Ist-Prozess files under
-analyse/, read from the working files (Core does not check them); if the
+hauptprozesse/ and vorgaenge/, each its own selection, plus working files from declared
+Context Maps, Record Libraries and views. If the
 inventory, an Ist-Prozess file or HEAD changes while the view is generated, nothing is written. Known limit: a Vorgang is validated on
 live workspace files; its whole folder must be byte-identical before validation and after
 reading, but a change undone in between stays undetected.
@@ -26,7 +26,14 @@ from .project import SUBJECT_HEADINGS
 from impacts_protocol.generator import WORKSPACE_FOLDERS
 from impacts_protocol.io import load_frontmatter, load_frontmatter_and_body
 from impacts_protocol.hashing import _has_symlink_component
-from impacts_protocol.topology import NAVIGATION, blocks_vorgaenge, body_lines
+from impacts_protocol.topology import (
+    NAVIGATION,
+    blocks_vorgaenge,
+    body_lines,
+    git_ignored,
+    is_ignored,
+    parse_form_token,
+)
 from impacts_protocol.validator import SCHEMA_REGISTRY, validate
 
 # Private on purpose: a bound revision must be materialized exactly as the validator does.
@@ -38,11 +45,9 @@ from .read import Unreadable, issue_list, read_hauptprozess, read_file, read_vor
 FORMAT = "impacts-view/5"
 TREE = re.compile(r"git-tree:([0-9a-f]{40}|[0-9a-f]{64})")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-IST = "analyse"  # source material, not a Core folder: kept out of WORKSPACE_FOLDERS and its issue filter
 OUTPUT_TEXT_EXTS = frozenset({".md", ".txt", ".json", ".yaml", ".yml", ".csv"})
 OUTPUT_PREVIEW_LIMIT = 12_000
 VIEW_LINE = re.compile(r"^View:[ \t]+(.+?)(?:[ \t]+\|[ \t]+(.+?))?[ \t]*$")
-RECORD_LIB_LINE = re.compile(r"^Form:[ \t]+([^/\s]+)/[ \t]+Record Library per \S")
 BRIDGE_PREFIXES = ("Reality and Leistungsstückliste bridge:", "Realitäts- und Leistungsstücklisten-Brücke:")
 
 
@@ -146,12 +151,11 @@ def hauptprozess_page(root: Path, algorithm: str | None = None) -> dict:
 
 
 def vorgang_issues(report, vorgang_rel: str) -> list[dict]:
-    """This Vorgang's issues plus every finding that blocks all Vorgänge (blocks_vorgaenge):
-    a broken workspace router or an unreadable or misplaced folder means Core may not have
-    checked this Vorgang at all. Navigation and router-shape findings never block; the
-    overview lists those outside the Core folders, a Hauptprozess page those inside it."""
-    return issue_list([i for i in report.issues
-                       if i.path == vorgang_rel or i.path.startswith(vorgang_rel + "/") or blocks_vorgaenge(i)])
+    """A bad workspace or case root can prevent discovery. Topology is independent."""
+    return issue_list([
+        issue for issue in report.issues
+        if issue.path == vorgang_rel or issue.path.startswith(vorgang_rel + "/") or blocks_vorgaenge(issue)
+    ])
 
 
 def hauptprozess_notes(report, rel: str) -> list[dict]:
@@ -171,7 +175,7 @@ def bound_hauptprozess(workspace: Path, revision: str, cache: dict) -> tuple[lis
     return cache[revision]
 
 
-def legacy_vorgang_projection(path: Path, workspace: Path) -> dict | None:
+def legacy_vorgang_projection(path: Path, workspace: Path, forms: dict[str, str]) -> dict | None:
     """Best-effort read projection for a `not_judged` Vorgang (`binding.md#snapshot-and-provenance`).
     Never adds Core issues and never counts as checked by this release."""
     rel = path.relative_to(workspace).as_posix()
@@ -201,7 +205,7 @@ def legacy_vorgang_projection(path: Path, workspace: Path) -> dict | None:
         "title": content.get("title"),
         "protocol": meta.get("protocol") if isinstance(meta.get("protocol"), str) else None,
         "hauptprozess_revision": meta.get("hauptprozess_revision") if isinstance(meta.get("hauptprozess_revision"), str) else None,
-        "subject": subject_record(path, workspace),
+        "subject": subject_record(path, workspace, forms),
         "laufpfad": entries,
         "sections": content.get("sections", []),
         "path": rel,
@@ -286,7 +290,7 @@ def vorgang_page(path: Path, workspace: Path, report, before: dict | Exception, 
         model = {"format": FORMAT, "kind": "vorgang", "selection": selection, "issues": direct_issues,
                  "not_judged": {"path": item.path, "protocol": item.protocol,
                                 "validator_protocol": item.validator_protocol, "message": item.message}}
-        legacy = legacy_vorgang_projection(path, workspace)
+        legacy = legacy_vorgang_projection(path, workspace, report.top_level_forms)
         if legacy is not None:
             model["legacy"] = legacy
         return model
@@ -314,7 +318,7 @@ def vorgang_page(path: Path, workspace: Path, report, before: dict | Exception, 
     project.annotate([vorgang])
     superseded = f"{vorgang_rel}/CONTEXT.md" in report.superseded
     view = project.phases(nodes, vorgang["meta"]["laufpfad"], superseded=superseded)
-    subject = subject_record(path, workspace)
+    subject = subject_record(path, workspace, report.top_level_forms)
     view["subject_stage"] = subject["stage"] if subject else "open"
     outputs = attempt_outputs(path.parent, workspace, vorgang["meta"]["laufpfad"])
     page = {"format": FORMAT, "kind": "vorgang", "selection": selection, "issues": [], "nodes": nodes, "vorgang": vorgang,
@@ -325,7 +329,7 @@ def vorgang_page(path: Path, workspace: Path, report, before: dict | Exception, 
     return page
 
 
-def subject_record(path: Path, workspace: Path) -> dict | None:
+def subject_record(path: Path, workspace: Path, forms: dict[str, str]) -> dict | None:
     """Resolve the single Subject link; its address is navigation, not a domain identity mapping."""
     try:
         body = path.read_text(encoding="utf-8")
@@ -339,8 +343,12 @@ def subject_record(path: Path, workspace: Path) -> dict | None:
     relative, _, anchor = links[0].partition("#")
     original = path.parent / relative
     try:
-        target = original.resolve()
-        if not target.is_relative_to(workspace.resolve()) or not target.is_file() or _has_symlink_component(original, workspace):
+        target = Path(os.path.abspath(original))
+        if not target.is_relative_to(workspace) or target == workspace:
+            return None
+        if forms.get(target.relative_to(workspace).parts[0]) != "Record Library":
+            return None
+        if _has_symlink_component(original, workspace) or not target.is_file():
             return None
         text = target.read_text(encoding="utf-8")
         stages = record_stages(text)
@@ -384,37 +392,17 @@ def _upstream_producer_issues(report, meta: dict, vorgang_rel: str) -> list[dict
     return issue_list(matched)
 
 
-def _strip_fenced_blocks(text: str) -> str:
-    """Return text with fenced Markdown code blocks (``` / ~~~) omitted."""
-    kept: list[str] = []
-    fence_char = ""
-    fence_len = 0
-    for line in text.splitlines():
-        stripped = line.lstrip()
-        if not fence_char:
-            match = re.match(r"^(`{3,}|~{3,})", stripped)
-            if match:
-                fence_char = match.group(1)[0]
-                fence_len = len(match.group(1))
-                continue
-            kept.append(line)
-        else:
-            if re.match(rf"^{re.escape(fence_char)}{{{fence_len},}}\s*$", stripped):
-                fence_char = ""
-                fence_len = 0
-    return "\n".join(kept)
-
-
 def record_stages(text: str) -> dict[str, str]:
     """W4's Stage/Stufe line or anchored Stage/Stufe column; repeated declarations stay open."""
-    text = _strip_fenced_blocks(text)
+    lines_list = list(body_lines(text))
+    visible = "\n".join(lines_list)
     found = {}
-    lines = re.findall(r"(?m)^(?:Stage|Stufe):(.*?)$", text)
+    lines = re.findall(r"(?m)^(?:Stage|Stufe):(.*?)$", visible)
     if lines:
         found[""] = [line.strip() or "open" for line in lines]
     headers = []
     stage_idx = None
-    for row in text.splitlines():
+    for row in lines_list:
         if not row.startswith("|"):
             headers = []
             stage_idx = None
@@ -431,40 +419,29 @@ def record_stages(text: str) -> dict[str, str]:
     return {anchor: values[0] if len(values) == 1 else "open" for anchor, values in found.items()}
 
 
-def _record_library_roots(workspace: Path) -> list[Path]:
-    """All declared top-level Record Library folders plus `records/`, without symlinks."""
-    names: list[str] = []
-    context = workspace / "CONTEXT.md"
-    try:
-        if context.is_file() and not context.is_symlink():
-            _, body = load_frontmatter_and_body(context, workspace)
-            for line in body_lines(body):
-                if match := RECORD_LIB_LINE.match(line):
-                    names.append(match.group(1))
-    except (OSError, ValueError, yaml.YAMLError):
-        pass
-    if "records" not in names:
-        names.append("records")
-    roots = []
-    for name in sorted(set(names)):
-        folder = workspace / name
-        if folder.is_dir() and not folder.is_symlink():
-            roots.append(folder)
-    return roots
-
-
-def record_inventory(workspace: Path) -> list[dict]:
+def record_inventory(workspace: Path, forms: dict[str, str], ignored: set[str] | None = None) -> list[dict]:
     """Readable Stage/Stufe records across declared Record Libraries, without following symlinks.
 
     The digest participates in the generation stability check, not in domain identity.
     """
+    skipped = ignored or set()
     found = []
-    for root in _record_library_roots(workspace):
+    for folder, form in forms.items():
+        root = workspace / folder
+        if form != "Record Library" or root.is_symlink() or not root.is_dir() or is_ignored(root, workspace, skipped):
+            continue
         for directory, folders, files in os.walk(root, followlinks=False):
-            folders[:] = sorted(name for name in folders if not Path(directory, name).is_symlink())
+            folders[:] = sorted(
+                name for name in folders
+                if not name.startswith(".")
+                and not Path(directory, name).is_symlink()
+                and not is_ignored(Path(directory, name), workspace, skipped)
+            )
             for name in sorted(files):
+                if name.startswith("."):
+                    continue
                 path = Path(directory, name)
-                if path.suffix != ".md" or path.is_symlink() or not path.is_file():
+                if path.suffix != ".md" or path.is_symlink() or not path.is_file() or is_ignored(path, workspace, skipped):
                     continue
                 try:
                     data = path.read_bytes()
@@ -493,15 +470,21 @@ def declared_views(workspace: Path) -> list[tuple[str, str | None]]:
     return found
 
 
-def view_inventory(workspace: Path) -> list[tuple[str, str | None, str]]:
+def view_inventory(workspace: Path, forms: dict[str, str]) -> list[tuple[str, str | None, str]]:
     """Stability snapshot of declared `View:` entries."""
     items = []
     for rel, title in declared_views(workspace):
         target = workspace / rel
-        if rel.startswith("/") or ".." in Path(rel).parts or not target.exists() or target.is_symlink() or _has_symlink_component(target, workspace):
-            items.append((rel, title, "missing-or-invalid"))
+        parts = Path(rel).parts
+        if rel.startswith("/") or ".." in parts or "\\" in rel:
+            token = "invalid:View path must be relative inside the workspace"
+        elif len(parts) > 1 and forms.get(parts[0]) in (None, "none"):
+            token = "invalid:View points into a held or undeclared folder"
+        elif _has_symlink_component(target, workspace) or not target.is_file():
+            token = f"invalid:View file {rel} is missing, not a regular file, or crosses a symlink"
         else:
-            items.append((rel, title, entry_state(target)))
+            token = entry_state(target)
+        items.append((rel, title, token))
     return items
 
 
@@ -513,15 +496,9 @@ def system_view_pages(workspace: Path, entries: list[tuple[str, str | None, str]
         slug = re.sub(r"[^a-z0-9]+", "-", stem).strip("-") or "view"
         page = page_name("s", slug, used)
         target = workspace / rel
-        if rel.startswith("/") or ".." in Path(rel).parts or "\\" in rel:
+        if state_token.startswith("invalid:"):
             model = refused("system-view", {"view": rel, "title": explicit_title or stem},
-                            [{"code": "view.unreadable", "path": rel, "message": "View path must be relative inside the workspace"}])
-            pages[page] = model
-            summary.append({"page": page, "file": rel, "title": explicit_title or stem, "source_kind": None, "issues": model["issues"]})
-            continue
-        if target.is_symlink() or _has_symlink_component(target, workspace) or not target.is_file():
-            model = refused("system-view", {"view": rel, "title": explicit_title or stem},
-                            [{"code": "view.unreadable", "path": rel, "message": f"View file {rel} is missing, not a regular file, or crosses a symlink"}])
+                            [{"code": "view.unreadable", "path": rel, "message": state_token.removeprefix("invalid:")}])
             pages[page] = model
             summary.append({"page": page, "file": rel, "title": explicit_title or stem, "source_kind": None, "issues": model["issues"]})
             continue
@@ -649,56 +626,132 @@ def _is_renderable_analysis(path: Path, rel: str) -> bool:
     return meta.get("type") == "ist-prozess" or _is_bridge_content(path, content)
 
 
-def _nested_analysis_files(base: Path, folder: Path) -> list[tuple[str, str, str]]:
-    """Collect nested `ist-prozess` or `bridge` Markdown files under one `analyse/` subfolder without following symlinks."""
-    if _is_candidate_hauptprozess(folder):
+def _nested_analysis_files(
+    base: Path, folder: Path, *, workspace: Path | None = None, ignored: set[str] | None = None
+) -> list[tuple[str, str, str]]:
+    """Collect nested `ist-prozess` or `bridge` Markdown files under a Context Map entry without following symlinks."""
+    root = workspace or base.parent
+    skipped = ignored or set()
+    if is_ignored(folder, root, skipped) or _is_candidate_hauptprozess(folder):
         return []
     found: list[tuple[str, str, str]] = []
     for directory, subdirs, files in os.walk(folder, followlinks=False):
         subdirs[:] = sorted(name for name in subdirs
                             if not name.startswith((".", "_"))
                             and not Path(directory, name).is_symlink()
+                            and not is_ignored(Path(directory, name), root, skipped)
                             and not _is_candidate_hauptprozess(Path(directory, name)))
         for name in sorted(files):
             if name.startswith(".") or not name.endswith(".md") or name == "CONTEXT.md":
                 continue
             path = Path(directory, name)
-            if path.is_symlink() or not path.is_file():
+            if path.is_symlink() or not path.is_file() or is_ignored(path, root, skipped):
                 continue
             rel_in_ist = path.relative_to(base).as_posix()
-            if _is_renderable_analysis(path, f"{IST}/{rel_in_ist}"):
+            if _is_renderable_analysis(path, f"{base.name}/{rel_in_ist}"):
                 found.append((rel_in_ist, "file", entry_state(path)))
     return found
 
 
-def inventory(workspace: Path) -> dict[str, list[tuple[str, str]] | None]:
-    """Every entry under hauptprozesse/ and vorgaenge/, with what it is; nothing is skipped.
-    Under analyse/ also each regular file's hash (including nested Ist-Prozess/Bridge captures
-    inside case folders, excluding candidate Hauptprozess trees), since the view reads those
-    files from the working tree (None: the folder does not exist)."""
+def _declared_top_level_forms(workspace: Path) -> dict[str, str]:
+    """Read top-level `Form:` declarations from root CONTEXT.md before validation for pre-render snapshots.
+    Any `none:` hold line marks the folder held so pre-validation snapshots never open held material."""
+    context = workspace / "CONTEXT.md"
+    forms: dict[str, str] = {}
+    held: set[str] = set()
+    try:
+        if not context.is_file() or context.is_symlink():
+            return forms
+        _, body = load_frontmatter_and_body(context, workspace)
+    except (OSError, ValueError, yaml.YAMLError):
+        return forms
+    for line in body_lines(body):
+        if not line.startswith("Form:"):
+            continue
+        match = re.match(r"Form:[ \t]+([^/\s\\]+)/[ \t]+(.+?)[ \t]*$", line)
+        if not match:
+            continue
+        folder, rest = match.group(1), match.group(2)
+        if folder in {".", ".."}:
+            continue
+        if rest.startswith("none:"):
+            held.add(folder.casefold())
+            forms[folder] = "none"
+            continue
+        if folder.casefold() in held:
+            continue
+        token, _ = parse_form_token(rest)
+        if token is not None:
+            forms.setdefault(folder, token)
+    return forms
+
+
+def _tree_snapshot(root: Path, workspace: Path, ignored: set[str]) -> dict[str, str]:
+    """Snapshot every non-ignored, non-dotfile entry under `root` by content hash or link/dir kind."""
+    if is_ignored(root, workspace, ignored):
+        return {}
+    if root.is_symlink() or not root.exists():
+        return {".": entry_state(root)} if root.is_symlink() else {}
+    if not root.is_dir():
+        return {".": entry_state(root)}
+    state: dict[str, str] = {}
+    try:
+        for directory, dirs, files in os.walk(root, followlinks=False):
+            kept_dirs = []
+            for name in sorted(dirs):
+                if name.startswith("."):
+                    continue
+                path = Path(directory, name)
+                if is_ignored(path, workspace, ignored):
+                    continue
+                rel = path.relative_to(root).as_posix()
+                state[rel] = entry_state(path)
+                if not path.is_symlink():
+                    kept_dirs.append(name)
+            dirs[:] = kept_dirs
+            for name in sorted(files):
+                if name.startswith("."):
+                    continue
+                path = Path(directory, name)
+                if is_ignored(path, workspace, ignored):
+                    continue
+                rel = path.relative_to(root).as_posix()
+                state[rel] = entry_state(path)
+    except OSError as error:
+        state["<error>"] = f"{type(error).__name__}:{error}"
+    return state
+
+
+def inventory(workspace: Path) -> dict[str, list[tuple[str, str]]]:
+    """Inventory Core collections before validation, including malformed entries."""
     found = {}
     for folder in WORKSPACE_FOLDERS:
         base = workspace / folder
         entries = sorted(base.iterdir()) if base.is_dir() and not base.is_symlink() else []
         found[folder] = [(p.name, "link" if p.is_symlink() else "dir" if p.is_dir() else "file") for p in entries]
-    # Refuse a linked analysis root before enumerating or reading any source files.
-    base, found[IST] = workspace / IST, None
-    if not base.is_symlink() and not base.exists():
-        return found
+    return found
+
+
+def captures(base: Path, *, workspace: Path | None = None, ignored: set[str] | None = None) -> list[tuple[str, str, str]]:
+    """Read only active Context Maps. Keep unbindable candidate trees, dotfiles and gitignored paths separate."""
+    root = workspace or base.parent
+    skipped = ignored or set()
+    if is_ignored(base, root, skipped):
+        return []
     if base.is_symlink() or not base.is_dir():
-        found[IST] = [(".", kind_of_entry(base), IST)]
-        return found
+        return [(".", kind_of_entry(base), base.name)] if base.is_symlink() or base.exists() else []
     items: list[tuple[str, str, str]] = []
     for p in sorted(base.iterdir()):
+        if p.name.startswith(".") or is_ignored(p, root, skipped):
+            continue
         kind = kind_of_entry(p)
-        if kind == "dir" and not p.name.startswith((".", "_")):
-            nested = _nested_analysis_files(base, p)
+        if kind == "dir" and not p.name.startswith("_"):
+            nested = _nested_analysis_files(base, p, workspace=root, ignored=skipped)
             if nested:
                 items.extend(nested)
                 continue
         items.append((p.name, kind, entry_state(p) if kind == "file" else ""))
-    found[IST] = items
-    return found
+    return items
 
 
 SKIPPED = {"link", "dir", "special"}
@@ -723,17 +776,17 @@ def ist_page(path: Path, rel: str) -> dict:
     return model
 
 
-def ist_pages(workspace: Path, listing: list[tuple[str, str, str]], used: set[str], pages: dict) -> list[dict]:
+def ist_pages(base: Path, listing: list[tuple[str, str, str]], used: set[str], pages: dict) -> list[dict]:
     """Each Ist-Prozess or Bridge file becomes its own page; every other entry is listed with its reason."""
     skipped = []
     for name, kind, third in listing:
-        rel = third if name == "." else f"{IST}/{name}"
+        rel = third if name == "." else f"{base.name}/{name}"
         reason = kind if kind in SKIPPED else (None if name.endswith(".md") else "not-markdown")
-        model = {"reason": reason} if reason else ist_page(workspace / rel, rel)
+        model = {"reason": reason} if reason else ist_page(base / name, rel)
         if "reason" in model:
             skipped.append({"file": rel, **model})
         else:
-            slug = name.removesuffix(".md").replace("/", "-")
+            slug = name.removesuffix(".md").replace("/", "-") if base.name == "analyse" else rel
             pages[page_name("i", slug, used)] = model
     return skipped
 
@@ -751,16 +804,53 @@ def workspace_site(workspace: Path, only: set[str] | None = None) -> dict[str, d
     if workspace_of(workspace) != workspace:
         raise SystemExit(f"{workspace} must be the root of a Git repository; Core resolves bound Vorgänge there")
     algorithm = git(workspace, "rev-parse", "--show-object-format") or "sha1"
-    state = lambda: (inventory(workspace), git(workspace, "rev-parse", "--verify", "-q", "HEAD"),
-                     record_inventory(workspace) if only is None else [],
-                     view_inventory(workspace) if only is None else [])
+    def state():
+        ignored = git_ignored(workspace)
+        hp_tree = _tree_snapshot(workspace / "hauptprozesse", workspace, ignored) if only is None else {}
+        return (inventory(workspace), git(workspace, "rev-parse", "--verify", "-q", "HEAD"),
+                entry_state(workspace / "CONTEXT.md"), hp_tree)
+
     first = state()
     if only is not None and (unknown := sorted(only - {name for name, _ in first[0]["vorgaenge"]})):
         raise SystemExit(f"no entry in vorgaenge/ is named {', '.join(unknown)}")
     chosen = lambda name: only is None or name in only
     vorgaenge = {name: capture(workspace / "vorgaenge" / name) for name, kind in first[0]["vorgaenge"]
                  if kind == "dir" and chosen(name)}
+
+    def snapshot_sources(forms: dict[str, str]):
+        if only is not None:
+            return {}, [], [], {}
+        ignored = git_ignored(workspace)
+        maps = {workspace / name: captures(workspace / name, workspace=workspace, ignored=ignored)
+                for name, form in forms.items() if form == "Context Map"}
+        pipelines = {workspace / name: _tree_snapshot(workspace / name, workspace, ignored)
+                     for name, form in forms.items() if form == "Pipeline"}
+        return maps, record_inventory(workspace, forms, ignored), view_inventory(workspace, forms), pipelines
+
+    pre_forms = _declared_top_level_forms(workspace) if only is None else {}
+    pre_maps, pre_records, pre_views, pre_pipelines = snapshot_sources(pre_forms)
     report = validate(workspace)
+    maps, records, views, pipelines = snapshot_sources(report.top_level_forms)
+    if only is None:
+        changed_msg = (
+            "the workspace inventory, an Ist-Prozess file, a record or HEAD changed while the view was generated; "
+            "nothing was written"
+        )
+        if state() != first:
+            raise SystemExit(changed_msg)
+        if any(folder in pre_maps and items != pre_maps[folder] for folder, items in maps.items()):
+            raise SystemExit(changed_msg)
+        if any(folder in pre_pipelines and items != pre_pipelines[folder] for folder, items in pipelines.items()):
+            raise SystemExit(changed_msg)
+        pre_rec_folders = {k for k, v in pre_forms.items() if v == "Record Library"}
+        post_rec_folders = {k for k, v in report.top_level_forms.items() if v == "Record Library"}
+        if pre_rec_folders == post_rec_folders and records != pre_records:
+            raise SystemExit(changed_msg)
+        if len(views) != len(pre_views) or any(
+            (r1 != r2 or t1 != t2 or (tok1 != tok2 and not tok2.startswith("invalid:View points into")))
+            for (r1, t1, tok1), (r2, t2, tok2) in zip(pre_views, views)
+        ):
+            raise SystemExit(changed_msg)
     used, pages, cache, heads = {"index.html"}, {}, {}, {}
     for name, kind in first[0]["hauptprozesse"] if only is None else []:
         rel = f"hauptprozesse/{name}"
@@ -780,9 +870,10 @@ def workspace_site(workspace: Path, only: set[str] | None = None) -> dict[str, d
             continue
         pages[page] = vorgang_page(workspace / rel / "CONTEXT.md", workspace, report, vorgaenge[name], cache) if kind == "dir" else \
             refused("vorgang", {"hauptprozess": None, "revision": None, "vorgang": rel}, entry_issues(report, rel, kind))
-    skipped = None if first[0][IST] is None or only is not None else ist_pages(workspace, first[0][IST], used, pages)
-    system_views = [] if only is not None else system_view_pages(workspace, first[3], used, pages)
-    if state() != first:
+    skipped = [item for base, items in maps.items()
+               for item in ist_pages(base, items, used, pages)] if maps else None
+    system_views = system_view_pages(workspace, views, used, pages)
+    if state() != first or snapshot_sources(report.top_level_forms) != (maps, records, views, pipelines):
         raise SystemExit("the workspace inventory, an Ist-Prozess file, a record or HEAD changed while the view was generated; "
                          "nothing was written")
     if only is None:
@@ -798,9 +889,28 @@ def workspace_site(workspace: Path, only: set[str] | None = None) -> dict[str, d
             or "/".join(i["path"].split("/")[:2]) not in known
             or "/".join(i["path"].split("/")[:2]) in not_judged_vorgaenge
         ]
+        root_not_judged = next(
+            (
+                {
+                    "path": item.path,
+                    "protocol": item.protocol,
+                    "validator_protocol": item.validator_protocol,
+                    "message": item.message,
+                }
+                for item in report.not_judged
+                if item.path == "CONTEXT.md" and not item.reason
+            ),
+            None,
+        )
         project.link_ist(pages)
-        pages["index.html"] = project.overview(workspace.name, pages, heads, workspace_issues, bool(first[1]), skipped,
-                                               SCHEMA_REGISTRY.schemas(), records=first[2], system_views=system_views)
+        pages["index.html"] = project.overview(
+            workspace.name, pages, heads, workspace_issues, bool(first[1]), skipped,
+            SCHEMA_REGISTRY.schemas(), records=records, system_views=system_views,
+            workspace_judged=report.workspace_judged, pin=report.pin, release=report.release,
+            not_judged=root_not_judged,
+        )
+        if report.plans:
+            pages["index.html"]["plans"] = list(report.plans)
     for name, model in pages.items():
         model["site"] = {"index": "index.html", "self": name}
     return pages
