@@ -150,6 +150,8 @@ def test_wheel_checks_headers_separately_from_description_and_contents(tmp_path)
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr("impacts_protocol-0.3.8.dist-info/METADATA",
                          "Name: impacts-protocol\r\nVersion: 0.3.8\r\n\r\nVersion: 0.3.7\r\n")
+        archive.writestr("impacts_protocol-0.3.8.dist-info/entry_points.txt",
+                         "[console_scripts]\nimpacts = impacts_protocol.cli:main\n")
         archive.writestr("impacts_protocol/cli.py", "first")
     guard.verify_wheel_version(wheel, "0.3.8")
     with pytest.raises(guard.ReleaseGuardError):
@@ -157,6 +159,22 @@ def test_wheel_checks_headers_separately_from_description_and_contents(tmp_path)
     with zipfile.ZipFile(wheel, "a") as archive, pytest.warns(UserWarning):
         archive.writestr("impacts_protocol/cli.py", "second")
     with pytest.raises(guard.ReleaseGuardError, match="Duplicate wheel member"):
+        guard.verify_wheel_version(wheel, "0.3.8")
+
+
+@pytest.mark.parametrize("entries", [
+    None,
+    "[console_scripts]\nimpacts = impacts_protocol.cli:other\n",
+    "[gui_scripts]\nimpacts = impacts_protocol.cli:main\n",
+    "[DEFAULT]\nimpacts = impacts_protocol.cli:main\n[console_scripts]\n",
+])
+def test_wheel_requires_impacts_console_script(tmp_path, entries):
+    wheel = tmp_path / "example.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("impacts_protocol-0.3.8.dist-info/METADATA", "Name: impacts-protocol\nVersion: 0.3.8\n")
+        if entries is not None:
+            archive.writestr("impacts_protocol-0.3.8.dist-info/entry_points.txt", entries)
+    with pytest.raises(guard.ReleaseGuardError, match="entry_points.txt"):
         guard.verify_wheel_version(wheel, "0.3.8")
 
 

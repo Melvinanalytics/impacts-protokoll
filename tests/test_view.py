@@ -1404,6 +1404,29 @@ def test_unmapped_analysis_rows_have_their_own_anchor_namespace():
 # ---------- bilingual page words and explicit language boundary ----------
 
 
+def test_plan_card_renders_optional_outputs_and_outcomes_as_text(tmp_path):
+    from tests.test_plan import workspace
+
+    root, folder = workspace(tmp_path)
+    source = folder / "03-review.md"
+    output = "</script><script>report</script>"
+    source.write_text(source.read_text().replace(
+        "check:", f"outputs: ['{output}', Reasons]\noutcomes: [accept, needs-review]\ncheck:"
+    ))
+    page = selection.workspace_site(root)["index.html"]
+    page["language"] = "en"
+    html = write.page_html(page)
+    review = next(step for step in embedded(html)["plans"][0]["steps"] if step["id"] == "review")
+    assert review["outputs"] == [output, "Reasons"]
+    assert review["outcomes"] == ["accept", "needs-review"]
+    assert output not in html
+    card = html.split("const planCard =", 1)[1].split("const onlyPlans", 1)[0]
+    assert "step.outputs" in card and "step.outcomes" in card
+    sheet = text_content(render_page(tmp_path, html)["sheet"])
+    assert f"Outputs · {output}, Reasons" in sheet
+    assert "Outcomes · accept, needs-review" in sheet
+
+
 def test_word_tables_have_identical_keys():
     page = write.TEMPLATE.read_text(encoding="utf-8")
     tables = word_tables(page)

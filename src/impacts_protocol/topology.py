@@ -757,7 +757,9 @@ def _pipeline(state: Topology, folder: Path, home_targets: set[str], entries: li
                 plan = None
             for name, text in bodies.items():
                 _check_router_file(state, entry / name, text, advice=None)
-            targets = _check_links(state, context, bodies[ROUTER], confined=True) if ROUTER in bodies else set()
+            targets = _check_links(
+                state, context, bodies[ROUTER], confined=True, forbid_context_map=plan is not None
+            ) if ROUTER in bodies else set()
             if not linked(context, home_targets):
                 state.add("topology.link_missing", entry, f"Link {entry.name}/ or its router from {level}{ROUTER}.")
             if plan is None:
@@ -767,7 +769,7 @@ def _pipeline(state: Topology, folder: Path, home_targets: set[str], entries: li
                 source = entry / step["source"]
                 text = bodies[step["source"]]
                 step["title"] = _plan_title(text, step["id"])
-                _check_links(state, source, text, confined=True)
+                _check_links(state, source, text, confined=True, forbid_context_map=True)
                 if not linked(source, targets):
                     state.add("topology.link_missing", source, f"Link {step['source']} from {state.name(context)}.")
             if len(state.issues) == before:
@@ -776,10 +778,11 @@ def _pipeline(state: Topology, folder: Path, home_targets: set[str], entries: li
             _unreadable(state, entry, error)
 
 
+_LABEL_CONTENT = re.compile(r"[ \t]*+\S")
 _LINK_ATOM = r"(?:\\[()]|[^\s()<>\\])"
 _LINK_DEST = rf"(?:{_LINK_ATOM}|\((?:{_LINK_ATOM})*\))+"
-_LINK_SCAN = re.compile(
-    r"(?<![!\\])\[[ \t]*[^\s\[\]][^\[\]\n]*\]\([ \t]*+(?:"
+_LINK_TAIL = re.compile(
+    r"\([ \t]*+(?:"
     rf"(<[^<>\n]*>|{_LINK_DEST})(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*"
     r"|((?:[^<>\n()\[\]]|\([^<>\n()\[\]]*\))+))\)"
 )
@@ -791,14 +794,35 @@ def _scan_links(body: str) -> tuple[list[str], list[str]]:
     visible = _visible(body, mask_code="\x00")  # inline code can label a link but cannot supply one
     valid: list[str] = []
     spaced: list[str] = []
-    for match in _LINK_SCAN.finditer(visible):
-        if match[1] is not None:
-            if "\x00" not in match[1]:
-                valid.append(match[1])
-        else:
-            raw = match[2].strip()
-            if raw and any(char in " \t" for char in raw):
-                spaced.append(raw)
+    openings: list[int] = []
+    i = 0
+    while i < len(visible):
+        char = visible[i]
+        i += 1
+        if char == "\\" and i < len(visible) and visible[i] != "\n":
+            i += 1
+        elif char == "\n":
+            openings.clear()
+        elif char == "[":
+            openings.append(i - 1)
+        elif char == "]" and openings:
+            start = openings.pop()
+            if (start and visible[start - 1] == "!") or not visible.startswith("(", i):
+                continue
+            # Inspect only leading whitespace, never rescan a nested label.
+            if not _LABEL_CONTENT.match(visible, start + 1, i - 1):
+                continue
+            match = _LINK_TAIL.match(visible, i)
+            if not match:
+                continue
+            i = match.end()
+            if match[1] is not None:
+                if "\x00" not in match[1]:
+                    valid.append(match[1])
+            else:
+                raw = match[2].strip()
+                if raw and any(char in " \t" for char in raw):
+                    spaced.append(raw)
     return valid, spaced
 
 
@@ -864,7 +888,7 @@ def _file_anchors(state: Topology, path: Path) -> set[str]:
 
 
 def _check_links(state: Topology, context: Path, body: str, *, may_leave: bool = False, unindexed: bool = False,
-                 confined: bool = False) -> set[str]:
+                 confined: bool = False, forbid_context_map: bool = False) -> set[str]:
     folder = context.parent
     targets: set[str] = set()
     links, spaced = _scan_links(body)
@@ -900,6 +924,16 @@ def _check_links(state: Topology, context: Path, body: str, *, may_leave: bool =
                 reason = "points to a path Git ignores, which a clean clone lacks; link a committed file or stop ignoring it" if ignored else "does not resolve; correct or remove it"
                 state.add("topology.link_broken", context, f"Link {target!r} {reason}")
             else:
+                if forbid_context_map:
+                    cm_folder = located
+                    while cm_folder != state.root and cm_folder != cm_folder.parent and state.forms.get(cm_folder) != "Context Map":
+                        cm_folder = cm_folder.parent
+                    if state.forms.get(cm_folder) == "Context Map":
+                        state.add("topology.link_broken", context,
+                                  f"Link {target!r} points into Context Map {state.name(cm_folder)}/; "
+                                  "analysis is evidence, never an operative dependency for a Pipeline — "
+                                  "move required rules or templates into the pipeline or a Knowledge Bundle")
+                        continue
                 before = len(state.issues)
                 if _locate(folder, target, state, aliases_ok=False, confined=confined) is None and not (
                         state.forms.get(folder) in {"Knowledge Bundle", "Context Map"}

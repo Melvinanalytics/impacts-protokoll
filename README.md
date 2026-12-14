@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="#version-and-entry-points"><img alt="Edition v0.11.0 Open Beta" src="https://img.shields.io/badge/Edition-v0.11.0_Open_Beta-141413?style=flat-square"></a>
+  <a href="#version-and-entry-points"><img alt="Edition v0.12.0 Open Beta" src="https://img.shields.io/badge/Edition-v0.12.0_Open_Beta-141413?style=flat-square"></a>
   <a href="LICENSE"><img alt="Apache-2.0 License" src="https://img.shields.io/badge/License-Apache--2.0-1e6628?style=flat-square"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-263a96?style=flat-square">
   <img alt="Plain Files + Optional Git" src="https://img.shields.io/badge/Runtime-Plain_Files_%2B_Optional_Git-7a5b10?style=flat-square">
@@ -78,6 +78,78 @@ Use the smallest form that answers the next question.
 | See parallel contributions | Use a [dependency plan](02_protocol/binding.md#dependency-plans). `impacts view` shows owners by phase. |
 | Reconstruct a case | [Bind](02_protocol/binding.md#hauptprozess-tree-rules) its definition by Git tree and its inputs and outputs by file digest. |
 
+<details>
+<summary>Minimal delivery pipeline (3 pipeline files + root router)</summary>
+
+Save these four files under an empty `demo/` folder. This synthetic plan assigns one draft to a writer.
+
+`CONTEXT.md`
+
+```markdown
+---
+type: workspace
+protocol: v0.12.0
+---
+# Demo
+
+Working language: en
+
+Form: delivery/ Pipeline per service
+
+[Delivery](delivery/CONTEXT.md)
+```
+
+`delivery/CONTEXT.md`
+
+```markdown
+# Delivery
+
+## What to load
+
+[Brief](brief/CONTEXT.md)
+
+## Overview
+
+Prepare a brief for review.
+```
+
+`delivery/brief/CONTEXT.md`
+
+```markdown
+---
+type: pipeline
+---
+# Brief
+
+[Draft](01-draft.md)
+```
+
+`delivery/brief/01-draft.md`
+
+```markdown
+---
+owner: agent:writer
+phase: Prepare
+depends_on: []
+outputs: [Draft brief]
+outcomes: [ready, needs-input]
+check: The brief names the audience and the decision.
+---
+# Draft
+
+Summarize the request in one paragraph. Flag any missing audience or decision.
+```
+
+With the [CLI installed](#optional-technical-use), run from the parent folder and open `preview/index.html`.
+
+```bash
+impacts validate demo --require-judged
+git -C demo init -q
+impacts view demo --out preview --json
+```
+
+</details>
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/architecture-dark.svg">
@@ -122,9 +194,11 @@ stateDiagram-v2
 
 ## Optional technical use
 
-The CLI requires Python 3.11+. Create a virtual environment (`python3 -m venv .venv && source .venv/bin/activate`), then install from one verified source:
+The CLI requires Python 3.11+. Create a virtual environment (`python3 -m venv .venv && source .venv/bin/activate`).
 
-From the published immutable Release [v0.11.0](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.11.0), download the wheel, complete source archive and `SHA256SUMS` into one folder, verify every listed asset with `shasum -a 256 -c SHA256SUMS`, then run `python -m pip install ./impacts_protocol-0.11.0-py3-none-any.whl` (or extract the verified source archive and run `python -m pip install -e .`).
+For releases published to PyPI via OIDC, install the wheel with `python -m pip install impacts-protocol`. For higher assurance, verify the GitHub Release wheel and complete source archive against `SHA256SUMS` below.
+
+From the published immutable Release [v0.12.0](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.12.0), download the wheel, complete source archive and `SHA256SUMS` into one folder, verify every listed asset with `shasum -a 256 -c SHA256SUMS`, then run `python -m pip install ./impacts_protocol-0.12.0-py3-none-any.whl` (or extract the verified source archive and run `python -m pip install -e .`).
 
 Try a fresh workspace from an empty directory. Add `--language de` to `init` for German. Validation works without Git. The view needs a Git root.
 
@@ -169,7 +243,7 @@ IMPACTS defines file contracts and authority boundaries; the configured harness 
 
 ## Version and entry points
 
-Edition v0.11.0 (Open Beta). Use the published immutable Release [v0.11.0 release](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.11.0) for new work. External adoption and independent-implementation gates remain open prior to v1.0; field feedback and adoption records are welcome under [External adoption and deployment gates](CONTRIBUTING.md#external-adoption-and-deployment-gates). Check `[project].version` in [pyproject.toml](pyproject.toml), `impacts --version` or `python -m pip show impacts-protocol`. Keep the complete source archive together: the wheel ships only the CLI, static viewer HTML, schemas and templates (including `impacts template herkunft` with nine fields, which is a template layout and not a universal line-count rule, and `impacts template ebene` for level routers); method, Architect, references and evaluations live in the complete source. A copied Architect folder is incomplete: it depends on parent protocol files and root guidance.
+Edition v0.12.0 (Open Beta). Use the published immutable Release [v0.12.0 release](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.12.0) for new work. External adoption and independent-implementation gates remain open prior to v1.0; field feedback and adoption records are welcome under [External adoption and deployment gates](CONTRIBUTING.md#external-adoption-and-deployment-gates). Check `[project].version` in [pyproject.toml](pyproject.toml), `impacts --version` or `python -m pip show impacts-protocol`. Keep the complete source archive together: the wheel ships only the CLI, static viewer HTML, schemas and templates (including `impacts template herkunft` with nine fields, which is a template layout and not a universal line-count rule, and `impacts template ebene` for level routers); method, Architect, references and evaluations live in the complete source. A copied Architect folder is incomplete: it depends on parent protocol files and root guidance.
 
 Record the actual protocol source, commit (`git rev-parse vX.Y.Z^{commit}` for a tagged release, or `git rev-parse HEAD` and `git status --short` for a branch checkout, or verified archive identity) and Architect entry in each workspace's root `CONTEXT.md`. English owns the protocol; German customer work uses `Working language: de` and German templates under [language.md](02_protocol/language.md).
 

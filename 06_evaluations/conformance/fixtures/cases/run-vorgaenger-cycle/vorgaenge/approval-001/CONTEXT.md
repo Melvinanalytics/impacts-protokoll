@@ -1,6 +1,6 @@
 ---
 type: vorgang
-protocol: v0.11.0
+protocol: v0.12.0
 id: vorgang:approval-001
 hauptprozess_revision: git-tree:@HAUPTPROZESS_REVISION@
 vorgaenger: vorgaenge/beta/CONTEXT.md

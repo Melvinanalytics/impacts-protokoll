@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import configparser
 from email.parser import BytesHeaderParser
 import fnmatch
 import hashlib
@@ -231,6 +232,16 @@ def verify_wheel_version(wheel: Path, version: str, root: Path | None = None) ->
         headers = BytesHeaderParser().parsebytes(archive.read(metadata))
         if headers.get_all("Name") != ["impacts-protocol"] or headers.get_all("Version") != [version]:
             raise ReleaseGuardError(f"Wheel headers must identify impacts-protocol {version} exactly once")
+        entry_points = f"{dist_info}entry_points.txt"
+        entries = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+        entries.optionxform = str
+        try:
+            entries.read_string(archive.read(entry_points).decode("utf-8"))
+            command = entries.get("console_scripts", "impacts")
+        except (KeyError, UnicodeError, configparser.Error) as error:
+            raise ReleaseGuardError(f"Missing or invalid console script in {entry_points}") from error
+        if "impacts" in entries.defaults() or command != "impacts_protocol.cli:main":
+            raise ReleaseGuardError(f"{entry_points} must declare impacts = impacts_protocol.cli:main under [console_scripts]")
         if root is not None:
             expected = expected_wheel_members(root)
             found: set[str] = set()

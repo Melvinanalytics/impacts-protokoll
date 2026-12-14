@@ -339,3 +339,61 @@ jobs:
           python3 .github/scripts/release_guard.py live \
             --repository "${GITHUB_REPOSITORY}" --tag "${RELEASE_TAG}" \
             --dist "${DIST_DIR}" --retries 12
+
+  publish-pypi:
+    name: Publish verified wheel to PyPI (OIDC)
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+      DIST_DIR: release-dist
+      PYPI_DIR: pypi-dist
+    steps:
+      - name: Validate requested tag name
+        run: |
+          set -euo pipefail
+          [[ "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+
+      - name: Check out the tagged source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ env.RELEASE_TAG }}
+
+      - name: Download checked release bytes
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: release-assets-${{ env.RELEASE_TAG }}
+          path: ${{ env.DIST_DIR }}
+
+      - name: Recheck tag and transferred bytes
+        run: |
+          set -euo pipefail
+          test "$(git cat-file -t "refs/tags/${RELEASE_TAG}")" = tag
+          test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{}")" = "$(git rev-parse HEAD)"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+          python3 -c 'import sys; assert sys.version_info >= (3, 11)'
+          python3 .github/scripts/release_guard.py source --root . --tag "${RELEASE_TAG}"
+          python3 .github/scripts/release_guard.py artifacts \
+            --root . --dist "${DIST_DIR}" --tag "${RELEASE_TAG}"
+
+      - name: Stage only the verified wheel
+        run: |
+          set -euo pipefail
+          version="${RELEASE_TAG#v}"
+          mkdir "${PYPI_DIR}"
+          cp "${DIST_DIR}/impacts_protocol-${version}-py3-none-any.whl" "${PYPI_DIR}/"
+          test "$(ls -1 "${PYPI_DIR}" | wc -l)" -eq 1
+          cd "${PYPI_DIR}"
+          awk -v wheel="impacts_protocol-${version}-py3-none-any.whl" '$2 == wheel' "../${DIST_DIR}/SHA256SUMS" | sha256sum --check --strict -
+
+      - name: Publish via Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi-dist/

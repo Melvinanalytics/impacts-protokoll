@@ -431,12 +431,42 @@ def test_current_entry_instructions_match_distribution_version():
         assert term in checksum_recipe
 
 
+def test_readme_minimal_pipeline_snippet_validates_and_renders_plan(tmp_path):
+    from impacts_protocol import validate
+    from impacts_protocol.view import selection
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("<summary>Minimal delivery pipeline (3 pipeline files + root router)</summary>", 1)[1]
+    section = section.split("</details>", 1)[0]
+    files = re.findall(r"^`([^`\n]+)`\n\n```markdown\n(.*?)^```$", section, re.M | re.S)
+    assert [name for name, _ in files] == [
+        "CONTEXT.md", "delivery/CONTEXT.md", "delivery/brief/CONTEXT.md", "delivery/brief/01-draft.md",
+    ]
+    demo = tmp_path / "demo"
+    for name, body in files:
+        path = demo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+
+    report = validate(demo, preview_pin=False)
+    assert report.valid, report.issues
+    assert report.workspace_judged
+    assert report.issues == ()
+    assert len(report.plans) == 1
+    step, = report.plans[0]["steps"]
+    assert step["outputs"] == ["Draft brief"]
+    assert step["outcomes"] == ["ready", "needs-input"]
+    subprocess.run(["git", "init", "-q", str(demo)], check=True)
+    assert selection.workspace_site(demo)["index.html"]["plans"] == list(report.plans)
+
+
 def test_tag_workflow_separates_read_only_build_from_publication():
     workflow = (ROOT / ".github/workflows/release.yml").read_text()
     assert 'tags:\n      - "v*"' in workflow
     assert "workflow_dispatch:" in workflow
     build = workflow[workflow.index("  build:\n") : workflow.index("  publish:\n")]
-    publish = workflow[workflow.index("  publish:\n") :]
+    publish = workflow[workflow.index("  publish:\n") : workflow.index("  publish-pypi:\n")]
+    publish_pypi = workflow[workflow.index("  publish-pypi:\n") :]
     assert "contents: read" in build
     assert "contents: write" not in build
     assert "pip install" in build
@@ -463,7 +493,24 @@ def test_tag_workflow_separates_read_only_build_from_publication():
     assert '--release-id "${RELEASE_ID}" --expect-draft' in publish[draft_recheck:publish_by_id]
     assert '-f tag_name="${RELEASE_TAG}" -F draft=false' in publish[publish_by_id:final_verify]
     assert "--token" not in publish
-    assert "pypi" not in workflow.lower()
+    assert "needs: [build, publish]" in publish_pypi
+    assert "id-token: write" in publish_pypi
+    assert workflow.count("id-token: write") == 1
+    assert "contents: read" in publish_pypi
+    for forbidden in ("contents: write", "pip install", "python -m build", "password:", "PYPI_API_TOKEN",
+                      "-source.tar.gz"):
+        assert forbidden not in publish_pypi
+    assert "PYPI_DIR: pypi-dist" in publish_pypi
+    assert "packages-dir: pypi-dist/" in publish_pypi
+    assert "skip-existing:" not in publish_pypi
+    source = publish_pypi.index("release_guard.py source")
+    artifacts = publish_pypi.index("release_guard.py artifacts")
+    stage = publish_pypi.index('cp "${DIST_DIR}/impacts_protocol-${version}-py3-none-any.whl" "${PYPI_DIR}/"')
+    count = publish_pypi.index('test "$(ls -1 "${PYPI_DIR}" | wc -l)" -eq 1')
+    staged_dir = publish_pypi.index('cd "${PYPI_DIR}"')
+    checksum = publish_pypi.index('''awk -v wheel="impacts_protocol-${version}-py3-none-any.whl" '$2 == wheel' "../${DIST_DIR}/SHA256SUMS" | sha256sum --check --strict -''')
+    upload = publish_pypi.index("pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086")
+    assert source < artifacts < stage < count < staged_dir < checksum < upload
 
 
 @pytest.mark.parametrize(
@@ -635,6 +682,10 @@ def test_release_guard_verifies_exact_wheel_members_against_head(tmp_path):
 
     refresh_checksums()
     assert guard.verify_artifacts(checkout, dist, tag) == VERSION
+
+    rewrite_wheel(drop=f"impacts_protocol-{VERSION}.dist-info/entry_points.txt")
+    with pytest.raises(guard.ReleaseGuardError, match="entry_points.txt"):
+        guard.verify_artifacts(checkout, dist, tag)
 
     for zombie in (
         "impacts_protocol/schemas/delta.schema.json",

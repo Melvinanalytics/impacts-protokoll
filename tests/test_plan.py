@@ -69,6 +69,78 @@ def test_file_and_package_have_equal_dependencies(tmp_path):
     assert semantic(original) == semantic(changed)
 
 
+def test_optional_handoff_projection(tmp_path):
+    from impacts_protocol import validate
+
+    root, folder = workspace(tmp_path)
+    source = folder / "03-review.md"
+    source.write_text(source.read_text().replace(
+        "check:", "outputs: [' Decision record ', Reasons]\noutcomes: [accept, needs-review]\ncheck:"
+    ))
+    report = validate(root)
+    assert report.valid, report.issues
+    projected, = report.plans
+    steps = {step["id"]: step for step in projected["steps"]}
+    assert steps["review"]["outputs"] == ["Decision record", "Reasons"]
+    assert steps["review"]["outcomes"] == ["accept", "needs-review"]
+    for slug in ("scope", "copy", "design"):
+        assert set(steps[slug]) == {"id", "owner", "phase", "depends_on", "check", "on_exception", "source", "title"}
+
+
+@pytest.mark.parametrize("field", [
+    "outputs: []", "outputs: record", "outputs: [' ']", "outputs: [42]",
+    'outputs: ["two\\nlines"]', "outputs: [record, ' record ']",
+    "outputs: ['é', 'e\u0301']", "outputs: ['\uFE0F']",
+    "outcomes: []", "outcomes: accept", "outcomes: [Bad_slug]", "outcomes: [accept, accept]",
+])
+def test_invalid_handoff_excludes_plan(tmp_path, field):
+    from impacts_protocol import validate
+
+    root, folder = workspace(tmp_path)
+    source = folder / "03-review.md"
+    source.write_text(source.read_text().replace("check:", f"{field}\ncheck:"))
+    with pytest.raises(ValueError):
+        read_plan(folder)
+    report = validate(root)
+    assert not report.plans
+    assert [issue.code for issue in report.issues] == ["topology.shape"]
+
+
+def test_boolean_outcomes_explain_yaml_quoting(tmp_path):
+    folder = plan(tmp_path)
+    source = folder / "03-review.md"
+    source.write_text(source.read_text().replace("check:", "outcomes: [yes, no]\ncheck:"))
+    with pytest.raises(ValueError, match=r"outcomes entries must be strings \(quote YAML booleans such as 'yes' or 'no'\)"):
+        read_plan(folder)
+
+
+@pytest.mark.parametrize(("name", "target"), [
+    ("CONTEXT.md", "../../landscape/"),
+    ("01-scope.md", "../../landscape/note.md"),
+    ("02b-design/CONTEXT.md", "../../../landscape/note.md"),
+])
+def test_active_plan_requires_operative_sources(tmp_path, name, target):
+    from impacts_protocol import validate
+
+    root, folder = workspace(tmp_path)
+    with (root / "CONTEXT.md").open("a") as out:
+        out.write("\nForm: landscape/ Context Map per question\n[Sources](landscape/)\n")
+    write(root, "landscape/CONTEXT.md", "## What to load\n\n[Note](note.md)\n\n## Overview\n\nSources.")
+    write(root, "landscape/note.md", "A note.")
+    with (folder / name).open("a") as out:
+        out.write(f"\n[Source]({target})\n")
+    report = validate(root)
+    assert not report.valid and not report.plans
+    issue, = report.issues
+    assert issue.code == "topology.link_broken"
+    assert "Context Map landscape/" in issue.message
+
+    router = root / "CONTEXT.md"
+    router.write_text(router.read_text().replace("Context Map per question", "Knowledge Bundle per topic"))
+    report = validate(root)
+    assert report.valid and len(report.plans) == 1, report.issues
+
+
 def test_plain_process_keeps_plain_markdown(tmp_path):
     write(tmp_path, "CONTEXT.md", "# Just a checklist")
     write(tmp_path, "01-a.md", "notes")
