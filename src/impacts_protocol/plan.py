@@ -7,6 +7,7 @@ from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 import re
 from typing import Callable
+import unicodedata
 
 from .io import load_frontmatter_and_body
 
@@ -22,7 +23,7 @@ def _identifier(value: object) -> str:
 
 
 def _step(slug: str, data: dict) -> dict:
-    extra = data.keys() - {"owner", "phase", "depends_on", "check", "on_exception"}
+    extra = data.keys() - {"owner", "phase", "depends_on", "check", "on_exception", "outputs", "outcomes"}
     if extra:
         raise ValueError(f"unexpected fields {sorted(extra)}")
     result = {"id": slug}
@@ -39,6 +40,26 @@ def _step(slug: str, data: dict) -> dict:
     result["depends_on"] = [_identifier(ref) for ref in deps]
     if len(set(result["depends_on"])) != len(deps):
         raise ValueError("duplicate dependency")
+    for key in ("outputs", "outcomes"):
+        if key not in data:
+            continue
+        items = data[key]
+        if not isinstance(items, list) or not items:
+            raise ValueError(f"{key} must be a non-empty list")
+        if key == "outputs":
+            if any(
+                not isinstance(item, str) or not item.isprintable()
+                or all(unicodedata.category(c) in ("Cf", "Mn", "Me", "Zs", "Cc") for c in item)
+                for item in items
+            ):
+                raise ValueError("outputs must contain non-empty printable lines")
+            result[key] = [item.strip() for item in items]
+        else:
+            if any(not isinstance(item, str) for item in items):
+                raise ValueError("outcomes entries must be strings (quote YAML booleans such as 'yes' or 'no')")
+            result[key] = [_identifier(item) for item in items]
+        if len({unicodedata.normalize("NFC", item) for item in result[key]}) != len(items):
+            raise ValueError(f"duplicate entry in {key}")
     exceptions = data.get("on_exception", {})
     if not isinstance(exceptions, dict):
         raise ValueError("on_exception must map exception names to steps")

@@ -1,11 +1,13 @@
 from contextlib import redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 from io import StringIO
+import json
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+import pytest
 import yaml
 
 from impacts_protocol.io import load_yaml_strict
@@ -207,3 +209,155 @@ def test_navigation_compares_commits_without_opening_held_content(tmp_path):
     assert before["commit"] != after["commit"]
     assert before["unreachable"] == 1 and after["unreachable"] == 0
     assert before["skipped_markdown"] == after["skipped_markdown"] == 2
+
+
+def test_navigation_consumer_audit_detects_throughput_risks_and_stays_clean_on_minimal_repo():
+    from runpy import run_path
+    consumer_audit = run_path(str(CHECK_PATH.with_name("navigation.py")))["consumer_audit"]
+
+    bloated = {
+        "AGENTS.md": b"Read [map](CONTEXT.md).\n",
+        "CONTEXT.md": (
+            b"---\ntype: workspace\nprotocol: v0.12.0\n---\n"
+            b"Form: delivery/ Pipeline per unit\n"
+            b"Form: grundlagen/ Knowledge Bundle per topic\n"
+            b"Form: analyse/ Context Map per study\n"
+            b"[Delivery](delivery/CONTEXT.md)\n"
+        ),
+        "delivery/CONTEXT.md": b"[Intake](intake/CONTEXT.md)\n",
+        "delivery/intake/CONTEXT.md": b"---\ntype: pipeline\n---\n[Step 1](01-start.md)\n",
+        "delivery/intake/01-start.md": (
+            b"---\nowner: agent:researcher\nphase: Start\ndepends_on: []\ncheck: ok\n---\n"
+            b"Read [wall](../../grundlagen/wall.md#sec) and [draft](../../analyse/study.md).\n"
+        ),
+        "grundlagen/CONTEXT.md": b"[Wall](wall.md)\n",
+        "grundlagen/wall.md": b"# Wall\n## Sec\n" + (b"x" * 13_000),
+        "analyse/CONTEXT.md": b"[Study](study.md)\n",
+        "analyse/study.md": b"# Study\nNotes.\n",
+    }
+    report = consumer_audit(bloated, max_hops=3, max_linked_bytes=12_000, min_bundle_fan_in=2)
+    assert report["entry"] == "AGENTS.md"
+    assert report["summary"]["targets_over_max_hops"] == 1  # 4 hops (5 reads)
+    assert report["cold_walk_targets"][0]["hops"] == 4
+    assert report["summary"]["linked_monoliths"] == 1
+    assert report["linked_monoliths"][0]["fragment"] == "sec"
+    assert report["summary"]["context_map_leaks"] == 1
+    assert report["context_map_leaks"][0]["target"] == "analyse/study.md"
+    assert report["summary"]["low_fan_in_bundle_files"] == 1
+    assert report["knowledge_bundle_fan_in"][0]["active_fan_in"] == 1
+
+    # Configurable thresholds suppress monolith/hop warnings cleanly without code changes
+    relaxed = consumer_audit(bloated, max_hops=4, max_linked_bytes=20_000, min_bundle_fan_in=1)
+    assert relaxed["summary"]["targets_over_max_hops"] == 0
+    assert relaxed["summary"]["linked_monoliths"] == 0
+    assert relaxed["summary"]["low_fan_in_bundle_files"] == 0
+    # Structural Context Map leak remains reported regardless of byte thresholds
+    assert relaxed["summary"]["context_map_leaks"] == 1
+
+    # Clean capability-only repo triggers zero false positives
+    capability_repo = {
+        "AGENTS.md": b"Read [CONTEXT.md](CONTEXT.md)\n",
+        "CONTEXT.md": (
+            b"---\ntype: workspace\nprotocol: v0.10.0\n---\n"
+            b"Form: capabilities/ Capability\n"
+            b"[Caps](capabilities/CONTEXT.md)\n"
+        ),
+        "capabilities/CONTEXT.md": b"[Tool](tool-a/CONTEXT.md)\n",
+        "capabilities/tool-a/CONTEXT.md": b"# Tool A\nClean capability.\n",
+    }
+    clean = consumer_audit(capability_repo)
+    assert clean["summary"]["targets_over_max_hops"] == 0
+    assert clean["summary"]["linked_monoliths"] == 0
+    assert clean["summary"]["context_map_leaks"] == 0
+    assert clean["summary"]["low_fan_in_bundle_files"] == 0
+    assert clean["summary"]["oversized_files"] == 0
+
+
+def test_consumer_collects_mixed_operational_targets_only_in_declared_homes():
+    from runpy import run_path
+    audit = run_path(str(CHECK_PATH.with_name("navigation.py")))["consumer_audit"]
+    files = {
+        "CONTEXT.md": (
+            b"Form: jobs/ Pipeline per unit\nForm: caps/ Capability\nForm: checks/ Check\n"
+            b"Form: notes/ Context Map\nForm: invalid/ Context Map-ish\nForm: other/ Pipeline-ish\n"
+        ),
+        "hauptprozesse/task/01-start.md": b"---\ntype: arbeitsschritt\n---\n",
+        "caps/run/CONTEXT.md": b"[Note](../../notes/item.md)",
+        "checks/run/CONTEXT.md": b"[Note](../../notes/item.md)",
+        "notes/item.md": b"# Item",
+    }
+    for home in ("jobs", "notes", "other", "06_evaluations/conformance/fixtures"):
+        files[f"{home}/task/CONTEXT.md"] = b"---\ntype: pipeline\n---\n"
+        files[f"{home}/task/01-start.md"] = b"[Note](../../notes/item.md)"
+    report = audit(files)
+    assert set(report["declared_forms"]) == {"jobs", "caps", "checks", "notes"}
+    assert report["summary"]["pipelines"] == 1
+    assert {item["path"] for item in report["cold_walk_targets"]} == {
+        "jobs/task/01-start.md", "hauptprozesse/task/01-start.md", "caps/run/CONTEXT.md",
+    }
+    assert {item["source"] for item in report["context_map_leaks"]} == {
+        "jobs/task/01-start.md", "caps/run/CONTEXT.md",
+    }
+
+
+def test_consumer_checks_all_relative_leaks_but_counts_only_resolving_bundle_links():
+    from runpy import run_path
+    audit = run_path(str(CHECK_PATH.with_name("navigation.py")))["consumer_audit"]
+    files = {
+        "CONTEXT.md": (
+            b"Form: jobs/ Pipeline\nForm: notes/ Context Map per study\nForm: rules/ Knowledge Bundle\n"
+            b"[Broken](rules/item.md#missing)\n"
+        ),
+        "jobs/task/CONTEXT.md": b"---\ntype: pipeline\n---\n[Evidence [Q1]](../../notes/item.schema.json)",
+        "jobs/task/01-start.md": (
+            rb"[Evidence \[Q1\]](../../NOTES/item.md) [Rule [Q1]](../../rules/item.md#absent) "
+            rb"[Other](../../rules/item.md#wrong) [Source](../../notes/deep/data.bin) "
+            rb"[External](urn:notes/item.md) `[Hidden](../../notes/hidden.md)`"
+        ),
+        "jobs/task/02-end.md": rb"[Rule \[Q1\]](../../rules/item.md#valid) [Missing](ghost/../../../large.md)",
+        "large.md": b"x" * 13_000,
+        "notes/item.md": b"# Item",
+        "rules/item.md": b"# Valid\n",
+    }
+    report = audit(files)
+    assert {item["target"] for item in report["context_map_leaks"]} == {
+        "notes/item.schema.json", "NOTES/item.md", "notes/deep/data.bin",
+    }
+    assert report["summary"]["broken_anchors"] == 3
+    assert report["linked_monoliths"] == []
+    assert report["step_direct_linked_bytes"]["jobs/task/02-end.md"] == len(files["rules/item.md"])
+    item, = report["knowledge_bundle_fan_in"]
+    assert item["active_fan_in"] == item["external_fan_in"] == 1
+
+
+def test_consumer_reports_unsafe_yaml_and_projects_only_string_fields():
+    from runpy import run_path
+    audit = run_path(str(CHECK_PATH.with_name("navigation.py")))["consumer_audit"]
+    files = {
+        "CONTEXT.md": b"Form: jobs/ Pipeline\n",
+        "jobs/task/CONTEXT.md": b"---\ntype: pipeline\n---\n",
+        "jobs/task/01-start.md": b"---\nowner: 2026-01-02\nphase: !!binary YQ==\n---\n",
+        "jobs/task/02-next.md": b"---\nowner: [agent]\nphase: .nan\n---\n",
+        "jobs/task/03-end.md": b"---\nowner: &loop [*loop]\nphase: 1.5\n---\n",
+        "jobs/task/04-review.md": b"---\n- invalid\n---\n",
+    }
+    report = audit(files)
+    assert {entry["path"] for entry in report["malformed_frontmatter"]} == {
+        path for path in files if not path.endswith("CONTEXT.md")
+    }
+    assert len(report["cold_walk_targets"]) == 4
+    assert all(item["owner"] is None and item["phase"] is None for item in report["cold_walk_targets"])
+    json.dumps(report, allow_nan=False)
+
+
+@pytest.mark.parametrize(("flag", "value"), [
+    ("--max-hops", "-1"), ("--min-bundle-fan-in", "-1"),
+    ("--max-linked-bytes", "-1"), ("--max-linked-bytes", "0"),
+    ("--max-file-bytes", "-1"), ("--max-file-bytes", "0"),
+])
+def test_consumer_rejects_invalid_thresholds(flag, value):
+    result = subprocess.run(
+        [sys.executable, str(CHECK_PATH.with_name("navigation.py")), str(ROOT), "--consumer", flag, value],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 2 and flag in result.stderr

@@ -1,6 +1,6 @@
 ---
 type: vorgang
-protocol: v0.11.0
+protocol: v0.12.0
 id: vorgang:restart-two
 hauptprozess_revision: git-tree:@HAUPTPROZESS_REVISION@
 vorgaenger: vorgaenge/approval-001/CONTEXT.md

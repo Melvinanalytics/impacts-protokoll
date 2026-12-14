@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from impacts_protocol import validate
+from tests import PIN
 from .support import write_hauptprozess
 from .test_topology import SECTIONS, ignoring, router, workspace
 
@@ -635,7 +636,7 @@ def test_hidden_pipeline_step_link_does_not_satisfy_pipeline_router(tmp_path, ro
     root = tmp_path / "ws"
     (root / "delivery" / "site").mkdir(parents=True)
     (root / "CONTEXT.md").write_text(
-        "---\ntype: workspace\nprotocol: v0.11.0\n---\n# Root\n\n"
+        f"---\ntype: workspace\nprotocol: {PIN}\n---\n# Root\n\n"
         "Form: delivery/ Pipeline per handoff\n[Delivery](delivery/CONTEXT.md)\n",
         encoding="utf-8",
     )
@@ -656,7 +657,7 @@ def test_broken_link_in_four_space_list_continuation_is_reported(tmp_path):
     root = tmp_path / "ws"
     root.mkdir()
     (root / "CONTEXT.md").write_text(
-        "---\ntype: workspace\nprotocol: v0.11.0\n---\n# Root\n\n"
+        f"---\ntype: workspace\nprotocol: {PIN}\n---\n# Root\n\n"
         "- Primary guide\n\n    See [Missing](totally-broken.md) for details.\n",
         encoding="utf-8",
     )

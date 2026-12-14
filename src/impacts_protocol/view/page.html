@@ -668,6 +668,7 @@ const WORDS = {
     "step_queues": "Warteschlangen je Arbeitsschritt",
     "plan_sub": "Plan nach Phase und Verantwortung. Schritte aufklappen, um Voraussetzungen und Prüfung zu lesen.",
     "requires_all": "Benötigt alle",
+    "outcomes": "Mögliche Ergebnisse",
     "exception": "Ausnahme",
     "plans": "Pläne",
     "funnel_scope": "Stage-Records unter records/ und verknüpfte Records; jede Adresse einmal. Keine allgemeine Stufenreihenfolge.",
@@ -1052,6 +1053,7 @@ const WORDS = {
     "step_queues": "Queues per Arbeitsschritt",
     "plan_sub": "Design by phase and owner. Expand a step to see its prerequisites and check.",
     "requires_all": "Requires all",
+    "outcomes": "Outcomes",
     "exception": "Exception",
     "plans": "Plans",
     "funnel_scope": "Stage records under records/ and linked records; each address counted once. No universal stage order.",
@@ -1653,6 +1655,8 @@ function overviewPage() {
         h("small", {text: step.source}),
         step.depends_on.length ? h("p", null, W.requires_all + " · " + step.depends_on.join(", ")) : null,
         h("p", null, W.prufung + " · " + step.check),
+        Array.isArray(step.outputs) && step.outputs.length ? h("p", {text: W.ausgaben + " · " + step.outputs.join(", ")}) : null,
+        Array.isArray(step.outcomes) && step.outcomes.length ? h("p", {text: W.outcomes + " · " + step.outcomes.join(", ")}) : null,
         Object.entries(step.on_exception).map(([event, target]) =>
           h("p", null, W.exception + " · " + event + " → " + target))));
     }

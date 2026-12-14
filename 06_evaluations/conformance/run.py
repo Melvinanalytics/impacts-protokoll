@@ -681,6 +681,16 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
                         for step in plan.get("steps", [])
                         if isinstance(step, dict)
                     },
+                    **(
+                        {"outputs": {step.get("id"): step.get("outputs") for step in plan.get("steps", []) if isinstance(step, dict) and "outputs" in step}}
+                        if any("outputs" in exp for exp in expected["plans"])
+                        else {}
+                    ),
+                    **(
+                        {"outcomes": {step.get("id"): step.get("outcomes") for step in plan.get("steps", []) if isinstance(step, dict) and "outcomes" in step}}
+                        if any("outcomes" in exp for exp in expected["plans"])
+                        else {}
+                    ),
                 }
                 for plan in plans
                 if isinstance(plan, dict)
@@ -690,6 +700,8 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
                     "id": plan["id"],
                     "path": plan["path"],
                     "steps": {sid: sorted(deps) for sid, deps in plan["steps"].items()},
+                    **({"outputs": plan["outputs"]} if "outputs" in plan else {}),
+                    **({"outcomes": plan["outcomes"]} if "outcomes" in plan else {}),
                 }
                 for plan in expected["plans"]
             ]

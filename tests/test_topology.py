@@ -620,6 +620,16 @@ def test_fixed_homes_require_fixed_forms(tmp_path, name, form, expected):
     assert f"{name}/ must be {expected}; use its fixed form" == issue.message
 
 
+def test_plain_process_can_link_context_map(tmp_path):
+    root = workspace(tmp_path, "Form: jobs/ Pipeline per job\nForm: landscape/ Context Map per question")
+    router(root / "landscape", "[Note](note.md)")
+    (root / "landscape/note.md").write_text("A note.")
+    router(root / "jobs", "[Review](review/)")
+    router(root / "jobs/review", "[Evidence](../../landscape/note.md)")
+    report = validate(root)
+    assert report.valid and not report.plans, report.issues
+
+
 def test_context_maps_can_coexist_with_different_units(tmp_path):
     root = workspace(tmp_path, "Form: analyse/ Context Map per capture\nForm: landscape/ Context Map per question")
     router(root / "analyse", "# Captures")
@@ -1587,6 +1597,23 @@ def test_record_kind_split_by_period_keeps_the_link_chain(tmp_path):
     (root / "records/offers/2026/o-5/CONTEXT.md").write_text("# o-5\n")
     issue, = validate(root).issues
     assert (issue.code, issue.path) == ("topology.link_missing", "records/offers/2026/o-5")
+
+
+@pytest.mark.parametrize("label", ["Evidence [Q1]", r"Evidence \[Q1\]"])
+@pytest.mark.parametrize("source", ["CONTEXT.md", "01-scope.md"])
+def test_bracketed_pipeline_links_cannot_hide_context_map(tmp_path, label, source):
+    from tests.test_plan import workspace as pipeline_workspace
+
+    root, folder = pipeline_workspace(tmp_path)
+    with (root / "CONTEXT.md").open("a") as out:
+        out.write("\nForm: analyse/ Context Map per study\n")
+    router(root / "analyse", "[Study](study.md)")
+    (root / "analyse/study.md").write_text("# Study\n")
+    with (folder / source).open("a") as out:
+        out.write(f"\n[{label}](../../analyse/study.md)\n")
+    issue, = validate(root).issues
+    assert (issue.code, issue.path) == ("topology.link_broken", (folder / source).relative_to(root).as_posix())
+    assert "Context Map analyse/" in issue.message
 
 
 def test_unbracketed_space_link_reports_link_broken_with_angle_bracket_hint(tmp_path):

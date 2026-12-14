@@ -10,6 +10,7 @@ from impacts_protocol import init_workspace, validate
 from impacts_protocol.cli import main
 from impacts_protocol.model import derive_progress
 from impacts_protocol.view import selection, write
+from tests import PIN
 from tests.test_plan import workspace as plan_workspace, write as write_file
 from tests.test_view import render_page, text_content
 
@@ -213,7 +214,7 @@ def test_view_selection_catches_toctou_mutations_with_pipeline_and_check_forms(t
     (root / "hauptprozesse" / "demo").mkdir(parents=True)
     subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
     (root / "CONTEXT.md").write_text(
-        "---\ntype: workspace\nprotocol: v0.11.0\n---\n# Demo\n\n"
+        f"---\ntype: workspace\nprotocol: {PIN}\n---\n# Demo\n\n"
         "Form: delivery/ Pipeline per handoff\n"
         "Form: checks/ Check\n"
         "Form: records/ Record Library per case\n"

@@ -19,7 +19,11 @@ Return discrepancies to their authors. Keep the decision with the case.
 
 - Name steps `NN-slug.md` or `NNx-slug.md` (two digits, optional lowercase letter). The slug is the stable local ID. Where the step needs companion files, use the same stem as a folder with `CONTEXT.md` inside. Only the step is read as a plan entry.
 - Each step needs **all** listed predecessors. Use `[]` for no predecessors. Unknown, repeated or cyclic dependencies fail validation. Numbers, phases and owners organize the view. None of them schedules work. Use `external`, `human`, `agent` or `system`, optionally with `:role`.
-- Use bare slugs for references. The only optional step field, `on_exception`, routes a `failed` check or a `rejected` result to its responsible step, for example `on_exception: {rejected: copy}`. `on_exception` targets must be existing steps and must neither self-loop nor route forward to any downstream dependent step. Success follows dependencies alone. Write the work, applicable standards, case inputs and output in the body; every step body must contain visible non-heading instruction text outside code blocks, HTML comments, raw HTML tags/blocks and link-reference definitions.
+- Optional `outputs` lists the handoff items the step produces. Successors consume this handoff instead of rereading upstream sources. Use a non-empty list of unique, printable, single-line strings, each non-empty after trimming.
+- Optional `outcomes` names decision exits in a non-empty list of unique bare slugs. These exits are separate from exception routes and waits. Waiting or held work is never `rejected` or `failed`.
+- Use bare slugs for references. Optional `on_exception` routes a `failed` check or a `rejected` result to its responsible step, for example `on_exception: {rejected: copy}`. `on_exception` targets must be existing steps and must neither self-loop nor route forward to any downstream dependent step. Success follows dependencies alone. Write the work, applicable standards, case inputs and output in the body; every step body must contain visible non-heading instruction text outside code blocks, HTML comments, raw HTML tags/blocks and link-reference definitions.
+
+Active `type: pipeline` routers and steps must never link into a Context Map (`topology.link_broken`). Extract operative rules or templates into the pipeline or a Knowledge Bundle.
 
 A process without a `type` stays plain, even with other metadata. Validation reports invalid plans and omits their projection. A plan records neither completion nor permission. A bound Vorgang follows its own [single path](#work-from-prerequisites).
 
@@ -171,6 +175,12 @@ Writing a Vorgang result to a continuing record or source system is a separately
 One subject keeps one authoritative record across Hauptprozesse. Each record kind declares its identity rule, stage words and readable shape once at its record-kind home. Use one `CONTEXT.md` per earned instance folder or one table row, with identity, one `Stage:` (German `Stufe:`) line or `Stage`/`Stufe` column, links to Vorgänge, commitments and decisions, outcome and deadlines. A stage records the subject's business position; a second execution status or hand-kept progress summary duplicates `laufpfad` and must be removed. The evidenced event that changes a stage writes it in the same permitted writeback. The viewer reads the single Subject link's `Stage:`/`Stufe:` line, or its anchored table row's `Stage`/`Stufe` column, across declared Record Libraries. A table row uses `<a id="<identity>"></a>` in its identity cell. Missing or ambiguous stage text remains `open`. Until a Vorgang opens, a view shows the row's business state and any stage for it; the row has no execution state.
 
 A population row becomes a subject record at the first decision made about it alone. One workspace serves one company; a subject shared by departments lives with the department that owes its first commitment. Other departments reference it. A Fachrepo holds no customer subject records.
+
+### Evidence classes at execution transitions
+
+- **Artifact-bound** evidence covers immutable bytes verified by digest or Git tree OID.
+- **Environment-bound** evidence covers mutable external records, routing, permissions or capacity. Perform an explicit pre-flight recheck immediately before an irreversible live effect.
+- **Authority-bound** evidence binds a named human’s documented decision to the exact object digest and scope. Formatting, templates and elapsed time never grant authority.
 
 ## Execution
 

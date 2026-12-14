@@ -363,7 +363,11 @@ Retain the observation and source revision at the existing Vorgang, record or re
 
 **Review scope.** Repeated exceptions can justify a proposal. Frequency grants no authority. A standing preference needs its source, applicable context, counterexample and permitted override. For example, a formal tone preferred in one segment can be unsuitable in another. A case exception cannot waive a duty. Preserve the case reason even when the shared rule stays.
 
-Name affected consumers, the evidence, the proposed change, a nearby exception, the owner and the observer of the next comparable case. Compare additional capture effort with reduced search, wait or rework. Resolve confidentiality or incentive conflicts with the responsible party. Merge duplicate proposals and close rejected ones there. Obtain the review or decision required by scope. A written attribution does not authenticate a person.
+Name affected consumers, the evidence, the proposed change, a nearby exception, the owner and the observer of the next comparable case.
+
+**Base-Rate Handoff Inequality.** Measure costs and savings per case over consecutive real cases, including frictionless runs. A mandatory handoff field earns its cost when `ΔC_receiver_always + p * (ΔC_receiver_defect + ΔR_error) > ΔC_sender + ΔC_maintenance`. Count receiver savings that apply to every case in full. Multiply only the additional search and wait savings and avoided error cost per defective case by the defect prevalence `p`. Compare the sum with sender capture and maintenance costs per case. A statutory or liability obligation still applies regardless of sample size or measured savings.
+
+Resolve confidentiality or incentive conflicts with the responsible party. Merge duplicate proposals and close rejected ones there. Obtain the review or decision required by scope. A written attribution does not authenticate a person.
 
 **Check the correction.** Change one home and repair its referrers. Exercise the original failure, the nearby exception and a new related question withheld from design. Keep the first two with expected results at the checker's home and rerun them before later changes to the rule, instruction or model. Execute deterministic fixtures for computational conditions. A pure link repair needs only a resolution check.
 
@@ -372,6 +376,10 @@ A fresh consumer follows ordinary routes without the lesson supplied. Compare ob
 At the next comparable case, check recurrence, quality and review effort. Keep technical cost and duration distinct from business throughput, lead time and outcomes. Revise or remove a contradicted change. Transfer only within demonstrated assumptions and the target's own permissions. The proposed benefit remains `hypothesis` until tested.
 
 ## Maintain agent instructions
+
+**Deterministic Part I Gate Ledger.** Whenever a `gate: human` decision depends on counts, totals, `open`-item rollups or digests over enumerated items, a script must generate or deterministically verify those values in Part I before review. Models may write only the brief rationale and trade-offs in Part II. A simple single-item approval without such aggregates still binds its evidence and decision authority but needs no two-part packet.
+
+**Whole-file link hygiene.** File-reading agents load the whole file even when a link specifies a `#anchor`. Active pipeline steps should link to files focused on one role or step instead of jumping to sections of a multi-role file.
 
 Each instruction has one home. Link it where needed. A file's role determines what it owns.
 

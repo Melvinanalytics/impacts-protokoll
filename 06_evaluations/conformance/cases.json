@@ -665,7 +665,7 @@
         "not_judged": [
           {
             "path": "vorgaenge/approval-001/CONTEXT.md",
-            "protocol": "v0.12.0"
+            "protocol": "v0.13.0"
           }
         ]
       }
@@ -1663,6 +1663,53 @@
       ],
       "expected_issue_messages": [
         "dependency cycle"
+      ]
+    },
+    {
+      "id": "plan-handoff-outputs-outcomes",
+      "command": "validate",
+      "fixture": "fixtures/cases/plan-handoff-outputs-outcomes",
+      "expected": {
+        "exit_code": 0,
+        "valid": true,
+        "issue_codes": [],
+        "not_judged": [],
+        "plans": [
+          {
+            "id": "edition",
+            "path": "delivery/edition",
+            "steps": {
+              "draft": [],
+              "decide": ["draft"]
+            },
+            "outputs": {
+              "draft": ["Draft brief", "Open gaps"],
+              "decide": ["Signed decision"]
+            },
+            "outcomes": {
+              "decide": ["ready", "needs-input", "closed"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "plan-context-map-leak",
+      "command": "validate",
+      "fixture": "fixtures/cases/plan-context-map-leak",
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "topology.link_broken"
+        ],
+        "not_judged": []
+      },
+      "expected_issue_paths": [
+        "delivery/edition/01-draft.md"
+      ],
+      "expected_issue_messages": [
+        "Context Map analyse/"
       ]
     }
   ]

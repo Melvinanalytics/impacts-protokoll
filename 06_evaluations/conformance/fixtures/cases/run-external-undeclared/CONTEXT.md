@@ -1,6 +1,6 @@
 ---
 type: workspace
-protocol: v0.11.0
+protocol: v0.12.0
 ---
 
 # Synthetic run-external-undeclared
