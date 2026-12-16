@@ -67,7 +67,17 @@ def test_wheel_emits_the_complete_step_and_provenance_templates(impacts, languag
     directory = ROOT / "02_protocol/templates" / ("de" if language == "de" else "")
     flags = () if language == "en" else ("--language", language)
     for kind in ("arbeitsschritt", "herkunft"):
-        assert impacts("template", kind, *flags) == (directory / f"{kind}.md").read_bytes()
+        expected = (directory / f"{kind}.md").read_bytes()
+        if language == "de":
+            markers = [
+                line for line in expected.splitlines(keepends=True)
+                if line.startswith(b"<!-- Translation source: ")
+            ]
+            assert len(markers) == 1
+            (marker,) = markers
+            assert marker + b"\n" in expected
+            expected = expected.replace(marker + b"\n", b"", 1)
+        assert impacts("template", kind, *flags) == expected
 
 
 def test_wheel_hashes_a_supplied_input(impacts, tmp_path):

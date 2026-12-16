@@ -2,6 +2,7 @@
 
 from importlib import resources
 from pathlib import Path
+import re
 import shutil
 from tempfile import mkdtemp
 
@@ -42,9 +43,14 @@ def _template_file(kind: str, language: str) -> str:
     _check_language(language)
     relative = f"de/{kind}.md" if language == "de" else f"{kind}.md"
     try:
-        return resources.files("impacts_protocol.templates").joinpath(relative).read_text(encoding="utf-8")
+        text = resources.files("impacts_protocol.templates").joinpath(relative).read_text(encoding="utf-8")
     except ModuleNotFoundError:
-        return (Path(__file__).resolve().parents[2] / "02_protocol/templates" / relative).read_text(encoding="utf-8")
+        text = (Path(__file__).resolve().parents[2] / "02_protocol/templates" / relative).read_text(encoding="utf-8")
+    # Source mirrors retain the release guard's revision marker; strip it on emit.
+    if language == "de":
+        marker = r"^<!-- Translation source: \S+; sha256: [0-9a-f]{64} -->\n?\n?"
+        return re.sub(marker, "", text, count=1, flags=re.MULTILINE)
+    return text
 
 
 def template_text(kind: str, *, language: str = "en") -> str:

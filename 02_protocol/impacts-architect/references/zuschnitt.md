@@ -67,6 +67,8 @@ One coherent job with a visible, verifiable result. Cut a new Arbeitsschritt whe
 - `pruefung`: one observable verification rule; it may reference several relevant checks. A long explanation alone does not earn a new Arbeitsschritt.
 - `routen`: named by the check result, the value `pruefung` returns; targets are Arbeitsschritte or ends.
 - `gate: human` only where the applicable rule reserves an actual decision, approval or legal act for the responsible person. Then the routes are exactly `freigegeben` and `abgelehnt`, or solely `entschieden` under [Decision results and Auslöser](../../binding.md#decision-results-and-auslöser); the declared output preserves the actual decision and its evidence under [Signals and human gates](../../binding.md#signals-and-human-gates).
+- `owner` (optional): responsible executor or role (`human:<role>`, `agent`, `system`, `external`). When paired with `gate: human`, `owner` must name `human` or `human:<role>`; a human owner on operational work does not by itself require `gate: human`.
+- `evidence` (optional): maps declared `ausgaben` paths to transition evidence classes (`Artifact-bound`, `Environment-bound`, `Authority-bound`, single value or unique list). Declaring `Authority-bound` requires `gate: human`.
 - `customer_touchpoint`: `standard` or `sacred` as [Identify](../../impacts-method.md#identify) defines them. Declare the effect and responsible human; apply the [execution preflight](../../binding.md#signals-and-human-gates).
 
 For source mappings needed by this Arbeitsschritt, apply [Source descriptions](datenumgang.md#source-descriptions).

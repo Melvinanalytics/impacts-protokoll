@@ -78,6 +78,20 @@ def _strict_loader(base_loader: type) -> type:
     class StrictLoader(base_loader):
         pass
 
+    def construct_text(loader: StrictLoader, node: ScalarNode) -> str:
+        # YAML escapes can introduce lone surrogates even in a valid UTF-8 file.
+        value = loader.construct_scalar(node)
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise yaml.constructor.ConstructorError(
+                None, None, "YAML string contains a surrogate that cannot be encoded as UTF-8",
+                node.start_mark,
+            ) from error
+        return value
+
+    StrictLoader.add_constructor("tag:yaml.org,2002:str", construct_text)
+
     def construct_unique_mapping(
         loader: StrictLoader, node: MappingNode, deep: bool = False
     ) -> dict[Any, Any]:

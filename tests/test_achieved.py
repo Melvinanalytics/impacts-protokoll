@@ -67,9 +67,9 @@ def test_an_end_no_route_reaches_does_not_resolve(tmp_path):
 
 
 @pytest.mark.parametrize("erreicht", [["end:gibt-es-nicht\n"], ["end:video-veroeffentlicht\n"]])
-def test_a_trailing_newline_the_schema_admits_still_must_resolve(tmp_path, erreicht):
+def test_a_trailing_newline_in_erreicht_is_rejected_by_schema(tmp_path, erreicht):
     root = _hauptprozess(tmp_path / "video", erreicht)
-    assert {i.code for i in validate(root).issues} == {"reference.unresolved"}
+    assert {i.code for i in validate(root).issues} == {"schema.invalid"}
 
 
 @pytest.mark.parametrize("erreicht", [[], ["arbeitsschritt:start"], ["end:video-veroeffentlicht", "end:video-veroeffentlicht"], ["end:"]])
