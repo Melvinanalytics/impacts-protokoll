@@ -1,6 +1,6 @@
 ---
 type: vorgang
-protocol: v0.12.0
+protocol: v0.13.0
 id: vorgang:reader
 hauptprozess_revision: git-tree:@HAUPTPROZESS_REVISION@
 laufpfad:

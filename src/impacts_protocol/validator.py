@@ -34,8 +34,8 @@ SCHEMA_NAMES = (
     "vorgang",
 )
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
-# `$` as in the schema patterns: every reference the schema admits is resolved, none is skipped.
-END_REF = re.compile(r"end:[a-z0-9]+(?:-[a-z0-9]+)*$")
+# `\Z` matches the schema `(?![\s\S])` terminator so trailing newlines never bypass end checks.
+END_REF = re.compile(r"end:[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 GATE_RULE = "; freigabe and a gate route come only from the responsible human's decision"
 GATE_FIX = (
     "; preserve decision evidence; correct serialization only against its evidenced source, "
@@ -495,18 +495,67 @@ def _validate_graph(hauptprozess: Hauptprozess, issues: list[Issue]) -> None:
         _add(issues, "process.no_end", steps[step_id][0], root, f"No reachable end from: {step_id}; declare a route path to an end:<slug>")
 
 
+def _evidence_classes(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, list):
+        return tuple(item for item in value if isinstance(item, str))
+    return ()
+
+
 def _validate_local_workstep(
     path: Path, step: dict[str, Any], root: Path, issues: list[Issue]
 ) -> None:
     routes = step.get("routen")
-    if step.get("gate") == "human" and isinstance(routes, dict) and set(routes) not in ({"freigegeben", "abgelehnt"}, {"entschieden"}):
+    owner = step.get("owner")
+    evidence = step.get("evidence")
+    outputs = step.get("ausgaben")
+    context_file = path / "CONTEXT.md"
+
+    if isinstance(evidence, dict) and isinstance(outputs, list):
+        for key in evidence:
+            if key not in outputs:
+                _add(
+                    issues,
+                    "process.gate",
+                    context_file,
+                    root,
+                    f"evidence key {key!r} must refer to a declared ausgaben path",
+                )
+
+    has_authority_evidence = isinstance(evidence, dict) and any(
+        "Authority-bound" in _evidence_classes(val) for val in evidence.values()
+    )
+    if has_authority_evidence and step.get("gate") != "human":
         _add(
             issues,
             "process.gate",
-            path / "CONTEXT.md",
+            context_file,
             root,
-            f"Human gate has route keys {sorted(routes)!r}; use freigegeben and abgelehnt routes, or one entschieden route",
+            "gate: human required by Authority-bound evidence",
         )
+
+    if step.get("gate") == "human":
+        if isinstance(owner, str) and not re.fullmatch(
+            r"human(?::[^\s:\x00-\x1f\x7f\u0085\u2028\u2029][^\x00-\x1f\x7f\u0085\u2028\u2029]*)?",
+            owner.strip(),
+            re.I,
+        ):
+            _add(
+                issues,
+                "process.gate",
+                context_file,
+                root,
+                f"gate: human requires a human owner; found {owner!r}",
+            )
+        if isinstance(routes, dict) and set(routes) not in ({"freigegeben", "abgelehnt"}, {"entschieden"}):
+            _add(
+                issues,
+                "process.gate",
+                context_file,
+                root,
+                f"Human gate has route keys {sorted(routes)!r}; use freigegeben and abgelehnt routes, or one entschieden route",
+            )
 
 
 def _definition_id_message(label: str, identifier: str, slug: str) -> str:

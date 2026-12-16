@@ -218,7 +218,7 @@ def test_navigation_consumer_audit_detects_throughput_risks_and_stays_clean_on_m
     bloated = {
         "AGENTS.md": b"Read [map](CONTEXT.md).\n",
         "CONTEXT.md": (
-            b"---\ntype: workspace\nprotocol: v0.12.0\n---\n"
+            b"---\ntype: workspace\nprotocol: v0.13.0\n---\n"
             b"Form: delivery/ Pipeline per unit\n"
             b"Form: grundlagen/ Knowledge Bundle per topic\n"
             b"Form: analyse/ Context Map per study\n"

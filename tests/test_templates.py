@@ -67,7 +67,9 @@ def test_template_frontmatter_names_every_schema_property(kind):
     metadata, _ = load_frontmatter_and_body(TEMPLATES / f"{kind}.md")
     schema = json.loads((SCHEMAS / f"{kind}.schema.json").read_text(encoding="utf-8"))
 
-    assert set(metadata) == set(schema["properties"]) - ({"vorgaenger"} if kind == "vorgang" else set())
+    optional = {"vorgang": {"vorgaenger"}, "arbeitsschritt": {"owner", "evidence"}}.get(kind, set())
+    assert optional.isdisjoint(schema["required"])
+    assert set(metadata) == set(schema["properties"]) - optional
 
 
 def test_tree_rules_have_one_home_and_layout_kind_is_retired():
@@ -250,6 +252,9 @@ def test_cli_provenance_template_prints_exact_localized_bytes(language, heading)
     assert exit_code == 0
     actual = output.getvalue().encode("utf-8")
     expected = (TEMPLATES / ("de/" if language == "de" else "") / "herkunft.md").read_bytes()
+    if language == "de":
+        source, blank, expected = expected.split(b"\n", 2)
+        assert source.startswith(b"<!-- Translation source: ") and not blank
     assert heading.encode("utf-8") in actual
     assert actual == expected
     assert actual == template_text("herkunft", language=language).encode("utf-8")
@@ -415,6 +420,9 @@ def test_cli_level_template_prints_exact_localized_bytes(language, heading, over
     with redirect_stdout(output):
         assert main(["template", "ebene", "--language", language]) == 0
     expected = (TEMPLATES / ("de/" if language == "de" else "") / "ebene.md").read_text(encoding="utf-8")
+    if language == "de":
+        source, blank, expected = expected.split("\n", 2)
+        assert source.startswith("<!-- Translation source: ") and not blank
     assert output.getvalue() == expected == template_text("ebene", language=language)
     assert heading in expected and overview in expected
 

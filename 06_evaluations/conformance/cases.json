@@ -665,7 +665,7 @@
         "not_judged": [
           {
             "path": "vorgaenge/approval-001/CONTEXT.md",
-            "protocol": "v0.13.0"
+            "protocol": "v0.14.0"
           }
         ]
       }
@@ -1711,6 +1711,74 @@
       "expected_issue_messages": [
         "Context Map analyse/"
       ]
+    },
+    {
+      "id": "application-authority-evidence-without-gate",
+      "command": "validate",
+      "fixture": "fixtures/cases/application-authority-evidence-without-gate",
+      "git_binding": false,
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "process.gate"
+        ],
+        "not_judged": []
+      }
+    },
+    {
+      "id": "application-human-gate-non-human-owner",
+      "command": "validate",
+      "fixture": "fixtures/cases/application-human-gate-non-human-owner",
+      "git_binding": false,
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "process.gate"
+        ],
+        "not_judged": []
+      }
+    },
+    {
+      "id": "application-undeclared-evidence-output",
+      "command": "validate",
+      "fixture": "fixtures/cases/application-undeclared-evidence-output",
+      "git_binding": false,
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "process.gate"
+        ],
+        "not_judged": []
+      }
+    },
+    {
+      "id": "application-multiline-route-injection",
+      "command": "validate",
+      "fixture": "fixtures/cases/application-multiline-route-injection",
+      "git_binding": false,
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "schema.invalid"
+        ],
+        "not_judged": []
+      }
+    },
+    {
+      "id": "application-composite-evidence-valid",
+      "command": "validate",
+      "fixture": "fixtures/cases/application-composite-evidence-valid",
+      "git_binding": false,
+      "expected": {
+        "exit_code": 0,
+        "valid": true,
+        "issue_codes": [],
+        "not_judged": []
+      }
     }
   ]
 }
