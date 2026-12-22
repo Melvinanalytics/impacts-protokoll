@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 from pathlib import Path
 import platform
+import posixpath
 import re
 import subprocess
 import sys
+from urllib.parse import unquote
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -26,11 +29,14 @@ NATIVE_FIELDS = {
 SUMMARY = re.compile(
     r"^Conformance summary: applicable=(\d+) passed=(\d+) unsupported=(\d+) failed=(\d+) total=(\d+)$"
 )
-PASS = re.compile(r"^PASS ([A-Za-z0-9_.-]+)(?: \([1-9][0-9]* fresh processes\))?$")
+PASS = re.compile(r"^PASS ([A-Za-z0-9_.-]+)(?: \(([1-9][0-9]*) fresh processes\))?$")
 UNSUPPORTED = re.compile(r"^UNSUPPORTED ([A-Za-z0-9_.-]+): (.+)$")
-NATIVE_UNSUPPORTED_REASONS = (
-    "host is not POSIX; arbitrary filename bytes are unavailable",
-)
+NON_POSIX = "host is not POSIX; arbitrary filename bytes are unavailable"
+PORTABLE_KEYS = ("invalid_utf8_file", "filesystem_probe", "bad_folders", "bad_folder_length", "symlink")
+EXISTS = {str(errno.EEXIST), "17", "File exists"}
+INVALID_ARGUMENT = {str(errno.EINVAL), "22", "Invalid argument"}
+# EILSEQ is 42 on Windows, 84 on Linux and 92 on macOS; release notes validate all three on Linux.
+INVALID_BYTES = INVALID_ARGUMENT | {str(errno.EILSEQ), "42", "84", "92", "Illegal byte sequence", "Invalid byte sequence"}
 
 
 def _corpus(root: Path) -> tuple[bytes, list[dict]]:
@@ -48,27 +54,29 @@ def _corpus(root: Path) -> tuple[bytes, list[dict]]:
 
 
 def _unsupported_reason_allowed(case: dict, reason: str) -> bool:
+    if "symlink" in case and reason == "host cannot create fixture symlinks":
+        return True
     if "invalid_utf8_file" in case:
-        if reason in NATIVE_UNSUPPORTED_REASONS:
-            return True
-        prefix = "filesystem rejects non-UTF-8 filename ("
-        if reason.startswith(prefix) and reason.endswith(")") and reason[len(prefix):-1].strip():
+        details = INVALID_BYTES | {"Operation not permitted; valid sibling writable"}
+        if reason == NON_POSIX or any(reason == f"filesystem rejects non-UTF-8 filename ({d})" for d in details):
             return True
     probe = case.get("filesystem_probe")
     if isinstance(probe, dict):
         kind = probe.get("kind")
         if kind == "case-sensitive":
             capability = "case-sensitive paths"
+            details = EXISTS
         elif kind == "path-component" and type(probe.get("length")) is int and probe["length"] > 0:
             capability = f'{probe["length"]}-byte path components'
+            # ENAMETOOLONG is 36 on Linux, 38 on Windows and 63 on macOS.
+            details = INVALID_ARGUMENT | {str(errno.ENAMETOOLONG), "36", "38", "63", "File name too long", "Filename too long"}
         elif kind == "unicode-distinct":
             capability = "distinct Unicode spellings"
+            details = EXISTS | INVALID_BYTES
         else:
             capability = None
-        if capability is not None:
-            prefix = f"filesystem lacks {capability} capability ("
-            if reason.startswith(prefix) and reason.endswith(")") and reason[len(prefix):-1].strip():
-                return True
+        if capability and any(reason == f"filesystem lacks {capability} capability ({d})" for d in details):
+            return True
     bad_folder_count = len(case.get("bad_folders", []))
     if type(case.get("bad_folder_length")) is int:
         bad_folder_count += 1
@@ -109,9 +117,13 @@ def parse_conformance_output(text: str, root: Path) -> dict:
             raise ValueError(f"conformance output contains unknown case: {case_id}")
         if case_id in outcomes:
             raise ValueError(f"conformance output repeats case: {case_id}")
-        if kind == "unsupported":
-            case = case_by_id[case_id]
-            if not any(key in case for key in ("invalid_utf8_file", "filesystem_probe", "bad_folders", "bad_folder_length")):
+        case = case_by_id[case_id]
+        if passed:
+            repeat = case.get("repeat", 1)
+            if passed.group(2) != (None if repeat == 1 else str(repeat)):
+                raise ValueError(f"incorrect repeat count for {case_id}")
+        else:
+            if not any(key in case for key in PORTABLE_KEYS):
                 raise ValueError(f"case cannot be unsupported on this host: {case_id}")
             if not _unsupported_reason_allowed(case, reason or ""):
                 raise ValueError(f"unsupported reason is outside the portability boundary: {reason!r}")
@@ -204,7 +216,7 @@ def validate_native(
         raise ValueError("native evidence unsupported cases do not match the count")
     eligible = {
         case["id"] for case in cases
-        if any(key in case for key in ("invalid_utf8_file", "filesystem_probe", "bad_folders", "bad_folder_length"))
+        if any(key in case for key in PORTABLE_KEYS)
     }
     seen: set[str] = set()
     for item in unsupported_cases:
@@ -217,9 +229,12 @@ def validate_native(
         if not isinstance(reason, str) or not _unsupported_reason_allowed(case, reason):
             raise ValueError("native evidence has an unsupported portability reason")
         seen.add(case_id)
-    # A report cannot claim a different count or omit the reported unsupported cases.
-    if report["unsupported"] != len(seen):
-        raise ValueError("native evidence unsupported case list is inconsistent")
+    non_posix = {item["id"] for item in unsupported_cases if item["reason"] == NON_POSIX}
+    expected_non_posix = set()
+    if report["runner_os"] == "Windows":
+        expected_non_posix = {case["id"] for case in cases if "invalid_utf8_file" in case}
+    if non_posix != expected_non_posix:
+        raise ValueError("non-POSIX exclusions disagree with runner OS")
 
 
 def capture_native(
@@ -296,17 +311,255 @@ def capture(xml: Path, source: str, run_url: str, attempt: int) -> dict:
         "run_attempt": attempt, "python": platform.python_version(), "command": COMMAND,
         "counts": {key: int(root[0].attrib[key]) for key in ("tests", "failures", "errors", "skipped")},
     }
+    counts = report["counts"]
+    testcases = root[0].findall("testcase")
+    # pytest counts subtests without emitting a testcase for each one.
+    if not 1 <= len(testcases) <= counts["tests"]:
+        raise ValueError("JUnit testcase count disagrees with suite")
+    for child, key in (("failure", "failures"), ("error", "errors"), ("skipped", "skipped")):
+        if sum(len(tc.findall(child)) for tc in testcases) != counts[key]:
+            raise ValueError(f"JUnit {key} disagree with suite")
     validate(report, source, run_url, attempt)
     return report
 
 
-def release_scope(root: Path, tag: str) -> str:
+_FENCE_OPEN = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+_URL_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+
+
+def _rebase_target(raw_target: str, root: Path, repo_url: str, tag: str) -> str:
+    leading = len(raw_target) - len(raw_target.lstrip())
+    prefix = raw_target[:leading]
+    stripped = raw_target[leading:]
+    if not stripped:
+        return raw_target
+    if stripped.startswith("<"):
+        idx = 1
+        while idx < len(stripped):
+            ch = stripped[idx]
+            if ch == "\\" and idx + 1 < len(stripped):
+                idx += 2
+                continue
+            if ch in ("\n", "\r", "<"):
+                return raw_target
+            if ch == ">":
+                break
+            idx += 1
+        else:
+            return raw_target
+        dest = stripped[1:idx]
+        rest = stripped[idx + 1 :]
+    else:
+        idx = 0
+        paren_depth = 0
+        while idx < len(stripped):
+            ch = stripped[idx]
+            if ch == "\\" and idx + 1 < len(stripped):
+                idx += 2
+                continue
+            if ch.isspace() and paren_depth == 0:
+                break
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")" and paren_depth > 0:
+                paren_depth -= 1
+            idx += 1
+        dest = stripped[:idx]
+        rest = stripped[idx:]
+    if not dest or dest.startswith("#") or dest.startswith("/") or _URL_SCHEME.match(dest):
+        return raw_target
+    path_part, sep, fragment = dest.partition("#")
+    if not path_part:
+        return raw_target
+    is_dir_hint = path_part.endswith("/")
+    normalized = posixpath.normpath(path_part)
+    if normalized == ".." or normalized.startswith("../"):
+        return raw_target
+    base = repo_url.rstrip("/")
+    if normalized == ".":
+        rebased = f"{base}/tree/{tag}"
+    else:
+        kind = "tree" if (is_dir_hint or (root / unquote(normalized)).is_dir()) else "blob"
+        url_path = normalized.replace(" ", "%20")
+        rebased = f"{base}/{kind}/{tag}/{url_path}"
+    if sep:
+        rebased += "#" + fragment
+    return prefix + rebased + rest
+
+
+def _rebase_prose(text: str, root: Path, repo_url: str, tag: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            out.append(text[i : i + 2])
+            i += 2
+            continue
+        if ch == "`":
+            j = i
+            while j < n and text[j] == "`":
+                j += 1
+            ticks = j - i
+            k = j
+            close_end = -1
+            while k < n:
+                if text[k] == "`":
+                    end = k
+                    while end < n and text[end] == "`":
+                        end += 1
+                    if end - k == ticks:
+                        close_end = end
+                        break
+                    k = end
+                else:
+                    k += 1
+            if close_end != -1:
+                out.append(text[i:close_end])
+                i = close_end
+            else:
+                out.append(text[i:j])
+                i = j
+            continue
+        if ch == "!" and i + 1 < n and text[i + 1] == "[":
+            out.append("![")
+            i += 2
+            continue
+        if ch == "[":
+            j = i + 1
+            depth = 1
+            while j < n and depth > 0:
+                c = text[j]
+                if c == "\\" and j + 1 < n:
+                    j += 2
+                    continue
+                if c == "`":
+                    t_end = j
+                    while t_end < n and text[t_end] == "`":
+                        t_end += 1
+                    ticks = t_end - j
+                    k = t_end
+                    matched_code = False
+                    while k < n:
+                        if text[k] == "`":
+                            c_end = k
+                            while c_end < n and text[c_end] == "`":
+                                c_end += 1
+                            if c_end - k == ticks:
+                                j = c_end
+                                matched_code = True
+                                break
+                            k = c_end
+                        else:
+                            k += 1
+                    if not matched_code:
+                        j = t_end
+                    continue
+                if c == "[":
+                    depth += 1
+                elif c == "]":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            if depth == 0 and j + 1 < n and text[j + 1] == "(":
+                k = j + 2
+                p_depth = 1
+                in_angle = False
+                quote: str | None = None
+                while k < n and p_depth > 0:
+                    c = text[k]
+                    if c == "\\" and k + 1 < n:
+                        k += 2
+                        continue
+                    if quote is not None:
+                        if c == quote:
+                            quote = None
+                    elif in_angle:
+                        if c == ">":
+                            in_angle = False
+                        elif c in ("\n", "\r"):
+                            break
+                    else:
+                        if c == "<" and not text[j + 2 : k].strip():
+                            in_angle = True
+                        elif (
+                            c in ('"', "'")
+                            and k > j + 2
+                            and text[k - 1].isspace()
+                            and text[j + 2 : k].strip()
+                        ):
+                            quote = c
+                        elif c == "(":
+                            p_depth += 1
+                        elif c == ")":
+                            p_depth -= 1
+                            if p_depth == 0:
+                                break
+                    k += 1
+                if p_depth == 0:
+                    inner = text[j + 2 : k]
+                    rebased = _rebase_target(inner, root, repo_url, tag)
+                    out.append(text[i : j + 2] + rebased + ")")
+                    i = k + 1
+                    continue
+            out.append("[")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def rebase_markdown_links(text: str, root: Path, repo_url: str, tag: str) -> str:
+    """Rewrite repo-relative Markdown links to tagged GitHub blob/tree URLs outside code."""
+    out: list[str] = []
+    prose_buf: list[str] = []
+    fence_char: str | None = None
+    fence_len = 0
+
+    def flush_prose() -> None:
+        if prose_buf:
+            out.append(_rebase_prose("".join(prose_buf), root, repo_url, tag))
+            prose_buf.clear()
+
+    for line in text.splitlines(keepends=True):
+        stripped_nl = line.rstrip("\r\n")
+        if fence_char is not None:
+            out.append(line)
+            close_pat = re.fullmatch(
+                r" {0,3}" + re.escape(fence_char) + r"{" + str(fence_len) + r",}[ \t]*",
+                stripped_nl,
+            )
+            if close_pat:
+                fence_char = None
+                fence_len = 0
+            continue
+        match = _FENCE_OPEN.match(stripped_nl)
+        if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+            flush_prose()
+            fence_char = match.group(1)[0]
+            fence_len = len(match.group(1))
+            out.append(line)
+        else:
+            prose_buf.append(line)
+    flush_prose()
+    return "".join(out)
+
+
+def release_scope(root: Path, tag: str, repo_url: str | None = None) -> str:
     """Read this edition's change description from its committed contribution record."""
     path = root / "CONTRIBUTING.md"
     if not path.is_file():
         return ""
     section = release_section(path.read_text(encoding="utf-8"), tag)
-    return "## Changes in " + tag + "\n\n" + section[1].strip() if section else ""
+    if not section:
+        return ""
+    body = section[1].strip()
+    if repo_url is not None:
+        body = rebase_markdown_links(body, root, repo_url, tag)
+    return "## Changes in " + tag + "\n\n" + body
 
 
 def release_patch(
@@ -330,26 +583,25 @@ def release_patch(
     if len(native_reports) != 2:
         raise ValueError("expected exactly one successful native report for Windows and macOS")
     native_root = root or Path(__file__).resolve().parents[2]
-    build_attempts = set()
+    python_attempts = set()
     for report in python_reports:
-        build_attempt = report.get("run_attempt")
-        validate(report, source, run_url, build_attempt)
-        if build_attempt > attempt:
+        py_attempt = report.get("run_attempt")
+        validate(report, source, run_url, py_attempt)
+        if py_attempt > attempt:
             raise ValueError("test evidence comes from a future workflow attempt")
-        build_attempts.add(build_attempt)
+        python_attempts.add(py_attempt)
     if {report["python"].rsplit(".", 1)[0] for report in python_reports} != {"3.11", "3.14"}:
         raise ValueError("expected exactly one successful report for Python 3.11 and 3.14")
+    if len(python_attempts) != 1:
+        raise ValueError("both Python test reports must come from the same build attempt")
+    build_attempt = next(iter(python_attempts))
     for report in native_reports:
-        build_attempt = report.get("run_attempt")
-        validate_native(report, source, run_url, tag, native_root, expected_attempt=build_attempt)
-        if build_attempt > attempt:
-            raise ValueError("native evidence comes from a future workflow attempt")
-        build_attempts.add(build_attempt)
+        native_attempt = report.get("run_attempt")
+        validate_native(report, source, run_url, tag, native_root, expected_attempt=native_attempt)
+        if native_attempt > build_attempt:
+            raise ValueError("native evidence comes from a later workflow attempt than the build")
     if {report["runner_os"] for report in native_reports} != {"Windows", "macOS"}:
         raise ValueError("expected exactly one successful native report for Windows and macOS")
-    if len(build_attempts) != 1:
-        raise ValueError("all test and native evidence must come from the same build attempt")
-    build_attempt = next(iter(build_attempts))
     rows = []
     for report in sorted(python_reports, key=lambda r: r["python"]):
         c = report["counts"]
@@ -358,8 +610,13 @@ def release_patch(
     for report in sorted(native_reports, key=lambda r: r["runner_os"]):
         unsupported = report["unsupported_cases"]
         detail = "; ".join(f'`{item["id"]}`: {item["reason"]}' for item in unsupported) or "none"
+        runner_label = (
+            f'{report["runner_os"]} (attempt {report["run_attempt"]})'
+            if report["run_attempt"] != build_attempt
+            else report["runner_os"]
+        )
         native_rows.append(
-            f'| {report["runner_os"]} | `{report["os_platform"]}` | '
+            f'| {runner_label} | `{report["os_platform"]}` | '
             f'{report["python_implementation"]} {report["python_version"]} | '
             f'`{report["corpus_sha256"]}` | {report["corpus_count"]} | '
             f'{report["passed"]} | {report["unsupported"]} | {detail} |'
@@ -388,7 +645,8 @@ def release_patch(
         body = body[:body.index(START)] + section + body[body.index(END) + len(END):]
     else:
         body = body.rstrip() + "\n\n" + section + "\n"
-    scope = release_scope(native_root, tag)
+    repo_url = run_url.rsplit("/actions/runs/", 1)[0]
+    scope = release_scope(native_root, tag, repo_url=repo_url)
     if scope:
         first, last = "<!-- impacts-release-scope:start -->", "<!-- impacts-release-scope:end -->"
         block = first + "\n" + scope + "\n" + last

@@ -15,6 +15,8 @@ Choose a home by what someone will change or retrieve. For a new result, [trace 
 
 ### Ordinary Pipeline
 
+Where commercial obligations differ, [separate their triggers and acceptance](zuschnitt.md#commercial-boundary-cut). Parallel customers, orders and teams can share one definition.
+
 Start as soon as the recipient, repeatable result and how to check it are recognizable. A [single job](../../impacts-method.md#document-a-recurring-job) may fit its existing file. Give a process its own folder when people need to find or resume it independently. Mark uncertain premises and their effect on use. A wait, new tool or change of actor alone keeps the same [unit](zuschnitt.md#hauptprozess).
 
 Synthetic example (`hypothesis`). The writer can draft this instruction before the first request arrives. Each case keeps its request and resulting brief together. Add the [workspace header](../../../FIRST-WIN.md) only to request structural validation.

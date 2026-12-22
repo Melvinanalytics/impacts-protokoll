@@ -27,7 +27,7 @@ For Core, follow [tree rules](../binding.md#hauptprozess-tree-rules) for the def
 
 ## Form selection
 
-For new or redesigned work, [trace the result backwards](../impacts-method.md#reverse-engineer-a-product-or-service). Distinguish [commercial responsibilities](references/zuschnitt.md#commercial-boundary-cut) when they matter. Give the brief [work report](references/formwahl.md#work-report-before-proposing-a-tree) when proposing a tree. Use the [smallest fitting home](references/formwahl.md#select-the-form).
+For new or redesigned work, [trace the result backwards](../impacts-method.md#reverse-engineer-a-product-or-service). Check [market dependencies](../impacts-method.md#market-topology) when they change the [commercial cut](references/zuschnitt.md#commercial-boundary-cut). Give the brief [work report](references/formwahl.md#work-report-before-proposing-a-tree) when proposing a tree. Use the [smallest fitting home](references/formwahl.md#select-the-form).
 
 ## Choose a mode
 

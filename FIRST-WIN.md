@@ -60,7 +60,7 @@ Keep first use plain and YAML-free. If a workflow later earns strict structural 
 ```yaml
 ---
 type: workspace
-protocol: v0.13.0
+protocol: v0.13.1
 ---
 ```
 

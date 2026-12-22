@@ -180,25 +180,62 @@ def _load_manifest(path: Path | None = None) -> tuple[dict[str, Any], list[dict[
             raise ConformanceError(f"{case_id}: bad_folder_length must be integer at least 256")
         if bad_folder_length is not None and bad_folders:
             raise ConformanceError(f"{case_id}: choose bad_folders or bad_folder_length")
-        expected_issue_paths = case.get("expected_issue_paths")
-        if expected_issue_paths is not None and (
-            command != "validate"
-            or not isinstance(expected_issue_paths, list)
-            or any(not isinstance(path, str) or not path for path in expected_issue_paths)
-        ):
-            raise ConformanceError(f"{case_id}: expected_issue_paths must be non-empty strings")
-        expected_messages = case.get("expected_issue_messages")
-        if expected_messages is not None and (
-            command != "validate"
-            or not isinstance(expected_messages, list)
-            or any(not isinstance(message, str) or not message for message in expected_messages)
-        ):
-            raise ConformanceError(f"{case_id}: expected_issue_messages must be non-empty strings")
+        _validate_expected(case)
+        for field in ("expected_issue_paths", "expected_issue_messages"):
+            if field in case:
+                values = case[field]
+                if command != "validate" or not _strings(values):
+                    raise ConformanceError(f"{case_id}: {field} must be non-empty strings")
+                if len(values) != len(case["expected"]["issue_codes"]):
+                    raise ConformanceError(f"{case_id}: {field} must align with issue_codes")
         repeat = case.get("repeat", 1)
         if type(repeat) is not int or repeat < 1:
             raise ConformanceError(f"{case_id}: repeat must be positive integer")
-        _validate_expected(case)
     return manifest, cases
+
+
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def _strings(value: Any) -> bool:
+    return isinstance(value, list) and all(_text(item) for item in value)
+
+
+def _checked_plans(plans: Any) -> list[dict[str, Any]]:
+    if not isinstance(plans, list):
+        raise ConformanceError("plans must be a list")
+    checked = []
+    fields = ("id", "source", "owner", "phase", "check")
+    for plan in plans:
+        if not isinstance(plan, dict) or not _text(plan.get("id")) or not _text(plan.get("path")):
+            raise ConformanceError("plans require a non-empty id and path")
+        if not isinstance(plan.get("steps"), list):
+            raise ConformanceError("plans require a list of steps")
+        steps = {}
+        for step in plan["steps"]:
+            if not isinstance(step, dict) or not all(_text(step.get(key)) for key in fields):
+                raise ConformanceError("plans require steps with id, source, owner, phase and check")
+            sid = step["id"]
+            if sid in steps:
+                raise ConformanceError(f"plans contain duplicate step id {sid!r}")
+            if not _strings(step.get("depends_on")):
+                raise ConformanceError(f"plans: invalid depends_on for {sid}")
+            exceptions = step.get("on_exception")
+            if not isinstance(exceptions, dict) or any(
+                not _text(key) or not _text(value) for key, value in exceptions.items()
+            ):
+                raise ConformanceError(f"plans: invalid on_exception for {sid}")
+            entry = {key: step[key] for key in fields}
+            entry.update(depends_on=sorted(step["depends_on"]), on_exception=exceptions)
+            for key in ("outputs", "outcomes"):
+                if key in step:
+                    if not step[key] or not _strings(step[key]):
+                        raise ConformanceError(f"plans: invalid {key} for {sid}")
+                    entry[key] = step[key]
+            steps[sid] = entry
+        checked.append({"id": plan["id"], "path": plan["path"], "steps": steps})
+    return checked
 
 
 def _validate_expected(case: dict[str, Any]) -> None:
@@ -217,6 +254,8 @@ def _validate_expected(case: dict[str, Any]) -> None:
     if case["command"] == "validate":
         if set(expected) - {"external_references_not_verified", "held", "plans"} != {"exit_code", "valid", "issue_codes", "not_judged"}:
             raise ConformanceError(f"{case_id}: malformed validate expectation")
+        if "plans" in expected:
+            _checked_plans(expected["plans"])
         count = expected.get("external_references_not_verified", 0)
         if type(count) is not int or count < 0:
             raise ConformanceError(f"{case_id}: external-store count must be a nonnegative integer")
@@ -296,6 +335,20 @@ def _create_invalid_utf8_file(root: Path, specification: dict[str, Any]) -> None
         if error.errno in {errno.EINVAL, errno.EILSEQ}:
             raise UnsupportedCase(
                 f"filesystem rejects non-UTF-8 filename ({error.strerror or error.errno})"
+            ) from error
+        elif error.errno == errno.EPERM and sys.platform == "darwin":
+            try:
+                fd, probe = tempfile.mkstemp(prefix=b".impacts-utf8-probe-", dir=parent_bytes)
+                try:
+                    os.close(fd)
+                finally:
+                    os.unlink(probe)
+            except OSError as sibling_error:
+                raise ConformanceError(
+                    f"cannot create invalid UTF-8 fixture file: {error}; sibling probe: {sibling_error}"
+                ) from sibling_error
+            raise UnsupportedCase(
+                "filesystem rejects non-UTF-8 filename (Operation not permitted; valid sibling writable)"
             ) from error
         raise ConformanceError(f"cannot create invalid UTF-8 fixture file: {error}") from error
 
@@ -548,6 +601,36 @@ def _parse_report(stdout: bytes) -> dict[str, Any]:
     return report
 
 
+def _check_diagnostics(issues, case):
+    codes = case["expected"]["issue_codes"]
+    paths = case.get("expected_issue_paths", [None] * len(codes))
+    messages = case.get("expected_issue_messages", [None] * len(codes))
+    records = list(zip(codes, paths, messages, strict=True))
+    matched = {}
+
+    def assign(index, seen):
+        # Overlapping substrings can require reassigning an earlier match.
+        code, path, message = records[index]
+        for i, issue in enumerate(issues):
+            if i in seen or issue["code"] != code:
+                continue
+            if path is not None and issue["path"] != path:
+                continue
+            if message is not None and message not in issue["message"]:
+                continue
+            seen.add(i)
+            if i not in matched or assign(matched[i], seen):
+                matched[i] = index
+                return True
+        return False
+
+    if len(issues) != len(records) or not all(assign(i, set()) for i in range(len(records))):
+        raise ConformanceError(
+            f"issue paths differ or codes/messages do not match frozen explanations: "
+            f"expected {records!r}, got {issues!r}"
+        )
+
+
 def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, returncode: int) -> None:
     expected = case["expected"]
     command = case["command"]
@@ -593,21 +676,8 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
         if not isinstance(issue["rule"], str) or not issue["rule"].split("#")[0].endswith(".md") or "#" not in issue["rule"] or not issue["rule"].split("#", 1)[1]:
             raise ConformanceError("issue rule must be a non-empty Markdown anchor")
         issue_codes.append(issue["code"])
-    expected_paths = case.get("expected_issue_paths")
-    if expected_paths is not None:
-        actual_paths = sorted(issue["path"] for issue in issues)
-        if actual_paths != sorted(expected_paths):
-            raise ConformanceError(
-                f"issue paths differ: expected {sorted(expected_paths)}, got {actual_paths}"
-            )
-    expected_messages = case.get("expected_issue_messages")
-    if expected_messages is not None:
-        actual_messages = sorted(issue["message"] for issue in issues)
-        if len(actual_messages) != len(expected_messages) or any(
-            expected not in actual
-            for expected, actual in zip(sorted(expected_messages), actual_messages)
-        ):
-            raise ConformanceError("issue messages do not contain the frozen explanations")
+    if "expected_issue_paths" in case or "expected_issue_messages" in case:
+        _check_diagnostics(issues, case)
     if sorted(issue_codes) != expected["issue_codes"]:
         raise ConformanceError(
             f"issue codes differ: expected {expected['issue_codes']}, got {sorted(issue_codes)}"
@@ -666,45 +736,11 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
             raise ConformanceError("top_level_forms must map folder names to declared form tokens")
         if not report["workspace_judged"] and forms:
             raise ConformanceError("top_level_forms must be empty when workspace_judged is false")
-        plans = report["plans"]
-        if not isinstance(plans, list):
-            raise ConformanceError("plans must be a list")
-        if not report["workspace_judged"] and plans:
+        actual_plans = _checked_plans(report["plans"])
+        if not report["workspace_judged"] and actual_plans:
             raise ConformanceError("plans must be empty when workspace_judged is false")
         if "plans" in expected:
-            actual_plans = [
-                {
-                    "id": plan.get("id"),
-                    "path": plan.get("path"),
-                    "steps": {
-                        step.get("id"): sorted(step.get("depends_on", []))
-                        for step in plan.get("steps", [])
-                        if isinstance(step, dict)
-                    },
-                    **(
-                        {"outputs": {step.get("id"): step.get("outputs") for step in plan.get("steps", []) if isinstance(step, dict) and "outputs" in step}}
-                        if any("outputs" in exp for exp in expected["plans"])
-                        else {}
-                    ),
-                    **(
-                        {"outcomes": {step.get("id"): step.get("outcomes") for step in plan.get("steps", []) if isinstance(step, dict) and "outcomes" in step}}
-                        if any("outcomes" in exp for exp in expected["plans"])
-                        else {}
-                    ),
-                }
-                for plan in plans
-                if isinstance(plan, dict)
-            ]
-            expected_plans = [
-                {
-                    "id": plan["id"],
-                    "path": plan["path"],
-                    "steps": {sid: sorted(deps) for sid, deps in plan["steps"].items()},
-                    **({"outputs": plan["outputs"]} if "outputs" in plan else {}),
-                    **({"outcomes": plan["outcomes"]} if "outcomes" in plan else {}),
-                }
-                for plan in expected["plans"]
-            ]
+            expected_plans = _checked_plans(expected["plans"])
             if actual_plans != expected_plans:
                 raise ConformanceError(f"plans {actual_plans!r}; expected {expected_plans!r}")
         valid = report["valid"]
@@ -747,7 +783,15 @@ def _invoke(candidate: list[str], case: dict[str, Any], root: Path, timeout: flo
     return report
 
 
+def _resolve_candidate(candidate: list[str]) -> list[str]:
+    exe = candidate[0]
+    if ("/" in exe or os.sep in exe) and not Path(exe).is_absolute():
+        return [os.path.abspath(exe), *candidate[1:]]
+    return candidate
+
+
 def run_cases(candidate: list[str], cases: list[dict[str, Any]], manifest: dict[str, Any], timeout: float) -> int:
+    candidate = _resolve_candidate(candidate)
     passed = 0
     applicable = 0
     unsupported = 0

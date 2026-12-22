@@ -15,18 +15,32 @@ RUN = "https://github.com/example/protocol/actions/runs/123"
 TAG = "v0.3.19"
 
 
+def pass_line(case):
+    repeat = case.get("repeat", 1)
+    suffix = f" ({repeat} fresh processes)" if repeat > 1 else ""
+    return f"PASS {case['id']}{suffix}"
+
+
+def transcript(cases, unsupported):
+    lines = []
+    for case in cases:
+        key = case["id"]
+        lines.append(f"UNSUPPORTED {key}: {unsupported[key]}" if key in unsupported else pass_line(case))
+    passed = len(cases) - len(unsupported)
+    lines.append(
+        f"Conformance summary: applicable={passed} passed={passed} "
+        f"unsupported={len(unsupported)} failed=0 total={len(cases)}"
+    )
+    return "\n".join(lines)
+
+
 def reports():
     interpreters = [{"report_version": 1, "source_commit": SOURCE, "run_url": RUN,
                      "run_attempt": 1, "python": version, "command": evidence.COMMAND,
                      "counts": {"tests": 25, "failures": 0, "errors": 0, "skipped": 1}}
                     for version in ("3.11.15", "3.14.6")]
     manifest, cases = evidence._corpus(ROOT)
-    lines = [f"PASS {case['id']}" for case in cases]
-    lines.append(
-        f"Conformance summary: applicable={len(cases)} passed={len(cases)} "
-        f"unsupported=0 failed=0 total={len(cases)}"
-    )
-    parsed = evidence.parse_conformance_output("\n".join(lines), ROOT)
+    windows = {case["id"]: evidence.NON_POSIX for case in cases if "invalid_utf8_file" in case}
     native = [
         {
             "report_version": 1,
@@ -39,21 +53,22 @@ def reports():
             "os_platform": os_platform,
             "python_implementation": "CPython",
             "python_version": "3.12.10",
-            **parsed,
+            **evidence.parse_conformance_output(transcript(cases, windows if runner_os == "Windows" else {}), ROOT),
         }
         for runner_os, os_platform in (
             ("Windows", "Windows-2025ServerDatacenter-10.0.26100-SP0"),
             ("macOS", "macOS-15.0-arm64-arm-64bit"),
         )
     ]
-    assert parsed["corpus_sha256"] == evidence.hashlib.sha256(manifest).hexdigest()
+    assert native[0]["corpus_sha256"] == evidence.hashlib.sha256(manifest).hexdigest()
     return interpreters + native
 
 
 def test_capture_whitelists_aggregate_counts_without_leaking_junit(tmp_path, monkeypatch):
     xml = tmp_path / "report.xml"
     xml.write_text('<testsuites><testsuite tests="25" failures="0" errors="0" skipped="1" '
-                   'hostname="private-host"><testcase name="private-name"/></testsuite></testsuites>')
+                   'hostname="private-host"><testcase name="private-name"><skipped/></testcase>'
+                   + '<testcase/>' * 24 + '</testsuite></testsuites>')
     monkeypatch.setattr(evidence.platform, "python_version", lambda: "3.11.15")
     result = evidence.capture(xml, SOURCE, RUN, 1)
     assert result == reports()[0]
@@ -120,7 +135,7 @@ def test_release_notes_reject_missing_or_duplicate_native_reports():
     {"source_commit": "b" * 40}, {"tag": "v0.3.18"}, {"run_url": RUN + "4"},
     {"run_attempt": 3}, {"runner_os": "Linux"}, {"python_version": "3.11.15"},
     {"corpus_sha256": "b" * 64}, {"corpus_count": 1}, {"passed": 1},
-    {"unsupported": 1}, {"failed": 1}, {"unsupported_cases": [{"id": "fake", "reason": "unsupported"}]},
+    {"unsupported": 0}, {"failed": 1}, {"unsupported_cases": [{"id": "fake", "reason": "unsupported"}]},
 ])
 def test_native_reports_reject_stale_or_inconsistent_evidence(change):
     values = reports()
@@ -131,7 +146,7 @@ def test_native_reports_reject_stale_or_inconsistent_evidence(change):
 
 def test_native_report_rejects_unsupported_case_that_corpus_does_not_mark_portable():
     values = reports()
-    report = values[2]
+    report = values[3]
     report["passed"] -= 1
     report["unsupported"] = 1
     report["unsupported_cases"] = [{"id": "application-valid", "reason": "host is not POSIX; arbitrary filename bytes are unavailable"}]
@@ -142,45 +157,92 @@ def test_native_report_rejects_unsupported_case_that_corpus_does_not_mark_portab
 def test_dynamic_corpus_summary_keeps_unsupported_ids_and_reasons():
     _, cases = evidence._corpus(ROOT)
     eligible = next(case["id"] for case in cases if "invalid_utf8_file" in case)
-    unsupported = f"UNSUPPORTED {eligible}: host is not POSIX; arbitrary filename bytes are unavailable"
-    passed = [case["id"] for case in cases if case["id"] != eligible]
-    text = "\n".join([
-        *(f"PASS {case_id}" for case_id in passed),
-        unsupported,
-        f"Conformance summary: applicable={len(passed)} passed={len(passed)} unsupported=1 failed=0 total={len(cases)}",
-    ])
+    text = transcript(cases, {eligible: evidence.NON_POSIX})
     result = evidence.parse_conformance_output(text, ROOT)
     assert result["corpus_count"] == len(cases)
     assert result["passed"] == len(cases) - 1
     assert result["unsupported_cases"] == [{"id": eligible, "reason": "host is not POSIX; arbitrary filename bytes are unavailable"}]
 
 
-def test_dynamic_filesystem_probe_unsupported_result_is_bound_to_declared_capability():
+@pytest.mark.parametrize("kind,capability,detail", [
+    ("case-sensitive", "case-sensitive paths", "File exists"),
+    ("path-component", "256-byte path components", "Filename too long"),
+    ("unicode-distinct", "distinct Unicode spellings", "Illegal byte sequence"),
+])
+def test_probe_reasons_are_capability_specific(kind, capability, detail):
     _, cases = evidence._corpus(ROOT)
-    case = next(case for case in cases if "filesystem_probe" in case)
-    probe = case["filesystem_probe"]
-    if probe["kind"] == "path-component":
-        capability = f"{probe['length']}-byte path components"
-    else:
-        capability = {
-            "case-sensitive": "case-sensitive paths",
-            "unicode-distinct": "distinct Unicode spellings",
-        }[probe["kind"]]
-    reason = f"filesystem lacks {capability} capability (File exists)"
-    lines = [f"PASS {candidate['id']}" for candidate in cases if candidate["id"] != case["id"]]
-    lines.extend([
-        f"UNSUPPORTED {case['id']}: {reason}",
-        f"Conformance summary: applicable={len(cases) - 1} passed={len(cases) - 1} "
-        f"unsupported=1 failed=0 total={len(cases)}",
-    ])
-    result = evidence.parse_conformance_output("\n".join(lines), ROOT)
+    case = next(c for c in cases if c.get("filesystem_probe", {}).get("kind") == kind)
+    prefix = f"filesystem lacks {capability} capability"
+    reason = f"{prefix} ({detail})"
+    result = evidence.parse_conformance_output(transcript(cases, {case["id"]: reason}), ROOT)
     assert result["unsupported_cases"] == [{"id": case["id"], "reason": reason}]
+    assert not evidence._unsupported_reason_allowed(case, f"{prefix} (Permission denied)")
+
+
+@pytest.mark.parametrize("detail", ["No space left on device", "Permission denied", "Operation not permitted"])
+def test_invalid_bytes_cannot_mask_host_errors(detail):
+    _, cases = evidence._corpus(ROOT)
+    key = next(c["id"] for c in cases if "invalid_utf8_file" in c)
+    text = transcript(cases, {key: f"filesystem rejects non-UTF-8 filename ({detail})"})
+    with pytest.raises(ValueError, match="portability boundary"):
+        evidence.parse_conformance_output(text, ROOT)
+
+
+def test_macos_accepts_verified_sibling_and_symlink_exclusions():
+    _, cases = evidence._corpus(ROOT)
+    key = next(c["id"] for c in cases if "invalid_utf8_file" in c)
+    text = transcript(cases, {
+        key: "filesystem rejects non-UTF-8 filename (Operation not permitted; valid sibling writable)",
+        "w6-symlink": "host cannot create fixture symlinks",
+    })
+    report = reports()[3]
+    report.update(evidence.parse_conformance_output(text, ROOT))
+    evidence.validate_native(report, SOURCE, RUN, TAG, ROOT)
+
+
+@pytest.mark.parametrize("index", [2, 3])
+def test_non_posix_exclusions_must_match_runner(index):
+    windows, macos = reports()[2:]
+    report = windows if index == 2 else macos
+    other = macos if index == 2 else windows
+    report.update({key: other[key] for key in ("passed", "unsupported", "unsupported_cases")})
+    with pytest.raises(ValueError, match="non-POSIX"):
+        evidence.validate_native(report, SOURCE, RUN, TAG, ROOT)
+
+
+@pytest.mark.parametrize("suffix", ["", " (3 fresh processes)"])
+def test_repeated_pass_requires_exact_count(suffix):
+    _, cases = evidence._corpus(ROOT)
+    text = transcript(cases, {}).replace("PASS run-waiting (2 fresh processes)", "PASS run-waiting" + suffix)
+    with pytest.raises(ValueError, match="repeat count"):
+        evidence.parse_conformance_output(text, ROOT)
+
+
+@pytest.mark.parametrize("children", [
+    "", "<testcase/>" * 2, "<testcase><failure/></testcase>",
+    "<testcase><error/></testcase>", "<testcase><skipped/></testcase>",
+])
+def test_capture_rejects_contradictory_children(tmp_path, monkeypatch, children):
+    monkeypatch.setattr(evidence.platform, "python_version", lambda: "3.11.15")
+    xml = tmp_path / "report.xml"
+    xml.write_text('<testsuites><testsuite tests="1" failures="0" errors="0" skipped="0">'
+                   + children + '</testsuite></testsuites>')
+    with pytest.raises(ValueError, match="JUnit"):
+        evidence.capture(xml, SOURCE, RUN, 1)
+
+
+def test_capture_counts_subtests_without_extra_testcases(tmp_path, monkeypatch):
+    monkeypatch.setattr(evidence.platform, "python_version", lambda: "3.11.15")
+    xml = tmp_path / "report.xml"
+    xml.write_text('<testsuites><testsuite tests="5" failures="0" errors="0" skipped="0">'
+                   + '<testcase/>' * 3 + '</testsuite></testsuites>')
+    assert evidence.capture(xml, SOURCE, RUN, 1)["counts"]["tests"] == 5
 
 
 @pytest.mark.parametrize("mutate", ["missing", "duplicate", "unknown", "failed-summary", "bad-reason"])
 def test_native_output_rejects_missing_duplicate_or_inconsistent_case_results(mutate):
     _, cases = evidence._corpus(ROOT)
-    lines = [f"PASS {case['id']}" for case in cases]
+    lines = [pass_line(case) for case in cases]
     passed_count = len(cases)
     unsupported_count = 0
     if mutate == "missing":
@@ -222,6 +284,27 @@ def test_notes_reject_a_draft_attached_to_a_different_tag():
         )
 
 
+def test_native_reports_allow_earlier_attempt_on_same_run_but_reject_future_attempt():
+    values = reports()
+    # Python 3.11 and 3.14 ran on build attempt 2; Windows/macOS native succeeded on attempt 1.
+    values[0]["run_attempt"] = 2
+    values[1]["run_attempt"] = 2
+    patch = evidence.release_patch(
+        {"tag_name": TAG, "draft": True, "body": "## Notes\n"},
+        values, SOURCE, RUN, 2, TAG, ROOT,
+    )
+    assert "build attempt 2" in patch["body"]
+    assert "| Windows (attempt 1) |" in patch["body"]
+    assert "| macOS (attempt 1) |" in patch["body"]
+
+    # Native attempt newer than build attempt must fail closed.
+    values[2]["run_attempt"] = 3
+    with pytest.raises(ValueError, match="later workflow attempt"):
+        evidence.release_patch(
+            {"tag_name": TAG, "draft": True}, values, SOURCE, RUN, 3, TAG, ROOT,
+        )
+
+
 def test_current_release_scope_is_included_in_actual_workflow_body_and_retry():
     tag = "v0.4.0"
     values = reports()
@@ -230,10 +313,52 @@ def test_current_release_scope_is_included_in_actual_workflow_body_and_retry():
             report["tag"] = tag
     patch = evidence.release_patch({"tag_name": tag, "draft": True, "body": "Generated changes."},
                                    values, SOURCE, RUN, 2, tag, ROOT)
-    assert "](README.md#breaking-changes-from-v03)" in patch["body"]
+    assert "](https://github.com/example/protocol/blob/v0.4.0/README.md#breaking-changes-from-v03)" in patch["body"]
+    assert "](README.md#" not in patch["body"]
     assert "not judged" in patch["body"]
     assert "Astra" not in patch["body"] and "All 24" not in patch["body"]
     assert evidence.release_patch({"draft": True, **patch}, values, SOURCE, RUN, 2, tag, ROOT) == patch
+
+
+def test_v0131_release_body_rebases_all_repo_relative_links_and_preserves_code(tmp_path):
+    tag = "v0.13.1"
+    values = reports()
+    for report in values:
+        if "tag" in report:
+            report["tag"] = tag
+    patch = evidence.release_patch(
+        {"tag_name": tag, "draft": True, "body": "Generated changes."},
+        values, SOURCE, RUN, 1, tag, ROOT,
+    )
+    body = patch["body"]
+    scope_start = "<!-- impacts-release-scope:start -->"
+    scope_end = "<!-- impacts-release-scope:end -->"
+    scope = body[body.index(scope_start) + len(scope_start) : body.index(scope_end)]
+    import re
+    targets = re.findall(r"\[[^\]]+\]\(([^)]+)\)", scope)
+    assert len(targets) == 15
+    assert all(t.startswith("https://github.com/example/protocol/blob/v0.13.1/") for t in targets)
+
+    # Synthetic check for directory links, titles, external/fragment links, inline code, and fenced code.
+    (tmp_path / "dir").mkdir()
+    sample = (
+        "See [File](sub/../a.md#sec \"Title\"), [Dir](dir), [DirSlash](dir/), "
+        "[`CodeLabel`](a.md#x), [Web](https://example.invalid/x), [Mail](mailto:a@b.invalid), "
+        "[Local](#here), `[Inline](a.md)`.\n\n"
+        "```markdown\n[Fenced](a.md)\n```\n"
+        "~~~\n[Tilde](a.md)\n~~~\n"
+    )
+    rebased = evidence.rebase_markdown_links(sample, tmp_path, "https://github.com/o/r", "v1.2.3")
+    assert '[File](https://github.com/o/r/blob/v1.2.3/a.md#sec "Title")' in rebased
+    assert "[Dir](https://github.com/o/r/tree/v1.2.3/dir)" in rebased
+    assert "[DirSlash](https://github.com/o/r/tree/v1.2.3/dir)" in rebased
+    assert "[`CodeLabel`](https://github.com/o/r/blob/v1.2.3/a.md#x)" in rebased
+    assert "[Web](https://example.invalid/x)" in rebased
+    assert "[Mail](mailto:a@b.invalid)" in rebased
+    assert "[Local](#here)" in rebased
+    assert "`[Inline](a.md)`" in rebased
+    assert "[Fenced](a.md)" in rebased
+    assert "[Tilde](a.md)" in rebased
 
 
 def test_ambiguous_release_scope_markers_block_workflow_body():

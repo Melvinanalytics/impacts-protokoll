@@ -1,6 +1,6 @@
-"""Counterfactual decision-sensitivity controls for receiver-side verification.
+"""Test-local synthetic counterfactual probes, not shipped in Core/CLI.
 
-Synthetic fixtures only. Exercises exact-byte source pinning, independent
+These probes provide no evidence of live enforcement. Exercises exact-byte source pinning, independent
 receiver-side recomputation directly from pinned source bytes, literal oracle
 vectors, and scoped authority receipts across 16+ controls.
 """
@@ -8,6 +8,8 @@ vectors, and scoped authority receipts across 16+ controls.
 from __future__ import annotations
 
 from hashlib import sha256
+import re
+
 import pytest
 
 
@@ -32,14 +34,21 @@ def _digest(data: bytes) -> str:
 
 
 def _derive(source: bytes, subject: bytes) -> dict[str, object]:
-    rows = [line.split() for line in source.decode("utf-8").splitlines()[1:]]
-    assert len({key for key, _ in rows}) == len(rows)
+    lines = source.decode("utf-8").splitlines()
+    if not lines or lines[0] != "file misses":
+        raise ValueError("invalid header")
+    rows = {}
+    for line in lines[1:]:
+        key, raw_val = line.split()
+        if key in rows or not re.fullmatch(r"[0-9]+", raw_val):
+            raise ValueError("duplicate file or invalid miss count")
+        rows[key] = int(raw_val)
     cards = set(subject.decode("utf-8").split("Protocol cards in this test: ")[1].strip().split(", "))
-    hits = {key for key, val in rows if int(val) > 0}
+    hits = {key for key, val in rows.items() if val > 0}
     return {
         "deletions": len(rows),
         "harmful": len(hits),
-        "misses": sum(int(val) for _, val in rows),
+        "misses": sum(rows.values()),
         "harmful_cards": len(cards & hits),
         "revision": "native",
         "accurate": len(hits) == 3 and not (cards & hits),
@@ -181,3 +190,18 @@ def test_shape_mismatch_is_rejected_before_fact_or_authority():
     assert _check_boundary(extra, **opts) == "shape"
     missing = {k: v for k, v in no.items() if k != "misses"}
     assert _check_boundary(missing, **opts) == "shape"
+
+
+@pytest.mark.parametrize("replacement", [
+    b"author.md -99", b"author.md 1_000", b"author.md +1", b"author.md 1.0",
+    b"author.md 0\nauthor.md 0", b"author.md", b"author.md 0 extra",
+])
+def test_derive_rejects_invalid_rows(replacement):
+    with pytest.raises(ValueError):
+        _derive(SYNTHETIC_SOURCE.replace(b"author.md 0", replacement), SYNTHETIC_SUBJECT)
+
+
+@pytest.mark.parametrize("source", [b"", SYNTHETIC_SOURCE.replace(b"file misses", b"file hits")])
+def test_derive_requires_exact_header(source):
+    with pytest.raises(ValueError):
+        _derive(source, SYNTHETIC_SUBJECT)

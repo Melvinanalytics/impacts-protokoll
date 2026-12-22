@@ -1,4 +1,4 @@
-<!-- Translation source: 02_protocol/impacts-architect/templates/bridge.md; sha256: cc0e060ff0893daffd8a9080b5d617e4db2d38e1fcd93c6d2ca78853086e8cce -->
+<!-- Translation source: 02_protocol/impacts-architect/templates/bridge.md; sha256: fe77b228e5d61e4884626fcb7768bb680384728df42b8963d55ca1dcdf5d66ad -->
 
 # Realitäts- und Leistungsstücklisten-Brücke: <Ergebnis>
 
@@ -10,7 +10,7 @@ Zu jeder Aussage Quelle und Evidenzstand festhalten (`verified`, `reported`, `hy
 
 - Wer schuldet wem was, ab welchem Ereignis und mit welchen möglichen Enden?
 - Was prüft der Empfänger und was muss geschützt bleiben?
-- Welche Teile einer kommerziellen Leistung betreffen Angebot, Nachfrage, Lieferung oder Beschaffung?
+- Wer ist bei einem Geschäft auf wen angewiesen? Was prüft der Kunde? Woran erkennt der Kunde die Erfüllung, wenn ein Auftrag zustande kommt? Falls eine individuelle Offerte nötig ist, welche Entscheidung ermöglicht sie?
 
 ## 2. Leistungsstückliste
 

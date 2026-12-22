@@ -17,4 +17,4 @@ Freeze answers and actually loaded source paths before an independent grader ope
 
 ## External follow-up
 
-[Follow-up gates A to D](FOLLOW-UP.md) own unaccompanied first use, delayed continuation, bounded review and matched business comparison. The listening screen uses the same [shared gate contract](FOLLOW-UP.md#shared-gate-contract) with its own panel and blinding procedure. Each external gate remains `open` until its own completion check is satisfied; one case or gate supplies no result for another.
+[Follow-up gates A to D](FOLLOW-UP.md) own unaccompanied first use, delayed continuation, bounded review and matched business comparison (with [score_paired.py](score_paired.py) scoring only the decision/fact slice of Gate D1 on frozen proposal digests). The listening screen uses the same [shared gate contract](FOLLOW-UP.md#shared-gate-contract) with its own panel and blinding procedure. Each external gate remains `open` until its own completion check is satisfied; one case or gate supplies no result for another.

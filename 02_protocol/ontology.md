@@ -55,7 +55,7 @@ These meanings remain stable across domains and languages. The existing [five sc
 
 ### Outcome and carrier
 
-Three receiver invariants govern every boundary regardless of executor or model capability: **carrier is not outcome** (the file is never the type; split at the irreversibility or authority seam), **citation is not proof** (a revision label or output digest never proves derived figures came from those bytes; the receiver recomputes from pinned source bytes), and **route is not permission** (a route key, terminal name or passing check never grants authority).
+Three receiver invariants govern every boundary regardless of executor or model capability: **carrier is not outcome** (the file is never the type; split at the irreversibility or authority seam), **citation is not proof** (a revision label or output digest never proves derived figures came from those bytes; recompute from pinned source bytes when claiming derivation correctness under a rule, while reading authoritative stored state directly from its system of record under [claim-scoped verification](binding.md#visible-output-and-handoff)), and **route is not permission** (a route key, terminal name or passing check never grants authority).
 
 Classify the change the recipient relies on, independently of its file format. These distinctions guide [reverse-engineering from the receiving decision](impacts-method.md#reverse-engineer-a-product-or-service) and introduce no new Core object types.
 
@@ -102,6 +102,19 @@ Capture is complete when the needed meanings resolve and each case has either a 
 3. **Check the intended use.** The question, applicable definitions and declared output contract fix the required points and conditions before drafting; the writer cannot narrow that scope to fit its answer. For each condition, retain its source passage and matching passage in the checked answer revision, or a specific gap, next action and use restriction, in the existing check output. Check each stated claim against its source as well. A matching topic, citation or number does not cover a changed predicate, identity, time or scope. Correct omissions and unsupported claims, then recheck affected conditions before returning the answer. Cite the actual source/section. Execute the applicable [Enforcement and completion](#enforcement-and-completion) checks; a written check instruction is not evidence of execution.
 
 An ordinary use does not refill the model or redesign its tests. Missing or conflicting meaning follows [Reviewed correction](impacts-method.md#reviewed-correction) at the existing home. Bound definitions and inputs remain unchanged; new evidence becomes declared output and, when needed, input to a subsequent attempt.
+
+## Commercial relationships
+
+Use these distinctions when analyzing a [market](impacts-method.md#market-relationships). They describe relationships within an offering and period. Department names, filenames and input arrows do not determine them.
+
+| Concept | What to distinguish |
+|---|---|
+| Demand | The customer relationship from need through acquisition, decision, fulfillment experience and possible renewal. A request between colleagues is a dependency. |
+| Supply | The provider’s ability and work to produce and fulfill the promise. Procurement is one possible contribution. In a marketplace, identify separately what external participants supply and what the intermediary itself owes. |
+| Offering and offer | The reusable promise and terms differ from a proposal to a particular recipient. Issuing that proposal, winning the order and fulfilling it have distinct evidence. |
+| Fulfillment and effect | The flows meet when the provider fulfills a specific obligation. Acceptance, use and subsequent change are separately observable. |
+
+One payer may fund several recipients. Record which subject, revision and event join the relevant cases. A [repeatable unit](impacts-architect/references/zuschnitt.md#hauptprozess) can contribute to either flow or both.
 
 ## Domain definition pattern
 

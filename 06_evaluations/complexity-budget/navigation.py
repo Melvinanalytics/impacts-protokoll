@@ -132,7 +132,7 @@ def _measure(files, entry):
 
 def _snapshot_files(root, revision):
     def git(*args):
-        return subprocess.check_output(["git", "-C", str(root), *args])
+        return subprocess.check_output(["git", "-C", str(root), *args], stderr=subprocess.PIPE)
 
     commit = git("rev-parse", "--verify", "--end-of-options", revision + "^{commit}").decode().strip()
     names = {}
@@ -368,20 +368,29 @@ if __name__ == "__main__":
     for flag, minimum in (("max-hops", 0), ("max-linked-bytes", 1), ("min-bundle-fan-in", 0), ("max-file-bytes", 1)):
         if getattr(args, flag.replace("-", "_")) < minimum:
             parser.error(f"--{flag} must be >= {minimum}")
-    if args.consumer:
-        reports = [
-            consumer_snapshot(
-                args.workspace,
-                ref,
-                args.entry,
-                max_hops=args.max_hops,
-                max_linked_bytes=args.max_linked_bytes,
-                min_bundle_fan_in=args.min_bundle_fan_in,
-                max_file_bytes=args.max_file_bytes,
-            )
-            for ref in args.revisions
-        ]
-    else:
-        entry = args.entry or ROUTER
-        reports = [snapshot(args.workspace, ref, entry) for ref in args.revisions]
+    try:
+        if args.consumer:
+            reports = [
+                consumer_snapshot(
+                    args.workspace,
+                    ref,
+                    args.entry,
+                    max_hops=args.max_hops,
+                    max_linked_bytes=args.max_linked_bytes,
+                    min_bundle_fan_in=args.min_bundle_fan_in,
+                    max_file_bytes=args.max_file_bytes,
+                )
+                for ref in args.revisions
+            ]
+        else:
+            entry = args.entry or ROUTER
+            reports = [snapshot(args.workspace, ref, entry) for ref in args.revisions]
+    except subprocess.CalledProcessError as error:
+        detail = (error.stderr or error.output or b"").decode("utf-8", errors="replace").strip()
+        raise SystemExit(
+            f"navigation: {args.workspace!r} requires a readable Git repository and revision"
+            + (f" ({detail})" if detail else "")
+        ) from error
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"navigation: {error}") from error
     print(json.dumps(reports, ensure_ascii=False, indent=2, allow_nan=False))

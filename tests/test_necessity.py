@@ -114,7 +114,7 @@ def unreferenced_files(files: dict[str, bytes], tree_readers: dict[str, str] | N
                 if candidate in files:
                     hits.add(candidate)
             matches = tails.get(token.lstrip("./"), set())
-            if "/" in token.lstrip("./") or len(matches) == 1:
+            if len(matches) == 1:
                 hits.update(matches)
         if source.endswith(".py"):
             for suffix in _module_paths(text):
@@ -242,6 +242,12 @@ def files():
 def test_p2_duplicate_blobs_do_not_rise(files):
     allowlist = set(json.loads(CEILINGS.read_text(encoding="utf-8"))["duplicate_allowlist"])
     _ratchet("duplicate_blobs", duplicate_blobs(files, allowlist))
+
+
+def test_p5_ambiguous_suffix_leaves_both_orphans_visible():
+    paths = ["02_protocol/a/part/foo.md", "02_protocol/b/part/foo.md"]
+    files = {"README.md": b"part/foo.md", paths[0]: b"a", paths[1]: b"b"}
+    assert unreferenced_files(files) == paths
 
 
 def test_p5_files_without_reader_do_not_rise(files):

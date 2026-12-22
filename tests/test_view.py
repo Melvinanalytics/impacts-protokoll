@@ -1424,7 +1424,7 @@ def test_plan_card_renders_optional_outputs_and_outcomes_as_text(tmp_path):
     assert "step.outputs" in card and "step.outcomes" in card
     sheet = text_content(render_page(tmp_path, html)["sheet"])
     assert f"Outputs · {output}, Reasons" in sheet
-    assert "Outcomes · accept, needs-review" in sheet
+    assert "Decision exits · accept, needs-review" in sheet
 
 
 def test_word_tables_have_identical_keys():
@@ -1688,6 +1688,26 @@ def test_ist_without_analysis_renders_source_sections_verbatim(tmp_path):
     assert "Einreichung" in text_content(sheet) and "Akte." in text_content(sheet)
     assert "Team" in text_content(sheet)
     assert not any(e["attrs"].get("class") == "t nt" for e in elements(sheet))
+
+
+@pytest.mark.parametrize("contact, expected", [
+    ("standard", "human (standard)"),
+    ("sacred", "protected customer contact"),
+    (None, None),
+])
+def test_contact_in_step_header_does_not_imply_a_gate(tmp_path, contact, expected):
+    root = write_hauptprozess(tmp_path / "video")
+    path = root / "produktion" / "start" / "CONTEXT.md"
+    if contact:
+        path.write_text(path.read_text().replace("routen:", f"customer_touchpoint: {contact}\nrouten:"))
+    model = {**selection.hauptprozess_page(root), "language": "en"}
+    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    header = text_content(next(e for e in elements(sheet) if e["tagName"] == "HEADER"))
+    if expected:
+        assert "Customer contact" in header and expected in header
+    else:
+        assert "Customer contact" not in header
+    assert "Human decides" not in text_content(sheet)
 
 
 def test_owner_is_shown_only_from_an_explicit_source_label(tmp_path):

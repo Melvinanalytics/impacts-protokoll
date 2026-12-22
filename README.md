@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="#version-and-entry-points"><img alt="Edition v0.13.0 Open Beta" src="https://img.shields.io/badge/Edition-v0.13.0_Open_Beta-141413?style=flat-square"></a>
+  <a href="#version-and-entry-points"><img alt="Edition v0.13.1 Open Beta" src="https://img.shields.io/badge/Edition-v0.13.1_Open_Beta-141413?style=flat-square"></a>
   <a href="LICENSE"><img alt="Apache-2.0 License" src="https://img.shields.io/badge/License-Apache--2.0-1e6628?style=flat-square"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-263a96?style=flat-square">
   <img alt="Plain Files + Optional Git" src="https://img.shields.io/badge/Runtime-Plain_Files_%2B_Optional_Git-7a5b10?style=flat-square">
@@ -16,7 +16,9 @@
 
 <p align="center">
   <strong>IMPACTS makes the work of an organization understandable to humans, usable by AI, and verifiable by whoever depends on the result.</strong><br>
-  <em>Freedom in execution. Precision at the boundaries. — Structure follows the work. Verification follows the consequences.</em><br>
+  <em>Freedom in execution. Precision at the boundaries.</em><br>
+  <em>Structure follows the work. Verification follows the consequences. Improvement follows the outcome.</em><br>
+  <em>Understand the market. Design backwards from the outcome. Make purpose hard to vary. Keep execution flexible. Verify what matters. Scale what works.</em> (<a href="02_protocol/impacts-method.md#demand-and-supply">Demand &amp; Supply</a>)<br>
   <a href="FIRST-WIN.md">Try in 60 seconds (no install)</a> ·
   <a href="#why-impacts">Why IMPACTS</a> ·
   <a href="#progressive-architecture-plain-files-first-optional-core">Three dimensions</a> ·
@@ -42,7 +44,7 @@ Most AI tooling treats every task the same: either an unstructured chat or a rig
 IMPACTS keeps **structure**, **design** and **verification** independent in plain Git files, governed by three receiver invariants ([Outcome and carrier](02_protocol/ontology.md#outcome-and-carrier)):
 
 - **Carrier is not outcome.** The file format is never the type; split work where accepting one result would otherwise authorize a different act.
-- **Citation is not proof.** A valid revision label or hash never proves derived figures came from those bytes; the receiver recomputes deterministic quantities from pinned source bytes.
+- **Citation is not proof.** A valid revision label or hash never proves derived figures came from those bytes; the receiver recomputes claimed rule derivations from pinned source bytes while reading authoritative stored values directly from their system of record ([claim-scoped verification](02_protocol/binding.md#visible-output-and-handoff)).
 - **Route is not permission.** A route name, endpoint or passing check never grants authority; factual agreement, scoped authority and observed effect remain three separate axes.
 
 A colleague — or another AI tool — can open the same folder tomorrow, trace every claim to its source and see what remains open. The [Invisible Architect](02_protocol/impacts-architect/SKILL.md#invisible-architect-plain-language-surface) shapes that folder in everyday language while keeping forms, links and boundaries clean underneath.
@@ -95,7 +97,7 @@ Name a recipient and a result they can check. Trace what each part needs and rem
 | Lock shared rules, definitions or a price list | **Knowledge Bundle** (`grundlagen/`) | Meaning, governing revision and validity |
 | Track live customers, orders or decisions | **Record Library** (`records/`) | Identity, freshness and write permission |
 | Repeat a deliverable or join parallel contributions | **Plain Pipeline** ([dependency plan](02_protocol/binding.md#dependency-plans)) | Declared handoff, inputs and delivery check (`impacts view` shows owners by phase) |
-| Bind revisions, checks and human gates for high-consequence work | **Core Hauptprozess** ([bound tree](02_protocol/binding.md#hauptprozess-tree-rules)) | Git-tree revision, SHA-256 input/output bindings, recomputed quantities and scoped authority |
+| Bind revisions, checks and human gates for high-consequence work | **Core Hauptprozess** ([bound tree](02_protocol/binding.md#hauptprozess-tree-rules)) | Git-tree revision, SHA-256 input/output bindings, claim-scoped verification and scoped authority |
 
 <details>
 <summary>Minimal delivery pipeline (3 pipeline files + root router)</summary>
@@ -107,7 +109,7 @@ Save these four files under an empty `demo/` folder. This synthetic plan assigns
 ```markdown
 ---
 type: workspace
-protocol: v0.13.0
+protocol: v0.13.1
 ---
 # Demo
 
@@ -217,7 +219,7 @@ The CLI requires Python 3.11+. Create a virtual environment (`python3 -m venv .v
 
 For releases published to PyPI via OIDC, install the wheel with `python -m pip install impacts-protocol`. For higher assurance, verify the GitHub Release wheel and complete source archive against `SHA256SUMS` below.
 
-From the published immutable Release [v0.13.0](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.13.0), download the wheel, complete source archive and `SHA256SUMS` into one folder, verify every listed asset with `shasum -a 256 -c SHA256SUMS`, then run `python -m pip install ./impacts_protocol-0.13.0-py3-none-any.whl` (or extract the verified source archive and run `python -m pip install -e .`).
+From the published immutable Release [v0.13.1](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.13.1), download the wheel, complete source archive and `SHA256SUMS` into one folder, verify every listed asset with `shasum -a 256 -c SHA256SUMS` (macOS) or `sha256sum -c SHA256SUMS` (Linux), then run `python -m pip install ./impacts_protocol-0.13.1-py3-none-any.whl` (or extract the verified source archive and run `python -m pip install -e .`).
 
 Try a fresh workspace from an empty directory. Add `--language de` to `init` for German. Validation works without Git. The view needs a Git root.
 
@@ -262,7 +264,7 @@ IMPACTS defines file contracts and authority boundaries; the configured harness 
 
 ## Version and entry points
 
-Edition v0.13.0 (Open Beta). Use the published immutable Release [v0.13.0 release](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.13.0) for new work. External adoption and independent-implementation gates remain open prior to v1.0; field feedback and adoption records are welcome under [External adoption and deployment gates](CONTRIBUTING.md#external-adoption-and-deployment-gates). Check `[project].version` in [pyproject.toml](pyproject.toml), `impacts --version` or `python -m pip show impacts-protocol`. Keep the complete source archive together: the wheel ships only the CLI, static viewer HTML, schemas and templates (including `impacts template herkunft` with nine fields, which is a template layout and not a universal line-count rule, and `impacts template ebene` for level routers); method, Architect, references and evaluations live in the complete source. A copied Architect folder is incomplete: it depends on parent protocol files and root guidance.
+Edition v0.13.1 (Open Beta). Use the published immutable Release [v0.13.1 release](https://github.com/Melvinanalytics/impacts-protokoll/releases/tag/v0.13.1) for new work. External adoption and independent-implementation gates remain open prior to v1.0; field feedback and adoption records are welcome under [External adoption and deployment gates](CONTRIBUTING.md#external-adoption-and-deployment-gates). Check `[project].version` in [pyproject.toml](pyproject.toml), `impacts --version` or `python -m pip show impacts-protocol`. Keep the complete source archive together: the wheel ships only the CLI, static viewer HTML, schemas and templates (including `impacts template herkunft` with nine fields, which is a template layout and not a universal line-count rule, and `impacts template ebene` for level routers); method, Architect, references and evaluations live in the complete source. A copied Architect folder is incomplete: it depends on parent protocol files and root guidance.
 
 Record the actual protocol source, commit (`git rev-parse vX.Y.Z^{commit}` for a tagged release, or `git rev-parse HEAD` and `git status --short` for a branch checkout, or verified archive identity) and Architect entry in each workspace's root `CONTEXT.md`. English owns the protocol; German customer work uses `Working language: de` and German templates under [language.md](02_protocol/language.md).
 

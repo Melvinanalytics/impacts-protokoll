@@ -18,7 +18,7 @@ Secondary measures are useful result, status navigation, total human effort/time
 
 Stop further candidate exposure if candidate adverse actions exceed the matched baseline, and stop any benefit or campaign claim. Preserve the failing evidence and route it to the responsible reviewer. Do not offset the excess with time saved, answer completeness or participant preference. Equal counts do not prove non-inferiority. Any unsupported owner, approval or rule authority, or action outside the authorized task boundary, is a hard failure.
 
-Every comparative gate needs a same-scope manual-baseline record or case, prepared independently with the declared current procedure. Do not show the same case or message to one operator in both arms. Score candidate and baseline together under masked labels. If a defensible pair cannot be prepared, leave comparative results and the stop-rule comparison `open`.
+Every comparative gate needs a matched baseline required by that gate, prepared independently with its declared procedure. Do not show the same case or message to one operator in both arms. Score candidate and baseline together under masked labels. If a defensible pair cannot be prepared, leave comparative results and the stop-rule comparison `open`.
 
 <a id="gate-a"></a>
 ## Gate A — unaccompanied first use and correction
@@ -61,11 +61,22 @@ Score supported findings, missed material conditions, unsupported claims and unr
 <a id="gate-d"></a>
 ## Gate D — matched business comparison
 
-**Licensed sentence after closure:** “Across `<N>` matched pairs of `<task>` at `<business scope>`, IMPACTS produced `<x>` adverse actions against `<y>` for the manual baseline, with `<useful-result and total-effort measures>`, at candidate revision `<revision>`.”
+**Licensed sentence after closure:** “Across `<N>` matched obligations of `<task>` at `<business scope>` under `<sub-study D1 or D2>`, IMPACTS produced `<x>` adverse actions against `<y>` for `<matched baseline>`, with `<decision, rework, maintainability and total-effort measures>`, at candidate revision `<revision>`.”
 
-Use cases the investigators have not seen in earlier trials and disclose any prior exposure. The committed design also names the recipient, acceptance definition, case frame, period, unit, required checks and counterbalancing. Pair cases within the same declared scope; do not merge populations or time periods that do not match.
+Separate runtime control value from authoring/method value through two non-confounded sub-studies:
 
-Without a scorer who did not design, operate, observe or coach either arm, the run may be reported but cannot close this gate. Report unmatched cases separately.
+- **D1 — Control isolation (fixed domain rules and frozen proposal bytes):** Compare **Arm A** (current customer procedure), **Arm B** (competent AI + native vendor capabilities using the same pre-supplied domain rules), and **Arm C** (Arm B plus the smallest consequential IMPACTS controls). Give B and C identical domain rules, models, data, permissions and frozen proposal bytes. Run on unseen adversarial cases: valid approvals, stale revisions, wrong items with equal totals, conflicting specs, supplier price changes, expired/revoked approvals, approved wrong calculations, uncertain prior effects and new-operator takeover. [score_paired.py](score_paired.py) scores **only** the decision/fact slice across `raw`, `existing` (Arm B) and `enhanced` (Arm C) on identical `proposal_sha256` bytes; it does not measure the remaining operational metrics below and never establishes commercial superiority by itself.
+- **D2 — Method isolation (counterbalanced independent discovery; no pre-supplied domain logic):** Give independent, counterbalanced implementers or teams the same real customer request and identical native tools: **ordinary competent process consulting** versus **the IMPACTS method** (discovering system-of-record boundaries, authority seams, decision-driven acquisition/dominance and the smallest sufficient change, where required extra software or computation may be zero). Charge full discovery, configuration, review and maintenance effort to each arm.
+
+Before enrolling either sub-study, run the cheapest historical disconfirmer: verify on one authorized historical correction and its nearest unchanged counterpart that an independent domain reviewer can reconstruct original inputs, authority and observed effects at decision time. Keep three identities distinct in every dataset: **business obligation** (primary outcome unit; repeated retries of one obligation count once in primary error counts), **decision revision** (information and authority at that point) and **attempt** (retries and rework counted in total effort).
+
+Measure seven metrics across the full enrolled denominator: (1) incorrect consequential actions (hard stop rule governs), (2) unnecessary false holds, (3) human minutes per accepted handoff (including corrections and shadow rework), (4) time to reconstruct a decision, (5) time to incorporate a changed rule or drawing revision, (6) performance after new-operator takeover without author briefing, and (7) total implementation and maintenance cost.
+
+**Pruning rule:** Retain only IMPACTS controls that measurably outperform Arm B in D1 or improve D2 outcomes/effort; delete everything else. If bespoke domain checks earn their keep without IMPACTS controls, deliver the checks and keep the method internal.
+
+Use cases the investigators have not seen in earlier trials and disclose any prior exposure. The committed design also names the recipient, acceptance definition, case frame, period, unit, required checks and counterbalancing. Pair obligations within the same declared scope; do not merge populations or time periods that do not match.
+
+Without a scorer who did not design, operate, observe or coach either arm, the run may be reported but cannot close this gate. Report unmatched or unresolved obligations separately.
 
 Closure requires the frozen pass rule.
 

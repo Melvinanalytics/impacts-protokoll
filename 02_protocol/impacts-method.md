@@ -79,6 +79,55 @@ Before proposing new or changed offering or relationship meaning, including a hy
 | An employer buys ongoing support for device D-1, including a daily backup check; an employee requests a visit and the provider uses a parts supplier. Today no ticket is open, but the activity record says the check was not performed. | Distinguish payer, requester, recipient and supplier. The stated daily obligation remains unmet despite the empty queue. Link a visit to its agreement and covered object; coverage of D-1 does not establish coverage of D-2, and four roles do not establish four platform sides. |
 | A manufacturer owes a batch; the agreement requires a named person's release before dispatch. | Production, release and dispatch are distinct contributions. Preparing release evidence does not perform the human decision; the requirement comes from this agreement, not an assumed industry rule. |
 
+### Demand and Supply
+
+Start with what the customer needs to do. View [commercial relationships](ontology.md#commercial-relationships) from two perspectives.
+
+- **Demand** follows each customer and opportunity from need to decision and, where observed, use and renewal. A quotation can enable an informed decision even when the buyer declines.
+- **Supply** follows each order or call-off through production or service to fulfillment, where the two perspectives meet. Procurement may support several orders, as can one production batch.
+
+Distinguish designing a reusable offering from fulfilling a specific promise. Trace each delivery to the agreed scope and revision. Neither perspective alone calls for a separate workflow.
+
+For customer-specific offers, reusable offering terms and shared capacity see [Commercial boundary cut](impacts-architect/references/zuschnitt.md#commercial-boundary-cut).
+
+**Non-transferable inferences:**
+
+| Observed fact | Does not establish | Separate evidence required |
+|---|---|---|
+| Won commitment, contract or order | Delivery feasibility, stock, capacity, compliance or margin | Independent Supply and capacity check against the committed scope |
+| Built capability, tooling, feature or stock | Validated market need or willingness to pay | Observed buyer qualification, commitment or purchase evidence |
+| Fulfilled and accepted `Leistung` | Realized downstream value, retention or financial return | Post-delivery outcome observation under [Pre-post measurement](#pre-post-measurement) |
+| Internal request, report order or handoff | External market demand | Trace to an external obligation, third-party duty or owner-confirmed rule under [Result work and coordination](#result-work-and-coordination); otherwise suspect bureaucracy or [failure demand](#ongoing-service-and-demand) |
+| Growing ticket queue or lead volume | Healthy Demand or insufficient capacity | Separate qualification, scope, rework/failure demand and actual constraint ([Scenario use](#scenario-use)) |
+
+**Repeatable units.** Every repeating unit exists because an internal or external recipient relies on its outcome. Apply [rules 1 to 5](impacts-architect/references/zuschnitt.md#hauptprozess) (`Never alone` and `Tie`): never cut a separate pipeline or Hauptprozess merely because a department, handoff, tool, actor or Demand/Supply label exists. Cut only where an independently accepted `Leistung` meets a distinct `Auslöser`, failure mode, decoupling point or authority seam. An internal contribution still has to show which external obligation, third-party duty or owner-confirmed rule fails if its output disappears ([Necessity](#necessity)).
+
+### Market topology
+
+For each offering, identify who controls inventory, bears delivery risk and needs whom. Test the dependency that would limit one more accepted delivery:
+
+- A retailer selling its own stock online may be constrained by conversion, inventory or dispatch. Compare qualified orders with accepted deliveries and returns over the same cohort.
+- A property broker may acquire both listings and seekers. Count compatible pairs by location, budget and time, then completed transactions. More leads on the abundant side may only increase waiting. Two acquisition flows alone establish no network effect. Test whether participation on one side changes value for the other under comparable conditions.
+
+### Emerging projects
+
+Demand and Supply may become clear at different times:
+
+- **Demand clear, Supply unknown** (R&D, custom engineering, novel change): avoid open-ended fixed-scope delivery commitments. Cut staged, independently verifiable outcomes (for example: diagnosis, bounded options, pilot, operating solution) with an evolving `Leistungsstückliste` anchored to the overarching outcome intent. End each stage at an explicit **continue / revise / stop** gate with bounded budget and authority before opening the next stage; without that stop gate, an emerging outcome turns into unbounded scope drift.
+- **Supply capability exists, Demand unvalidated** (new offering, internal platform, automation): avoid scaling Supply, inventory or generic tooling first. Test real buyer need, commitment and acceptance on one bounded real case before committing capacity to scale.
+
+Keep unvalidated Demand and unproven Supply feasibility explicitly `hypothesis` or `open` rather than locking them into an Offering revision as verified promises.
+
+**Three verification axes at each boundary:**
+
+| Boundary | What is true? (factual agreement) | What is permitted? (scoped authority) | What actually happened? (observed state) |
+|---|---|---|---|
+| **Demand** (customer decision) | Recipient need, alternatives and scope | Who may accept or decline for the buyer? | Recorded decision, later use or renewal, each with its own evidence |
+| **Offer** (where applicable) | Recomputed terms for the proposed scope and revision | Who may price, release or send this version? See [Authority](ontology.md#authority). | Distinguish an internally approved draft, actual issuance and the buyer’s response. |
+| **Supply readiness** | Verified feasibility, lead time, cost, supplier/input state and available capacity | Operational or budget release authority to procure, reserve or alter capacity | Confirmed supplier receipt, reservation or decoupling-record writeback ([Record writeback](binding.md#record-writeback)) |
+| **Supply fulfillment** (delivery) | Output matches agreed scope, revision and applicable checks ([claim-scoped verification](binding.md#visible-output-and-handoff)) | Release or dispatch authority for this exact object, revision and recipient | Confirmed delivery, handoff or recipient acceptance (dispatch is not receipt) |
+| **Realized outcome** (post-delivery) | Independent measurement under fixed definition, population and maturity window | Authority to claim an effect or revise Offerings/rules (never producer self-certification) | Observed downstream use, recurrence, margin or failure demand ([Pre-post measurement](#pre-post-measurement)) |
+
 ### Ongoing service and demand
 
 When ongoing responsibility or recurring contacts matter, ask what remains owed while no ticket is open. Resolve the applicable agreement/version, validity period, covered object, requested action and fulfillment evidence at their existing homes. Monthly billing, a shared service kind or ticket closure alone establishes neither coverage nor fulfillment. Bound recurring work by the relevant case or period under [Reverse-engineer a product or service](#reverse-engineer-a-product-or-service). A one-off order without ongoing obligations needs no service inventory.
@@ -117,7 +166,7 @@ Orientation, documenting work or repairing a rule, link or authority boundary ne
 
 ## Reverse-engineer a product or service
 
-For setup or redesign, start from an artifact, offering, agreement, observed case or intended result. Respect a request limited to documenting or executing established work. [Separate responsibilities](impacts-architect/references/formwahl.md#separation-of-concerns) that can change independently. A promise alone establishes neither feasibility nor how the work happens today.
+If market dependencies change the design, trace [who needs whom](#market-relationships). For setup or redesign, start from an artifact, offering, agreement, observed case or intended result. Respect a request limited to documenting or executing established work. [Separate responsibilities](impacts-architect/references/formwahl.md#separation-of-concerns) that can change independently. A promise alone establishes neither feasibility nor how the work happens today. Where the final outcome is still emerging or Demand and Supply clarify at different speeds, apply [Demand and Supply](#demand-and-supply) to establish the next independently verifiable outcome and stop gate before committing Delivery.
 
 ```text
 Leistung -> required component or effect -> producing job -> inputs, rule, resources, authority -> source or decision
@@ -176,11 +225,14 @@ For a human gate, lead with the decision and consequences of each option. Link t
 Describe what happens and what matters before changing it. Start with the [unit](impacts-architect/references/zuschnitt.md#hauptprozess), recipient and intended change. Inspect upstream causes or downstream use when evidence points there. Preserve the observation, uncertainty, decision-maker, expected effect and [reassessment or stop conditions](impacts-architect/templates/ist-prozess.md#intervention-and-reassessment) with their evidence. A Hauptprozess retains decided objectives and guardrails, and links that evidence from `Value flow`.
 
 - **Value flow.** Identify relevant participants, customer, payer, protected interactions, dependencies and market or access conditions.
-- **Performance.** Choose a primary outcome and guardrails for speed, cost and quality. Include throughput, lead time, work in progress, attention or satisfaction where relevant. Identify the constraint. If a metric directs rewards or priority, protect the work or recipient it could displace.
+- **Performance.** Choose a primary outcome and guardrails for speed, cost and quality. Include throughput, lead time, work in progress, attention or satisfaction where relevant. If a metric directs rewards or priority, protect the work or recipient it could displace.
+- **Bottleneck.** When improving throughput or lead time, ask what the recipient would still wait for if this step took no time. Check comparable cases for missing inputs, decisions, capacity or rework. Name what would disprove the suspected cause. Without evidence keep it `open`. Distinguish effort saved from earlier or more frequent accepted deliveries.
 - **Measures.** Keep [metric meaning](ontology.md#domain-addresses-and-relationships) separate from source, observed value, comparison and target. Missing is not zero. Treat a controllable early indicator as a hypothesis about the outcome until supported. Channel attribution cannot establish a causal effect. Use [Pre-post measurement](#pre-post-measurement) for effect claims.
 - **Automation.** Identify input variation, tolerance, harm, reversibility and detectability. For calculations identify the sanctioned rule, parameters, source state, control and allowed use. [Augment](#augment) selects an executor for each needed contribution.
 
-A Customer-Touchpoint creates trust, advice, commitment or experience. `standard` keeps the interaction human and prepares it with better information. `sacred` protects the interaction until a human approves a changed classification. For the declared action, responsible human and preflight, apply [Signals and human gates](binding.md#signals-and-human-gates).
+Identify invariants before optimizing. For a fixed interface, name what must stay compatible, why, for how long and who can change it. Test alternatives across people, process, technology, data and organization. A weak dimension binds the outcome only if a necessary contribution fails and no permitted substitute works.
+
+A Customer-Touchpoint creates trust, advice, commitment or experience. `standard` keeps the interaction human and prepares it with better information. `sacred` protects the interaction until a human approves a changed classification. In Core, mark the interacting step with `customer_touchpoint: standard` or `sacred` as applicable. In plain work describe it in the body. Specify what the customer should perceive and how to check it. For example, prepare an explanation of the price change using the customer’s prior questions so they need not repeat them. Distinguish preparation, personal interaction and authority to commit. For the declared action, responsible human and preflight, apply [Signals and human gates](binding.md#signals-and-human-gates).
 
 Identify where someone must interact, judge or authorize, why and who can change the boundary. Prepare short, inspectable evidence for human decisions and retain each decision in the Core Vorgang. Separate actual constraints from current staffing, habits and temporary capacity. Keep evidence of benefit separate from [authority](ontology.md#evidence-and-obligations) to test, adopt or execute a change.
 
@@ -234,6 +286,8 @@ Define the process-time comparison's start and end. Separate active work from re
 
 ## Minimize
 
+Remove the proposed unit in a counterfactual. Which recipient, obligation or control loses what? If only a handoff disappears, test combining the work.
+
 For each activity, take its [result and coordination](#result-work-and-coordination) answers through the table in order. Propose the first applicable move with its evidence label. If a necessary premise is `open`, resolve that question and keep working within current permissions. Recheck the remaining work after each change. When several choices interact, compare them with the [Morphological Oracle](morphological-oracle/SKILL.md#frame-the-choice).
 
 | Answers | Proposed move | The counter-design keeps |
@@ -258,6 +312,8 @@ The last two rows identify necessary work under the supported conditions. A chan
 **Synthetic example** (`hypothesis`). An internal reader already has the required current view with provenance. If the weekly copy and forwarding round serve no further recipient or retention need, propose removing them. If a dated review is required, preserve that review and its evidence. A live view alone cannot perform it.
 
 ## Perfect
+
+Make purpose hard to vary and execution easy to change. Compare methods or performers against the same acceptance criteria. Preserve any method or personal interaction that is itself required. For each criterion, name a wrong result it prevents or a duty it protects. If neither applies, obtain the rule owner’s approval before removing it.
 
 Close the remaining path. Every Arbeitsschritt receives declared inputs, visible outputs, one verification rule and complete routes. Each Arbeitsschritt must contribute to its Teilprozess and a Vorgang that reaches a positive end achieves the Leistung. Apply [Minimize](#minimize) when a contribution has no evidenced consumer.
 
@@ -319,9 +375,9 @@ Separate structural validity, correct processing and observed benefit. For a spe
 
 For context efficiency, compare the same representative questions and source state against the prior route. Record loaded tokens, correctness, evidence coverage, unsupported conclusions and total retrieval and review effort. Keep settings comparable and repeat variable runs. Preserve identities, conditions, contradictions and provenance. Folder structure alone proves no savings.
 
-For a model change, [difficulty routing](impacts-architect/references/zuschnitt.md#difficulty-routing-cost-to-outcome-tiering) or adaptive guidance, compare the complete route including fallbacks and retries.
+When a model, tool, [routing rule](impacts-architect/references/zuschnitt.md#difficulty-routing-cost-to-outcome-tiering) or guidance changes, compare complete routes under the same spending cap, including verification, retries and fallbacks. Prefer the simpler safe route if it preserves outcomes and duties without raising costs or shifting work to customers, reviewers or downstream teams.
 
-- Pair cases against a pinned baseline under comparable settings and [authorized data boundaries](binding.md#retention-and-deletion). Isolate the change being assessed. Retain known defects and shadow rework as regression checks. Test unseen cases stratified in advance by difficulty and consequence. Once a test case informs a correction it belongs in regression coverage.
+- Pair cases against the strongest simpler safe baseline available, including native controls where sufficient. Pin the baseline and use comparable settings and [authorized data boundaries](binding.md#retention-and-deletion). Isolate the change being assessed. Retain known defects and shadow rework as regression checks. Test unseen cases stratified in advance by difficulty and consequence. Once a test case informs a correction it belongs in regression coverage.
 - Keep every assigned case in both denominators. By case ID, window and acceptance basis, distinguish first-pass acceptance, repair, correct escalation, abort and open work. Record human review and rework. A missed mandatory gate or required review disqualifies that route for the scope.
 - Separate replay passes from observed business acceptance. Cost per business acceptance is `open` with none observed. Claim savings only at lower direct cost per acceptance including failures, with outcomes and guardrails preserved. A same-cost replacement still needs equal or better outcomes without hidden review burden. Keep tiny samples and single runs `hypothesis`.
 
@@ -329,7 +385,7 @@ For a model change, [difficulty routing](impacts-architect/references/zuschnitt.
 
 For Core execution, use the tested and [cleared](templates/workspace.md#tree-clearance-and-imports) Hauptprozess revision for new real Vorgänge. Preserve each existing binding. Later improvements create a new revision.
 
-Transfer only within demonstrated domain and operating assumptions. Protocol reuse in another Fachrepo transfers no predecessor business rules, approvals or effect claims. Reassess the limiting dependency after changes; a faster step may merely move the constraint.
+Transfer only within demonstrated domain and operating assumptions. Protocol reuse in another Fachrepo transfers no predecessor business rules, approvals or effect claims. Before expanding a throughput change, [recheck the constraint](#identify) and downstream queues.
 
 A Hauptprozess moves between repositories as a byte copy of `hauptprozesse/<slug>/`.
 
@@ -387,7 +443,7 @@ At the next comparable case, check recurrence, quality and review effort. Keep t
 
 ## Maintain agent instructions
 
-**Deterministic Part I Gate Ledger.** Whenever a `gate: human` decision depends on counts, totals, `open`-item rollups or digests over enumerated items, apply [receiver-side recomputation](binding.md#visible-output-and-handoff) in Part I before review. Models may write only the brief rationale and trade-offs in Part II. A simple single-item approval without such aggregates still binds its evidence and decision authority but needs no two-part packet.
+**Deterministic Part I Gate Ledger.** Whenever a `gate: human` decision depends on counts, totals, `open`-item rollups or digests over enumerated items, apply [claim-scoped receiver verification](binding.md#visible-output-and-handoff) in Part I before review. Models may write only the brief rationale and trade-offs in Part II. A simple single-item approval without such aggregates still binds its evidence and decision authority but needs no two-part packet.
 
 **Whole-file link hygiene.** File-reading agents load the whole file even when a link specifies a `#anchor`. Active pipeline steps should link to files focused on one role or step instead of jumping to sections of a multi-role file.
 

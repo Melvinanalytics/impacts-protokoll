@@ -8,7 +8,7 @@ Keep a source and one label with each claim (`verified`, `reported`, `hypothesis
 
 - Who owes whom what, from which event, with which possible ends?
 - What does the recipient check, and what must remain protected?
-- For commercial work, which part concerns the offering, demand, delivery or supply?
+- For commercial work, who depends on whom? What does the customer check? If there is an order, where does the customer experience fulfillment? What decision does a quotation support, if one is needed?
 
 ## 2. Leistungsstückliste
 

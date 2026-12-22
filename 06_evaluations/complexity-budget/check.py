@@ -27,6 +27,7 @@ IGNORED_ROOT = {
     ".venv",
     "__pycache__",
     "build",
+    "dist",
     "node_modules",
 }
 METRICS = ("root_dirs", "protocol_schemas", "max_total_required_fields_per_schema")
@@ -57,6 +58,8 @@ def accepted_limits(budget: dict) -> dict[str, int]:
     """Read the immutable prior release boundary or the approved V0.2 bootstrap."""
     initial = budget["initial_release"]
     baseline_tag = _baseline_tag()
+    baseline = baseline_tag or f"initial_release ({initial['tag']})"
+    print(f"baseline   {baseline}")
     if baseline_tag is None:
         return dict(initial["limits"])
     relative = "06_evaluations/complexity-budget/budget.yaml"

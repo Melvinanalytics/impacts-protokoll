@@ -23,6 +23,7 @@
   },
   "tree_readers": {
     "02_protocol/templates/": "src/impacts_protocol/generator.py loads a template by kind and language",
-    "06_evaluations/conformance/fixtures/cases/": "06_evaluations/conformance/run.py loads each case directory named in cases.json"
+    "06_evaluations/conformance/fixtures/cases/": "06_evaluations/conformance/run.py loads each case directory named in cases.json",
+    "06_evaluations/conformance/fixtures/common-run-assets/": "06_evaluations/conformance/run.py copies this shared run fixture directory when git_binding is true"
   }
 }
