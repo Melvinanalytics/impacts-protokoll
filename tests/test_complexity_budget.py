@@ -52,6 +52,7 @@ def test_repository_stays_within_target_budget():
     with redirect_stdout(StringIO()) as output:
         exit_code = check.main()
     assert exit_code == 0, output.getvalue()
+    assert "baseline   " in output.getvalue()
 
 
 def test_required_counter_includes_nested_contracts():
@@ -64,6 +65,8 @@ def test_required_counter_includes_nested_contracts():
 def test_hypothesis_cache_is_ignored_but_untracked_root_directory_counts(tmp_path):
     check = _check_module()
     (tmp_path / ".hypothesis").mkdir()
+    (tmp_path / "dist").mkdir()
+    (tmp_path / ".venv").mkdir()
     (tmp_path / "user-created-untracked").mkdir()
     check.REPO = tmp_path
 
@@ -361,3 +364,16 @@ def test_consumer_rejects_invalid_thresholds(flag, value):
         capture_output=True, text=True,
     )
     assert result.returncode == 2 and flag in result.stderr
+
+
+@pytest.mark.parametrize("extra", [[], ["--consumer"]])
+def test_navigation_cli_handles_non_git_directory_without_traceback(tmp_path, extra):
+    result = subprocess.run(
+        [sys.executable, str(CHECK_PATH.with_name("navigation.py")), str(tmp_path), *extra],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "Traceback" not in result.stderr
+    assert "navigation:" in result.stderr
+    assert "Git" in result.stderr

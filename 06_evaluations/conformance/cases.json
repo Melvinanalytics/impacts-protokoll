@@ -1637,11 +1637,38 @@
           {
             "id": "edition",
             "path": "delivery/edition",
-            "steps": {
-              "text": [],
-              "layout": [],
-              "review": ["text", "layout"]
-            }
+            "steps": [
+              {
+                "id": "text",
+                "source": "01-text.md",
+                "owner": "agent",
+                "phase": "Prepare",
+                "check": "Compare text with brief",
+                "depends_on": [],
+                "on_exception": {}
+              },
+              {
+                "id": "layout",
+                "source": "02-layout.md",
+                "owner": "system",
+                "phase": "Prepare",
+                "check": "Compare layout with brief",
+                "depends_on": [],
+                "on_exception": {}
+              },
+              {
+                "id": "review",
+                "source": "03-review.md",
+                "owner": "human",
+                "phase": "Review",
+                "check": "Compare review with brief",
+                "depends_on": [
+                  "text",
+                  "layout"
+                ],
+                "on_exception": {}
+              }
+            ]
           }
         ]
       }
@@ -1656,7 +1683,8 @@
         "issue_codes": [
           "topology.shape"
         ],
-        "not_judged": []
+        "not_judged": [],
+        "plans": []
       },
       "expected_issue_paths": [
         "delivery/edition"
@@ -1678,17 +1706,42 @@
           {
             "id": "edition",
             "path": "delivery/edition",
-            "steps": {
-              "draft": [],
-              "decide": ["draft"]
-            },
-            "outputs": {
-              "draft": ["Draft brief", "Open gaps"],
-              "decide": ["Signed decision"]
-            },
-            "outcomes": {
-              "decide": ["ready", "needs-input", "closed"]
-            }
+            "steps": [
+              {
+                "id": "draft",
+                "source": "01-draft.md",
+                "owner": "agent",
+                "phase": "Prepare",
+                "check": "Compare draft with brief",
+                "depends_on": [],
+                "on_exception": {},
+                "outputs": [
+                  "Draft brief",
+                  "Open gaps"
+                ]
+              },
+              {
+                "id": "decide",
+                "source": "02-decide.md",
+                "owner": "human",
+                "phase": "Decide",
+                "check": "Record attributed decision on the draft",
+                "depends_on": [
+                  "draft"
+                ],
+                "on_exception": {
+                  "rejected": "draft"
+                },
+                "outputs": [
+                  "Signed decision"
+                ],
+                "outcomes": [
+                  "ready",
+                  "needs-input",
+                  "closed"
+                ]
+              }
+            ]
           }
         ]
       }
@@ -1703,7 +1756,8 @@
         "issue_codes": [
           "topology.link_broken"
         ],
-        "not_judged": []
+        "not_judged": [],
+        "plans": []
       },
       "expected_issue_paths": [
         "delivery/edition/01-draft.md"

@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 import configparser
 from email.parser import BytesHeaderParser
 import fnmatch
 import hashlib
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -25,6 +27,29 @@ import zipfile
 
 REPOSITORY = "Melvinanalytics/impacts-protokoll"
 DOC_PATHS = ("README.md",)
+PUBLIC_PATHS = (
+    ".gitignore",
+    ".gitattributes",
+    ".github/",
+    "AGENTS.md",
+    "CONTEXT.md",
+    "CONTRIBUTING.md",
+    "LICENSE",
+    "README.md",
+    "FIRST-WIN.md",
+    "pyproject.toml",
+    "02_protocol/",
+    "06_evaluations/",
+    "src/",
+    "tests/",
+)
+PINNED_VERSION_FILES = (
+    ("FIRST-WIN.md", re.compile(r"protocol:\s+v(\d+\.\d+\.\d+)")),
+    ("02_protocol/templates/workspace.md", re.compile(r"protocol:\s+v(\d+\.\d+\.\d+)")),
+    ("02_protocol/templates/vorgang.md", re.compile(r"protocol:\s+v(\d+\.\d+\.\d+)")),
+    (".github/assets/architecture-light.svg", re.compile(r"pin:\s+v(\d+\.\d+\.\d+)")),
+    (".github/assets/architecture-dark.svg", re.compile(r"pin:\s+v(\d+\.\d+\.\d+)")),
+)
 
 
 PAIRS = [(f"02_protocol/templates/{kind}.md", f"02_protocol/templates/de/{kind}.md") for kind in ("hauptprozess", "teilprozess", "arbeitsschritt", "vorgang", "herkunft", "ebene", "workspace", "agents")]
@@ -71,6 +96,8 @@ def doc_versions(text: str) -> set[str]:
     clone_tags = re.findall(r"git clone --branch v(\S+)", text)
     wheel_versions = re.findall(r"impacts_protocol-([^-\s]+)-py3-none-any\.whl", text)
     edition_versions = re.findall(r"(?:Edition|Ausgabe)\s+v(\d+\.\d+\.\d+)", text)
+    badge_versions = re.findall(r"Edition-v(\d+\.\d+\.\d+)_", text)
+    protocol_versions = re.findall(r"protocol:\s+v(\d+\.\d+\.\d+)", text)
     link_label_versions = re.findall(
         r"\[(?:Releases?\s+)?v(\d+\.\d+\.\d+)(?:\s+release)?\]", text, re.I
     )
@@ -81,6 +108,8 @@ def doc_versions(text: str) -> set[str]:
         + clone_tags
         + wheel_versions
         + edition_versions
+        + badge_versions
+        + protocol_versions
         + link_label_versions
     )
 
@@ -118,6 +147,15 @@ def verify_source_claims(root: Path, tag: str) -> str:
         if found != {version}:
             raise ReleaseGuardError(
                 f"{relative} contains release versions {sorted(found)}, expected only {version}"
+            )
+    for relative, pattern in PINNED_VERSION_FILES:
+        path = root / relative
+        if not path.is_file():
+            raise ReleaseGuardError(f"Missing versioned source file: {relative}")
+        found = set(pattern.findall(path.read_text(encoding="utf-8")))
+        if found != {version}:
+            raise ReleaseGuardError(
+                f"{relative} contains version pins {sorted(found)}, expected only {version}"
             )
     verify_translations(root)
     verify_release_notes(root, tag)
@@ -167,6 +205,195 @@ def checksum_entries(path: Path) -> list[tuple[str, str]]:
             raise ReleaseGuardError(f"Invalid SHA256SUMS line {number}: {line!r}")
         entries.append((match.group(1), match.group(2)))
     return entries
+
+
+def _run_git(cwd: Path, *args: str) -> bytes:
+    try:
+        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True)
+    except OSError as error:
+        raise ReleaseGuardError(f"git {' '.join(args)} failed in {cwd}: {error}") from error
+    if result.returncode != 0:
+        detail = (
+            result.stderr.decode("utf-8", errors="replace").strip()
+            or result.stdout.decode("utf-8", errors="replace").strip()
+        )
+        raise ReleaseGuardError(f"git {' '.join(args)} failed in {cwd}: {detail}")
+    return result.stdout
+
+
+def _tree_entries(
+    root: Path, rev: str = "HEAD", pathspecs: Iterable[str] = ()
+) -> dict[str, tuple[str, str]]:
+    args = ["ls-tree", "-r", "-z", rev]
+    specs = list(pathspecs)
+    if specs:
+        args.extend(["--", *specs])
+    output = _run_git(root, *args)
+    entries: dict[str, tuple[str, str]] = {}
+    for row in output.split(b"\0"):
+        if not row:
+            continue
+        meta, raw_path = row.split(b"\t", 1)
+        mode, obj_type, oid = meta.decode("ascii").split(" ")
+        try:
+            rel = raw_path.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise ReleaseGuardError(
+                f"Non-UTF-8 path in Git tree {rev}: {raw_path!r}"
+            ) from error
+        if mode == "120000":
+            raise ReleaseGuardError(f"Symlink in Git tree {rev}: {rel}")
+        if mode not in ("100644", "100755") or obj_type != "blob":
+            raise ReleaseGuardError(
+                f"Unsupported Git entry {mode} {obj_type} at {rev}: {rel}"
+            )
+        entries[rel] = (mode, oid)
+    return entries
+
+
+def _head_blobs(root: Path, paths: Iterable[str]) -> dict[str, bytes]:
+    requested = list(dict.fromkeys(paths))
+    if not requested:
+        return {}
+    tree = _tree_entries(root, "HEAD")
+    missing = [rel for rel in requested if rel not in tree]
+    if missing:
+        raise ReleaseGuardError(f"Paths missing from committed HEAD: {sorted(missing)}")
+    oids = list(dict.fromkeys(tree[rel][1] for rel in requested))
+    try:
+        proc = subprocess.Popen(
+            ["git", "cat-file", "--batch"],
+            cwd=root,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+    except OSError as error:
+        raise ReleaseGuardError(f"Cannot start git cat-file in {root}: {error}") from error
+    stdout, stderr = proc.communicate(("".join(f"{oid}\n" for oid in oids)).encode("ascii"))
+    if proc.returncode != 0:
+        detail = stderr.decode("utf-8", errors="replace").strip()
+        raise ReleaseGuardError(f"git cat-file --batch failed ({proc.returncode}): {detail}")
+    stream = io.BytesIO(stdout)
+    by_oid: dict[str, bytes] = {}
+    for expected_oid in oids:
+        header = stream.readline()
+        if not header:
+            raise ReleaseGuardError(f"Unexpected EOF from git cat-file for {expected_oid}")
+        parts = header.decode("ascii").strip().split(" ")
+        if len(parts) != 3 or parts[1] != "blob":
+            raise ReleaseGuardError(
+                f"Cannot read committed HEAD blob {expected_oid}: {header!r}"
+            )
+        size = int(parts[2])
+        data = stream.read(size)
+        trailing = stream.read(1)
+        if len(data) != size or trailing != b"\n":
+            raise ReleaseGuardError(f"Truncated blob read for {expected_oid}")
+        by_oid[expected_oid] = data
+    return {rel: by_oid[tree[rel][1]] for rel in requested}
+
+
+def export_tree(source: Path, rev: str, dest: Path) -> dict[str, object]:
+    """Deterministically export PUBLIC_PATHS from a committed revision to a clean Git checkout."""
+    source_root = source.resolve()
+    dest_root = dest.resolve()
+    if not source_root.is_dir():
+        raise ReleaseGuardError(f"Source repository not found: {source_root}")
+    commit = (
+        _run_git(source_root, "rev-parse", "--verify", "--end-of-options", f"{rev}^{{commit}}")
+        .decode("ascii")
+        .strip()
+    )
+    src_top = Path(
+        _run_git(source_root, "rev-parse", "--show-toplevel").decode("utf-8").strip()
+    ).resolve()
+    src_common = (
+        source_root
+        / _run_git(source_root, "rev-parse", "--git-common-dir").decode("utf-8").strip()
+    ).resolve()
+
+    if not dest_root.is_dir():
+        raise ReleaseGuardError(f"Destination checkout does not exist: {dest_root}")
+    inside = _run_git(dest_root, "rev-parse", "--is-inside-work-tree").decode("ascii").strip()
+    if inside != "true":
+        raise ReleaseGuardError(f"Destination is not a Git working tree: {dest_root}")
+    dst_top = Path(
+        _run_git(dest_root, "rev-parse", "--show-toplevel").decode("utf-8").strip()
+    ).resolve()
+    if dst_top != dest_root:
+        raise ReleaseGuardError(
+            f"Destination must be a Git checkout root, got {dest_root} inside {dst_top}"
+        )
+    dst_common = (
+        dest_root
+        / _run_git(dest_root, "rev-parse", "--git-common-dir").decode("utf-8").strip()
+    ).resolve()
+    if dst_top == src_top or dst_common == src_common:
+        raise ReleaseGuardError(
+            "Destination checkout must be a separate Git repository from source"
+        )
+    if _run_git(dest_root, "status", "--porcelain").strip():
+        raise ReleaseGuardError(
+            "Destination checkout has dirty tracked or untracked state"
+        )
+
+    source_entries = _tree_entries(source_root, commit, PUBLIC_PATHS)
+    for entry in PUBLIC_PATHS:
+        if entry.endswith("/"):
+            if not any(rel.startswith(entry) for rel in source_entries):
+                raise ReleaseGuardError(
+                    f"Allowlisted directory missing or empty at {commit}: {entry}"
+                )
+        elif entry not in source_entries:
+            raise ReleaseGuardError(f"Allowlisted file missing at {commit}: {entry}")
+
+    allowed_top = {entry.rstrip("/") for entry in PUBLIC_PATHS}
+    top_names = [
+        name.decode("utf-8", errors="replace")
+        for name in _run_git(source_root, "ls-tree", "-z", "--name-only", commit).split(b"\0")
+        if name
+    ]
+    excluded = sorted(name for name in top_names if name not in allowed_top)
+
+    tar_bytes = _run_git(source_root, "archive", "--format=tar", commit, "--", *PUBLIC_PATHS)
+    _run_git(dest_root, "rm", "-rfq", "--ignore-unmatch", "--", ".")
+    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as archive:
+        archive.extractall(dest_root, filter="data")
+    _run_git(dest_root, "add", "--all")
+
+    staged_raw = _run_git(dest_root, "ls-files", "-s", "-z")
+    dest_entries: dict[str, tuple[str, str]] = {}
+    for row in staged_raw.split(b"\0"):
+        if not row:
+            continue
+        meta, raw_path = row.split(b"\t", 1)
+        mode, oid, stage = meta.decode("ascii").split(" ")
+        if stage != "0":
+            raise ReleaseGuardError(
+                f"Unexpected index stage {stage} in destination: {raw_path!r}"
+            )
+        dest_entries[raw_path.decode("utf-8")] = (mode, oid)
+
+    if dest_entries != source_entries:
+        missing = sorted(source_entries.keys() - dest_entries.keys())
+        extra = sorted(dest_entries.keys() - source_entries.keys())
+        changed = sorted(
+            rel
+            for rel in source_entries.keys() & dest_entries.keys()
+            if source_entries[rel] != dest_entries[rel]
+        )
+        raise ReleaseGuardError(
+            f"Exported tree parity failed (missing={missing}, extra={extra}, changed={changed})"
+        )
+
+    tree_oid = _run_git(dest_root, "write-tree").decode("ascii").strip()
+    return {
+        "source_commit": commit,
+        "exported_files": len(dest_entries),
+        "tree_oid": tree_oid,
+        "excluded_paths": excluded,
+    }
 
 
 def tracked_files(root: Path) -> set[str]:
@@ -244,13 +471,14 @@ def verify_wheel_version(wheel: Path, version: str, root: Path | None = None) ->
             raise ReleaseGuardError(f"{entry_points} must declare impacts = impacts_protocol.cli:main under [console_scripts]")
         if root is not None:
             expected = expected_wheel_members(root)
+            head_blobs = _head_blobs(root, expected.values())
             found: set[str] = set()
             for name in names:
                 if name.endswith("/") or name.startswith(dist_info):
                     continue
                 if name not in expected:
                     raise ReleaseGuardError(f"Unexpected wheel member: {name}")
-                if archive.read(name) != (root / expected[name]).read_bytes():
+                if archive.read(name) != head_blobs[expected[name]]:
                     raise ReleaseGuardError(f"Wheel member differs from tracked checkout: {name}")
                 found.add(name)
             missing = sorted(expected.keys() - found)
@@ -261,6 +489,7 @@ def verify_wheel_version(wheel: Path, version: str, root: Path | None = None) ->
 def verify_source_archive(root: Path, archive_path: Path, version: str) -> None:
     prefix = f"impacts-protokoll-{version}/"
     expected = tracked_files(root)
+    head_blobs = _head_blobs(root, expected)
     found: set[str] = set()
     with tarfile.open(archive_path, "r:gz") as archive:
         for member in archive.getmembers():
@@ -278,7 +507,7 @@ def verify_source_archive(root: Path, archive_path: Path, version: str) -> None:
             if relative in found:
                 raise ReleaseGuardError(f"Duplicate source member: {relative}")
             extracted = archive.extractfile(member)
-            if extracted is None or extracted.read() != (root / relative).read_bytes():
+            if extracted is None or extracted.read() != head_blobs[relative]:
                 raise ReleaseGuardError(f"Source member differs from tagged checkout: {relative}")
             found.add(relative)
     missing = sorted(expected - found)
@@ -310,7 +539,12 @@ def verify_artifacts(root: Path, dist: Path, tag: str) -> str:
     return version
 
 
-def _fetch_release_url(url: str, token: str | None = None) -> dict:
+def _fetch_release_url(
+    url: str,
+    token: str | None = None,
+    *,
+    retry_not_found: bool = False,
+) -> dict:
     request = Request(
         url,
         headers={
@@ -337,7 +571,9 @@ def _fetch_release_url(url: str, token: str | None = None) -> dict:
             raise ReleaseGuardError(
                 f"{message}; Retry-After {retry_after!r} requires a later invocation"
             ) from error
-        if error.code in _RETRYABLE_HTTP_STATUSES:
+        if error.code in _RETRYABLE_HTTP_STATUSES or (
+            retry_not_found and error.code == 404
+        ):
             raise _RetryableReleaseLookupError(message) from error
         raise ReleaseGuardError(message) from error
     except (URLError, TimeoutError) as error:
@@ -364,10 +600,18 @@ def _fetch_release_url(url: str, token: str | None = None) -> dict:
         ) from error
 
 
-def fetch_release(repository: str, tag: str, token: str | None = None) -> dict:
+def fetch_release(
+    repository: str,
+    tag: str,
+    token: str | None = None,
+    *,
+    retry_not_found: bool = False,
+) -> dict:
     """Fetch a published release by tag; GitHub's tag endpoint excludes drafts."""
     return _fetch_release_url(
-        f"https://api.github.com/repos/{repository}/releases/tags/{tag}", token
+        f"https://api.github.com/repos/{repository}/releases/tags/{tag}",
+        token,
+        retry_not_found=retry_not_found,
     )
 
 
@@ -389,12 +633,14 @@ def verify_release_payload(
     require_digests: bool = False,
     expected_tag: str | None = None,
     expected_draft: bool | None = None,
+    await_propagation: bool = False,
 ) -> None:
     tag = payload.get("tag_name", payload.get("tagName"))
     draft = payload.get("draft", payload.get("isDraft"))
     if expected_tag is not None and tag != expected_tag:
         raise ReleaseGuardError(f"GitHub Release tag is {tag!r}, expected {expected_tag!r}")
-    if expected_draft is not None and draft is not expected_draft:
+    transient_draft = await_propagation and expected_draft is False and draft is True
+    if expected_draft is not None and draft is not expected_draft and not transient_draft:
         raise ReleaseGuardError(
             f"GitHub Release draft state is {draft!r}, expected {expected_draft!r}"
         )
@@ -409,17 +655,35 @@ def verify_release_payload(
             raise ReleaseGuardError(f"Missing, invalid or duplicate release asset name: {name!r}")
         assets[name] = asset
     actual = set(assets)
-    if not expected.issubset(actual):
-        raise ReleaseGuardError(f"GitHub Release omits assets: {sorted(expected - actual)}")
-    if require_exact and actual != expected:
-        raise ReleaseGuardError(f"GitHub Release has unexpected assets: {sorted(actual - expected)}")
-    if dist is None:
-        return
-    for name in expected:
-        remote = assets[name].get("digest")
-        local = f"sha256:{file_sha256(dist / name)}"
-        if require_digests and remote != local:
-            raise ReleaseGuardError(f"Remote digest for {name} is {remote!r}, expected {local}")
+    extra = sorted(actual - expected)
+    if require_exact and extra:
+        raise ReleaseGuardError(f"GitHub Release has unexpected assets: {extra}")
+    missing_digests: list[tuple[str, str]] = []
+    if dist is not None and require_digests:
+        for name in sorted(expected & actual):
+            remote = assets[name].get("digest")
+            local = f"sha256:{file_sha256(dist / name)}"
+            if remote is None:
+                missing_digests.append((name, local))
+            elif remote != local:
+                raise ReleaseGuardError(
+                    f"Remote digest for {name} is {remote!r}, expected {local}"
+                )
+    propagation_error = (
+        _RetryableReleaseLookupError if await_propagation else ReleaseGuardError
+    )
+    if transient_draft:
+        raise propagation_error(
+            f"GitHub Release draft state is {draft!r}, expected {expected_draft!r}"
+        )
+    missing = sorted(expected - actual)
+    if missing:
+        raise propagation_error(f"GitHub Release omits assets: {missing}")
+    if missing_digests:
+        name, local = missing_digests[0]
+        raise propagation_error(
+            f"Remote digest for {name} is None, expected {local}"
+        )
 
 
 def verify_live_release(
@@ -430,34 +694,43 @@ def verify_live_release(
     retries: int,
     release_id: int | None = None,
     expected_draft: bool | None = None,
+    *,
+    await_propagation: bool = False,
 ) -> None:
     if retries < 1:
         raise ReleaseGuardError("Release lookup retries must be at least 1")
     version = version_from_tag(tag)
+    allow_propagation_retry = await_propagation and retries > 1
     last_error: _RetryableReleaseLookupError | None = None
     for attempt in range(retries):
         try:
             payload = (
                 fetch_release_by_id(repository, release_id, token)
                 if release_id is not None
-                else fetch_release(repository, tag, token)
+                else fetch_release(
+                    repository,
+                    tag,
+                    token,
+                    retry_not_found=allow_propagation_retry,
+                )
             )
+            verify_release_payload(
+                payload,
+                version,
+                dist,
+                require_exact=dist is not None,
+                require_digests=dist is not None,
+                expected_tag=tag,
+                expected_draft=expected_draft,
+                await_propagation=allow_propagation_retry,
+            )
+            return
         except _RetryableReleaseLookupError as error:
             last_error = error
             if attempt + 1 < retries:
                 time.sleep(5)
                 continue
             break
-        verify_release_payload(
-            payload,
-            version,
-            dist,
-            require_exact=dist is not None,
-            require_digests=dist is not None,
-            expected_tag=tag,
-            expected_draft=expected_draft,
-        )
-        return
     assert last_error is not None
     raise last_error
 
@@ -472,6 +745,10 @@ def parser() -> argparse.ArgumentParser:
     artifacts.add_argument("--root", type=Path, default=Path("."))
     artifacts.add_argument("--dist", type=Path, required=True)
     artifacts.add_argument("--tag", required=True)
+    export = sub.add_parser("export")
+    export.add_argument("--source", type=Path, required=True)
+    export.add_argument("--rev", required=True)
+    export.add_argument("--dest", type=Path, required=True)
     live = sub.add_parser("live")
     live.add_argument("--repository", default=REPOSITORY)
     live.add_argument("--tag", required=True)
@@ -479,7 +756,10 @@ def parser() -> argparse.ArgumentParser:
     live.add_argument("--dist", type=Path)
     live.add_argument("--retries", type=int, default=1)
     live.add_argument("--release-id", type=int)
-    live.add_argument("--expect-draft", action="store_true")
+    draft_group = live.add_mutually_exclusive_group()
+    draft_group.add_argument("--expect-draft", action="store_true")
+    draft_group.add_argument("--expect-published", action="store_true")
+    live.add_argument("--await-propagation", action="store_true")
     return result
 
 
@@ -489,7 +769,18 @@ def main() -> int:
         verify_source_claims(args.root.resolve(), args.tag)
     elif args.command == "artifacts":
         verify_artifacts(args.root.resolve(), args.dist.resolve(), args.tag)
+    elif args.command == "export":
+        summary = export_tree(args.source, args.rev, args.dest)
+        excluded = ", ".join(summary["excluded_paths"]) or "none"
+        print(
+            f"exported_files={summary['exported_files']} "
+            f"tree_oid={summary['tree_oid']} "
+            f"excluded={excluded}"
+        )
     else:
+        expected_draft = (
+            True if args.expect_draft else False if args.expect_published else None
+        )
         verify_live_release(
             args.repository,
             args.tag,
@@ -497,7 +788,8 @@ def main() -> int:
             args.dist,
             args.retries,
             args.release_id,
-            True if args.expect_draft else None,
+            expected_draft,
+            await_propagation=args.await_propagation,
         )
     return 0
 

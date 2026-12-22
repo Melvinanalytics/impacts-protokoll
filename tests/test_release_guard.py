@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import ssl
 import subprocess
+import sys
 import tarfile
 from unittest.mock import Mock
 from urllib.error import HTTPError, URLError
@@ -23,7 +24,11 @@ SPEC.loader.exec_module(guard)
 
 
 def test_current_source_claims_match_current_tag(tmp_path):
-    paths = {"pyproject.toml", *guard.DOC_PATHS}
+    paths = {
+        "pyproject.toml",
+        *guard.DOC_PATHS,
+        *(relative for relative, _ in guard.PINNED_VERSION_FILES),
+    }
     paths.update(path for pair in guard.PAIRS for path in pair)
     for relative in paths:
         path = tmp_path / relative
@@ -49,13 +54,53 @@ def test_current_source_claims_match_current_tag(tmp_path):
 def _release_source(tmp_path, notes):
     (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "0.9.1"\n')
     for relative in guard.DOC_PATHS:
-        (tmp_path / relative).write_text("Edition v0.9.1 [v0.9.1 release](https://example.invalid/releases/tag/v0.9.1) impacts_protocol-0.9.1-py3-none-any.whl\n")
+        (tmp_path / relative).write_text(
+            "Edition-v0.9.1_Open_Beta Edition v0.9.1 "
+            "[v0.9.1 release](https://example.invalid/releases/tag/v0.9.1) "
+            "impacts_protocol-0.9.1-py3-none-any.whl\n"
+            "protocol: v0.9.1\n"
+        )
+    (tmp_path / "FIRST-WIN.md").write_text("protocol: v0.9.1\n")
+    for svg in (".github/assets/architecture-light.svg", ".github/assets/architecture-dark.svg"):
+        path = tmp_path / svg
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("<svg>pin: v0.9.1</svg>\n")
     for source, target in guard.PAIRS:
         (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / source).write_text("Synthetic source\n")
+        if source in ("02_protocol/templates/workspace.md", "02_protocol/templates/vorgang.md"):
+            (tmp_path / source).write_text("---\nprotocol: v0.9.1\n---\nSynthetic source\n")
+        else:
+            (tmp_path / source).write_text("Synthetic source\n")
         (tmp_path / target).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / target).write_text(f"<!-- Translation source: {source}; sha256: {guard.file_sha256(tmp_path / source)} -->\n")
     (tmp_path / "CONTRIBUTING.md").write_text(notes)
+
+
+@pytest.mark.parametrize(
+    ("relative", "old", "new"),
+    [
+        ("FIRST-WIN.md", "protocol: v0.9.1", "protocol: v0.9.0"),
+        ("02_protocol/templates/workspace.md", "protocol: v0.9.1", "protocol: v0.9.0"),
+        ("02_protocol/templates/vorgang.md", "protocol: v0.9.1", "protocol: v0.9.0"),
+        (".github/assets/architecture-light.svg", "pin: v0.9.1", "pin: v0.9.0"),
+        (".github/assets/architecture-dark.svg", "pin: v0.9.1", "pin: v0.9.0"),
+        ("README.md", "Edition-v0.9.1_", "Edition-v0.9.0_"),
+        ("README.md", "protocol: v0.9.1", "protocol: v0.9.0"),
+    ],
+)
+def test_source_claims_reject_drift_across_every_versioned_surface(tmp_path, relative, old, new):
+    _release_source(tmp_path, "# Contributing\n\n### v0.9.1\n\nSynthetic final notes.\n")
+    target_path = tmp_path / relative
+    target_path.write_text(target_path.read_text(encoding="utf-8").replace(old, new, 1), encoding="utf-8")
+    # Refresh DE mirror digest if we mutated a translated template so the pin check itself must fire.
+    for source, mirror in guard.PAIRS:
+        if source == relative:
+            (tmp_path / mirror).write_text(
+                f"<!-- Translation source: {source}; sha256: {guard.file_sha256(tmp_path / source)} -->\n",
+                encoding="utf-8",
+            )
+    with pytest.raises(guard.ReleaseGuardError, match=relative):
+        guard.verify_source_claims(tmp_path, "v0.9.1")
 
 
 @pytest.mark.parametrize("section", [
@@ -422,3 +467,330 @@ def test_live_command_reads_token_from_environment(monkeypatch):
     monkeypatch.setenv("GH_TOKEN", "environment-token")
     args = guard.parser().parse_args(["live", "--tag", "v0.3.8"])
     assert args.token == "environment-token"
+    assert args.expect_draft is False
+    assert args.expect_published is False
+    assert args.await_propagation is False
+
+    pub_args = guard.parser().parse_args(
+        ["live", "--tag", "v0.3.8", "--expect-published", "--await-propagation"]
+    )
+    assert pub_args.expect_published is True
+    assert pub_args.await_propagation is True
+
+    with pytest.raises(SystemExit) as error:
+        guard.parser().parse_args(
+            ["live", "--tag", "v0.3.8", "--expect-draft", "--expect-published"]
+        )
+    assert error.value.code == 2
+
+
+def test_await_propagation_retries_only_eventual_consistency_states(tmp_path, monkeypatch):
+    for name in ASSETS:
+        (tmp_path / name).write_bytes(name.encode())
+
+    published = release_payload(draft=False)
+    missing_asset = {**published, "assets": published["assets"][:-1]}
+    null_digest = {
+        **published,
+        "assets": [
+            {**published["assets"][0], "digest": None},
+            *published["assets"][1:],
+        ],
+    }
+
+    # (a) 404 on tag endpoint, (b) stale draft: true, (c) missing asset, (d) digest: null -> succeeds
+    lookup, sleeps = lookups(
+        monkeypatch,
+        HTTPError("https://api.github.com/repos/o/r/releases/tags/v0.3.8", 404, "", {}, None),
+        json.dumps(release_payload(draft=True)).encode(),
+        json.dumps(missing_asset).encode(),
+        json.dumps(null_digest).encode(),
+        json.dumps(published).encode(),
+    )
+    guard.verify_live_release(
+        "owner/repo",
+        "v0.3.8",
+        "token",
+        tmp_path,
+        retries=5,
+        expected_draft=False,
+        await_propagation=True,
+    )
+    assert lookup.call_count == 5
+    assert sleeps == [5, 5, 5, 5]
+
+
+@pytest.mark.parametrize(
+    ("case", "release_id", "expected_draft", "error_match"),
+    [
+        ("wrong-digest", None, False, "Remote digest"),
+        ("wrong-digest-with-null-sibling", None, False, "Remote digest"),
+        ("extra-asset", None, False, "unexpected assets"),
+        ("extra-asset-while-missing", None, False, "unexpected assets"),
+        ("wrong-tag", None, False, "Release tag"),
+        ("http-403", None, False, "HTTP 403"),
+        ("http-404-by-id", 12345, True, "HTTP 404"),
+        ("retry-after", None, False, "Retry-After"),
+        ("ssl-cert", None, False, "certificate"),
+        ("published-when-expect-draft", 12345, True, "draft state"),
+    ],
+)
+def test_await_propagation_fails_fast_on_terminal_mismatches(
+    tmp_path, monkeypatch, case, release_id, expected_draft, error_match
+):
+    for name in ASSETS:
+        (tmp_path / name).write_bytes(name.encode())
+    good = release_payload(draft=False)["assets"]
+    wrong = {**good[0], "digest": "sha256:" + "0" * 64}
+    null_second = {**good[1], "digest": None}
+
+    responses = {
+        "wrong-digest": json.dumps({"tag_name": "v0.3.8", "draft": False, "assets": [wrong, *good[1:]]}).encode(),
+        "wrong-digest-with-null-sibling": json.dumps({"tag_name": "v0.3.8", "draft": False, "assets": [wrong, null_second, good[2]]}).encode(),
+        "extra-asset": json.dumps({"tag_name": "v0.3.8", "draft": False, "assets": [*good, {"name": "extra.bin"}]}).encode(),
+        "extra-asset-while-missing": json.dumps({"tag_name": "v0.3.8", "draft": False, "assets": [{"name": "extra.bin"}]}).encode(),
+        "wrong-tag": json.dumps(release_payload(draft=False, tag="v0.3.9")).encode(),
+        "http-403": HTTPError("https://api.github.com", 403, "", {}, None),
+        "http-404-by-id": HTTPError("https://api.github.com/repos/o/r/releases/12345", 404, "", {}, None),
+        "retry-after": HTTPError("https://api.github.com", 404, "", {"Retry-After": "30"}, None),
+        "ssl-cert": ssl.SSLCertVerificationError(1, "certificate verify failed"),
+        "published-when-expect-draft": json.dumps(release_payload(draft=False)).encode(),
+    }
+    lookup, sleeps = lookups(monkeypatch, responses[case])
+    with pytest.raises(guard.ReleaseGuardError, match=error_match):
+        guard.verify_live_release(
+            "owner/repo",
+            "v0.3.8",
+            "token",
+            tmp_path,
+            retries=4,
+            release_id=release_id,
+            expected_draft=expected_draft,
+            await_propagation=True,
+        )
+    assert lookup.call_count == 1
+    assert sleeps == []
+
+
+def test_dirty_working_tree_cannot_fool_artifact_verification(tmp_path):
+    root = tmp_path / "repo"
+    root.mkdir()
+    _release_source(root, "# Contributing\n\n### v0.9.1\n\nSynthetic final notes.\n")
+    (root / "pyproject.toml").write_text(
+        '[build-system]\nrequires = ["setuptools"]\nbuild-backend = "setuptools.build_meta"\n\n'
+        '[project]\nname = "impacts-protocol"\nversion = "0.9.1"\n\n'
+        '[project.scripts]\nimpacts = "impacts_protocol.cli:main"\n\n'
+        '[tool.setuptools]\npackage-dir = {"" = "src"}\npackages = ["impacts_protocol"]\n',
+        encoding="utf-8",
+    )
+    pkg = root / "src" / "impacts_protocol"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text('VERSION = "0.9.1"\n', encoding="utf-8")
+    (pkg / "cli.py").write_text("def main():\n    return 0\n", encoding="utf-8")
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=root, check=True, capture_output=True)
+
+    git("init", "--quiet")
+    git("config", "user.name", "Release Guard Test")
+    git("config", "user.email", "release-guard@example.invalid")
+    git("add", "--all")
+    git("commit", "--quiet", "-m", "clean head")
+
+    wheel_name, source_name, checksum_name = guard.expected_assets("0.9.1")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+
+    def write_wheel(code_bytes: bytes) -> None:
+        with zipfile.ZipFile(dist / wheel_name, "w") as archive:
+            archive.writestr(
+                "impacts_protocol-0.9.1.dist-info/METADATA",
+                "Name: impacts-protocol\nVersion: 0.9.1\n",
+            )
+            archive.writestr(
+                "impacts_protocol-0.9.1.dist-info/entry_points.txt",
+                "[console_scripts]\nimpacts = impacts_protocol.cli:main\n",
+            )
+            archive.writestr("impacts_protocol/__init__.py", code_bytes)
+            archive.writestr("impacts_protocol/cli.py", b"def main():\n    return 0\n")
+
+    def write_source_archive() -> None:
+        subprocess.run(
+            [
+                "git",
+                "archive",
+                "--format=tar.gz",
+                "--prefix=impacts-protokoll-0.9.1/",
+                "HEAD",
+                f"--output={dist / source_name}",
+            ],
+            cwd=root,
+            check=True,
+            capture_output=True,
+        )
+
+    def write_checksums() -> None:
+        (dist / checksum_name).write_text(
+            f"{guard.file_sha256(dist / wheel_name)}  {wheel_name}\n"
+            f"{guard.file_sha256(dist / source_name)}  {source_name}\n",
+            encoding="utf-8",
+        )
+
+    clean_bytes = b'VERSION = "0.9.1"\n'
+    dirty_bytes = b'VERSION = "0.9.1-dirty"\n'
+    write_wheel(clean_bytes)
+    write_source_archive()
+    write_checksums()
+    assert guard.verify_artifacts(root, dist, "v0.9.1") == "0.9.1"
+
+    # Dirty uncommitted edit on disk: clean HEAD artifacts MUST still pass.
+    (pkg / "__init__.py").write_bytes(dirty_bytes)
+    assert guard.verify_artifacts(root, dist, "v0.9.1") == "0.9.1"
+
+    # A wheel built from the dirty working tree MUST fail against committed HEAD.
+    write_wheel(dirty_bytes)
+    write_checksums()
+    with pytest.raises(guard.ReleaseGuardError, match="Wheel member differs"):
+        guard.verify_artifacts(root, dist, "v0.9.1")
+
+    # Restore clean wheel, tamper source archive to match dirty working tree -> MUST fail.
+    write_wheel(clean_bytes)
+    with tarfile.open(dist / source_name, "r:gz") as reader:
+        members = []
+        for member in reader.getmembers():
+            body = reader.extractfile(member)
+            data = body.read() if body is not None else None
+            if member.name == "impacts-protokoll-0.9.1/src/impacts_protocol/__init__.py":
+                data = dirty_bytes
+                member.size = len(data)
+            members.append((member, data))
+    with tarfile.open(dist / source_name, "w:gz") as writer:
+        for member, data in members:
+            writer.addfile(member, io.BytesIO(data) if data is not None else None)
+    write_checksums()
+    with pytest.raises(guard.ReleaseGuardError, match="Source member differs"):
+        guard.verify_artifacts(root, dist, "v0.9.1")
+
+
+def _init_git(path: Path) -> None:
+    subprocess.run(["git", "init", "--quiet"], cwd=path, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Export Test"], cwd=path, check=True)
+    subprocess.run(["git", "config", "user.email", "export@example.invalid"], cwd=path, check=True)
+
+
+def _populate_public_source(source: Path) -> None:
+    source.mkdir(parents=True, exist_ok=True)
+    _init_git(source)
+    for entry in guard.PUBLIC_PATHS:
+        if entry.endswith("/"):
+            target = source / entry / "keep.txt"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"allowlisted {entry}\n", encoding="utf-8")
+        else:
+            (source / entry).write_text(f"file {entry}\n", encoding="utf-8")
+    (source / ".gitattributes").write_text("* -text\n", encoding="utf-8")
+    (source / "06_evaluations" / "über.bin").write_bytes(b"\x00\xff\xfe\n")
+    script = source / "src" / "run.sh"
+    script.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    script.chmod(0o755)
+    # Private files outside PUBLIC_PATHS
+    (source / "docs").mkdir()
+    (source / "docs" / "private.md").write_text("private\n", encoding="utf-8")
+    (source / "uv.lock").write_text("version = 1\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--all"], cwd=source, check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", "source commit"], cwd=source, check=True)
+
+
+def test_export_tree_preserves_modes_bytes_non_ascii_excludes_private_and_drops_ghosts(tmp_path):
+    source = tmp_path / "source"
+    dest = tmp_path / "public"
+    _populate_public_source(source)
+    dest.mkdir()
+    _init_git(dest)
+    (dest / "stale").mkdir()
+    (dest / "stale" / "ghost.txt").write_text("ghost\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--all"], cwd=dest, check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", "old public"], cwd=dest, check=True)
+    old_dest_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dest, text=True).strip()
+    source_head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+
+    summary = guard.export_tree(source, "HEAD", dest)
+    assert summary["source_commit"] == source_head
+    assert summary["excluded_paths"] == ["docs", "uv.lock"]
+    assert summary["exported_files"] == len(guard._tree_entries(source, source_head, guard.PUBLIC_PATHS))
+    assert not (dest / "stale" / "ghost.txt").exists()
+    assert not (dest / "uv.lock").exists()
+    assert not (dest / "docs").exists()
+    assert (dest / "06_evaluations" / "über.bin").read_bytes() == b"\x00\xff\xfe\n"
+    staged = subprocess.check_output(["git", "ls-files", "-s", "-z"], cwd=dest)
+    assert b"100755 " in staged and b"\tsrc/run.sh\x00" in staged
+    # Never commits in dest and never modifies source.
+    assert subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dest, text=True).strip() == old_dest_head
+    assert subprocess.check_output(["git", "status", "--porcelain"], cwd=source) == b""
+
+    # CLI export subcommand prints file count, tree OID, and excluded private paths.
+    dest_cli = tmp_path / "public-cli"
+    dest_cli.mkdir()
+    _init_git(dest_cli)
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(GUARD_PATH),
+            "export",
+            "--source",
+            str(source),
+            "--rev",
+            source_head,
+            "--dest",
+            str(dest_cli),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert f"exported_files={summary['exported_files']}" in result.stdout
+    assert f"tree_oid={summary['tree_oid']}" in result.stdout
+    assert "excluded=docs, uv.lock" in result.stdout
+
+
+def test_export_tree_refuses_dirty_same_non_git_missing_and_symlink_inputs(tmp_path):
+    source = tmp_path / "source"
+    _populate_public_source(source)
+
+    with pytest.raises(guard.ReleaseGuardError, match="does not exist"):
+        guard.export_tree(source, "HEAD", tmp_path / "missing")
+
+    non_git = tmp_path / "plain"
+    non_git.mkdir()
+    with pytest.raises(guard.ReleaseGuardError):
+        guard.export_tree(source, "HEAD", non_git)
+
+    with pytest.raises(guard.ReleaseGuardError, match="separate Git repository"):
+        guard.export_tree(source, "HEAD", source)
+
+    dest = tmp_path / "public"
+    dest.mkdir()
+    _init_git(dest)
+    (dest / "tracked.txt").write_text("clean\n", encoding="utf-8")
+    subprocess.run(["git", "add", "--all"], cwd=dest, check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", "clean"], cwd=dest, check=True)
+
+    # Dirty untracked file
+    (dest / "untracked.txt").write_text("dirty\n", encoding="utf-8")
+    with pytest.raises(guard.ReleaseGuardError, match="dirty"):
+        guard.export_tree(source, "HEAD", dest)
+    (dest / "untracked.txt").unlink()
+
+    # Dirty tracked modification
+    (dest / "tracked.txt").write_text("modified\n", encoding="utf-8")
+    with pytest.raises(guard.ReleaseGuardError, match="dirty"):
+        guard.export_tree(source, "HEAD", dest)
+    (dest / "tracked.txt").write_text("clean\n", encoding="utf-8")
+
+    # Symlink inside allowlisted source directory must be refused without touching dest.
+    (source / "06_evaluations" / "link").symlink_to("keep.txt")
+    subprocess.run(["git", "add", "06_evaluations/link"], cwd=source, check=True)
+    subprocess.run(["git", "commit", "--quiet", "-m", "add symlink"], cwd=source, check=True)
+    with pytest.raises(guard.ReleaseGuardError, match="Symlink"):
+        guard.export_tree(source, "HEAD", dest)
+    assert (dest / "tracked.txt").read_text(encoding="utf-8") == "clean\n"

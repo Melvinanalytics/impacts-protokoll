@@ -41,18 +41,21 @@ Ask three questions when cutting, and again before a repository moves its protoc
 
 ### Commercial boundary cut
 
-Keep four commercial responsibilities distinct before drawing any tree:
+Operationalize [Demand and Supply](../../impacts-method.md#demand-and-supply) by keeping the following commercial responsibilities distinct before drawing any tree:
 
 | Responsibility | Home / form | Trigger (`Auslöser`) | Output / decoupling point |
 |---|---|---|---|
 | **Offering & Leistungsstückliste** | `grundlagen/` (Knowledge Bundle) | Owner's commercial decision (new revision) | Stable promise, scope and shared `Leistungsstückliste`, with pricing rules and delivery format beside it, not as components inside it; never a Pipeline |
-| **Demand pipeline** (`angebot`) | `hauptprozesse/`, or its existing home or job section until a Pipeline is earned | Enquiry or holder's decision to bid | Submitted offer and, on award, a **Commitment** record in `records/` (or negative end) |
-| **Delivery pipeline** (`auftrag`) | `hauptprozesse/`, or its existing home or job section for single-pass work | Signed Commitment or call-off | Fulfilled `Leistung` against the Commitment; reads shared capacity/inventory across the decoupling point |
-| **Supply / capacity pipeline** (`beschaffung`) | Separate `hauptprozesse/`, or its existing home or job section, on the supply side of the **decoupling point** | Forecast, stock/capacity threshold or supply schedule (never one customer order unless made-to-order) | Updated shared **Subject / Inventory / Capacity record** in `records/` that Delivery reads |
+| **Customer journey** (Demand) | Existing customer or opportunity record when needed | Observed contact or renewed need | Decision, fulfillment experience and subsequent use where known |
+| **Customer-specific offer** (`angebot`) | `hauptprozesse/`, or its existing home or job section until a Pipeline is earned | Enquiry or holder's decision to bid | Agreed endpoint: [approved draft](datenbezug.md#offer-example), submitted revision, decision or documented stop. Record a commitment on award. |
+| **Supply fulfillment** (`auftrag`) | `hauptprozesse/`, or its existing home or job section for single-pass work | Signed Commitment or call-off | Fulfilled `Leistung` against the Commitment; reads shared capacity/inventory across the decoupling point |
+| **Shared readiness** (`beschaffung`) | Separate `hauptprozesse/`, or its existing home or job section, on the supply side of the **decoupling point** | Forecast, stock threshold or supply schedule for shared readiness. Trace order-specific procurement to its order. | Updated shared **Subject / Inventory / Capacity record** in `records/` that Delivery reads |
 
-In provider-to-customer work these responsibilities span two workspaces: the Offering and internal commercial pricing stay in the provider workspace, while customer facts, the offer draft and the commitment live in the customer workspace. Connect the two by explicit references and joints, and carry neither customer facts into the provider workspace nor internal pricing into customer text. An Offering need not lead to a Pipeline: training or advisory work can be delivered from the Offering through an existing home.
+A separate offer process can precede, accompany or follow lead development. Its preparation may run alongside fulfillment for other orders. Give it its own Hauptprozess when independently owed and accepted under [Hauptprozess](#hauptprozess), even if no order follows. A standard price shown at checkout may need no separate process. The accepted offer can bind scope without becoming a component of the final product. Include it in the Leistungsstückliste only if the recipient is owed the document as part of that delivery.
 
-A **decoupling point** is the shared record (`records/`) where forecast- or threshold-triggered supply meets order-triggered delivery. Supply writes to that record via permitted [writeback](../../binding.md#record-writeback); Delivery reads it as a declared input without routing back into Supply. Made-to-order work with no shared buffer has no decoupling record between Supply and Delivery, so procurement stays inside or directly triggered by the Delivery order under rule 1.
+When provider and customer have separate workspaces, the Offering and internal commercial pricing stay in the provider workspace, while customer facts, the offer draft and the commitment live in the customer workspace. Connect the two by explicit references and joints, and carry neither customer facts into the provider workspace nor internal pricing into customer text. An Offering need not lead to a Pipeline: training or advisory work can be delivered from the Offering through an existing home.
+
+A **decoupling point** is the shared record (`records/`) where forecast- or threshold-triggered supply meets order-triggered delivery. The readiness process writes to that record via permitted [writeback](../../binding.md#record-writeback); Delivery reads it as a declared input without routing back into procurement. Made-to-order work with no shared buffer has no decoupling record between readiness and delivery, so procurement stays inside or directly triggered by the Delivery order under rule 1.
 
 ## Teilprozess
 
@@ -107,7 +110,7 @@ Synthetic decision `entscheidung:planung-11` records the planning holder, 2026-1
 
 `hypothesis`: design example, not observed execution evidence. One Vorgang per obligation; each end lands at the subject record, and only a declared Auslöser line opens the next Vorgang.
 
-| Link | `angebot` (Demand) | `auftrag` (Delivery) | `beschaffung` (Supply / capacity) |
+| Link | `angebot` (offer) | `auftrag` (Delivery) | `beschaffung` (readiness) |
 |---|---|---|---|
 | Owed for | One enquiry `anfrage-007`, to the enquiring client | One order for that enquiry, to the same client | One replenishment batch or capacity block, to operations |
 | Auslöser | The holder's decision to bid on `anfrage-007`; checking the enquiry before it is its own obligation, owed to that holder from their request to check, and ends at that decision, because nothing is owed at a public enquiry's receipt | The written award: "Order for offer `anfrage-007`, carries the agreed scope; opens on the client's signed award; requires the offer in its submitted revision" | Forecast threshold or reorder point crossed on shared inventory/capacity record `records/kapazitaet/pool.md` (decoupling point) |

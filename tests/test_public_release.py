@@ -20,18 +20,53 @@ from tests import VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# One allowlist for the release surface.
-PUBLIC_PATHS = (
-    '.gitignore', '.gitattributes', '.github/', 'AGENTS.md', 'CONTEXT.md', 'CONTRIBUTING.md', 'LICENSE', 'README.md', 'FIRST-WIN.md', 'pyproject.toml',
-    '02_protocol/', '06_evaluations/', 'src/', 'tests/',
-)
-# The one source-only root-router row; the export tool reads this literal from the pinned commit.
-SOURCE_ONLY_ROW = '| Design record:'
+
+def _load_release_guard():
+    path = ROOT / ".github/scripts/release_guard.py"
+    spec = importlib.util.spec_from_file_location("release_guard_for_public_release", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# One canonical allowlist owned by .github/scripts/release_guard.py.
+PUBLIC_PATHS = _load_release_guard().PUBLIC_PATHS
 RULE_ANCHOR = re.compile(r"(?<![\w./-])(02_protocol/[A-Za-z0-9_./-]+\.md)#([^\s`)\];,'\"]+)")
 
 
 def export_files(root):
     files = {}
+    root = Path(root)
+    if (root / ".git").exists():
+        raw = subprocess.check_output(
+            ["git", "ls-tree", "-r", "-z", "HEAD", "--", *PUBLIC_PATHS],
+            cwd=root,
+        )
+        entries = []
+        for row in raw.split(b"\0"):
+            if not row:
+                continue
+            meta, rel_bytes = row.split(b"\t", 1)
+            mode = meta.split(b" ", 1)[0]
+            relative = rel_bytes.decode("utf-8")
+            assert mode != b"120000", f"Symlink in export: {relative}"
+            entries.append(relative)
+        for entry in PUBLIC_PATHS:
+            if entry.endswith("/"):
+                assert any(rel.startswith(entry) for rel in entries), f"Missing allowlisted path: {entry}"
+            else:
+                assert entry in entries, f"Missing allowlisted path: {entry}"
+        for relative in entries:
+            candidate = root / relative
+            assert not candidate.is_symlink(), f"Symlink in export: {relative}"
+            assert candidate.is_file(), f"Missing tracked export file: {relative}"
+            files[relative] = (
+                candidate.read_text(encoding="utf-8")
+                if relative.endswith(".md")
+                else candidate.read_bytes()
+            )
+        return files
     for entry in PUBLIC_PATHS:
         path = root / entry
         assert path.exists(), f'Missing allowlisted path: {entry}'
@@ -41,8 +76,11 @@ def export_files(root):
             if not candidate.is_file() or '__pycache__' in candidate.parts or candidate.suffix == '.pyc':
                 continue
             relative = candidate.relative_to(root).as_posix()
-            files[relative] = candidate.read_text(encoding='utf-8')
-    files['CONTEXT.md'] = '\n'.join(line for line in files['CONTEXT.md'].splitlines() if not line.startswith(SOURCE_ONLY_ROW))
+            files[relative] = (
+                candidate.read_text(encoding='utf-8')
+                if relative.endswith('.md')
+                else candidate.read_bytes()
+            )
     return files
 
 
@@ -137,6 +175,7 @@ def test_native_portability_workflows_bind_reports_to_the_frozen_corpus():
         assert "macos-latest" in native
         assert 'python-version: "3.12"' in native
         assert "06_evaluations/conformance/run.py" in native
+        assert "2>&1" not in native
         assert "$runnerExit -ne 0" in native
         assert "cases.json" in (ROOT / ".github/scripts/test_evidence.py").read_text()
         assert not re.search(r"total\s*[=:]\s*\d+", native)
@@ -155,19 +194,34 @@ def test_native_portability_workflows_bind_reports_to_the_frozen_corpus():
     release_native = release[release.index("  native-conformance:\n") : release.index("\n  build:\n")]
     assert "^v[0-9]+\\.[0-9]+\\.[0-9]+$" in release_native
     assert release_native.index("Validate requested tag name") < release_native.index("Check out the exact tagged source")
-    assert "ref: ${{ env.RELEASE_TAG }}" in release_native
+    assert "ref: refs/tags/${{ env.RELEASE_TAG }}" in release_native
     assert "fetch-depth: 0" in release_native
     assert "Transfer native conformance evidence" in release_native
-    assert "${{ github.run_attempt }}-${{ matrix.os }}" in release_native
+    assert "name: release-native-evidence-${{ env.RELEASE_TAG }}-${{ matrix.os }}" in release_native
+    assert "overwrite: true" in release_native
+    assert "retention-days: 7" in release_native
     build = release[release.index("  build:\n") : release.index("\n  publish:\n")]
     publish = release[release.index("  publish:\n") :]
     assert "needs: native-conformance" in build
-    assert "Download current-attempt native evidence" in build
+    assert "Download native conformance evidence" in build
+    assert "pattern: release-native-evidence-${{ env.RELEASE_TAG }}-*" in build
     assert "merge-multiple: true" in build
     assert "release-test-evidence-${{ env.RELEASE_TAG }}" in build
     assert "needs: build" in publish
     assert "--reports \"${RUNNER_TEMP}/test-evidence\"" in publish
     assert "--root ." in publish
+
+
+def test_ci_workflow_checks_source_invariants_runtime_lock_and_timeouts():
+    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert ci.count("timeout-minutes: 25") == 2
+    assert '--no-build-isolation -e ".[test]"' in ci
+    assert "Check release source invariants" in ci
+    assert "release_guard.py source --root ." in ci
+    assert "Smoke-test bounded Linux runtime lock" in ci
+    assert "${RUNNER_TEMP}/runtime-lock-venv" in ci
+    assert ".github/scripts/install_runtime.py" in ci
+    assert '"${venv}/bin/impacts" --version' in ci
 
 
 def test_public_docs_contain_no_workstation_paths():
@@ -427,7 +481,7 @@ def test_current_entry_instructions_match_distribution_version():
     assert checksum_recipe.index("sha256sums") < checksum_recipe.index(
         f"impacts_protocol-{VERSION}-py3-none-any.whl"
     )
-    for term in ("wheel", "complete source archive", "`sha256sums`", "every listed asset"):
+    for term in ("wheel", "complete source archive", "`sha256sums`", "every listed asset", "sha256sum -c sha256sums"):
         assert term in checksum_recipe
 
 
@@ -469,8 +523,13 @@ def test_tag_workflow_separates_read_only_build_from_publication():
     publish_pypi = workflow[workflow.index("  publish-pypi:\n") :]
     assert "contents: read" in build
     assert "contents: write" not in build
+    assert "timeout-minutes: 45" in build
+    assert build.count('--no-build-isolation -e ".[test]"') == 2
     assert "pip install" in build
     assert "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a" in build
+    assert "retention-days: 1" not in workflow
+    assert workflow.count("retention-days: 7") == 3
+    assert workflow.count("ref: refs/tags/${{ env.RELEASE_TAG }}") == 4
     assert "contents: write" in publish
     assert "pip install" not in publish
     assert "python -m build" not in publish
@@ -478,12 +537,36 @@ def test_tag_workflow_separates_read_only_build_from_publication():
     assert "git cat-file -t" in workflow
     assert "git merge-base --is-ancestor HEAD refs/remotes/origin/main" in workflow
     assert "Expected zero or one Release" in publish
+    assert "already_published=true" in publish
     assert "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets" in publish
     assert "--hostname" not in publish
     assert "python3 -c 'import sys; assert sys.version_info >= (3, 11)'" in publish
     assert "\n          python " not in publish
     assert "--release-id" in workflow
     assert "--expect-draft" in workflow
+    assert "--expect-published" in workflow
+    assert "--await-propagation" in workflow
+
+    replace_step = publish[
+        publish.index("      - name: Replace draft assets with the checked set") :
+        publish.index("      - name: Verify existing published Release (read-only)")
+    ]
+    readonly_step = publish[
+        publish.index("      - name: Verify existing published Release (read-only)") :
+        publish.index("      - name: Verify draft, publish by ID, then verify public Release")
+    ]
+    publish_step = publish[
+        publish.index("      - name: Verify draft, publish by ID, then verify public Release") :
+    ]
+    assert "if: steps.draft.outputs.already_published != 'true'" in replace_step
+    assert "if: steps.draft.outputs.already_published == 'true'" in readonly_step
+    assert "if: steps.draft.outputs.already_published != 'true'" in publish_step
+    assert "gh api" not in readonly_step
+    assert "release_guard.py live" in readonly_step
+    assert "--expect-published" in readonly_step
+    assert '--dist "${DIST_DIR}"' in readonly_step
+    assert publish_step.count("--await-propagation") == 3
+
     body_patch = publish.index("gh api --method PATCH")
     body_response_check = publish.index(".tag_name == $tag and .draft == true", body_patch)
     draft_recheck = publish.index("release_guard.py live", body_response_check)
@@ -491,7 +574,10 @@ def test_tag_workflow_separates_read_only_build_from_publication():
     final_verify = publish.rindex("release_guard.py live")
     assert body_patch < body_response_check < draft_recheck < publish_by_id < final_verify
     assert '--release-id "${RELEASE_ID}" --expect-draft' in publish[draft_recheck:publish_by_id]
+    assert "--await-propagation" in publish[draft_recheck:publish_by_id]
     assert '-f tag_name="${RELEASE_TAG}" -F draft=false' in publish[publish_by_id:final_verify]
+    assert "--expect-published" in publish[final_verify:]
+    assert "--await-propagation" in publish[final_verify:]
     assert "--token" not in publish
     assert "needs: [build, publish]" in publish_pypi
     assert "id-token: write" in publish_pypi
@@ -589,6 +675,68 @@ fi
     assert '"tag_name":"v0.3.19"' in patch_capture.read_text()
 
 
+@pytest.mark.parametrize(
+    ("draft_state", "expected_already_published"),
+    [("false", "true"), ("true", "false")],
+)
+def test_draft_step_emits_already_published_without_mutating_existing_release(
+    tmp_path, draft_state, expected_already_published
+):
+    bash = shutil.which("bash")
+    if bash is None or shutil.which("jq") is None:
+        pytest.skip("release workflow shell check requires bash and jq")
+
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    step = workflow[
+        workflow.index("      - name: Create or reuse exactly one hidden draft") :
+        workflow.index("      - name: Replace draft assets with the checked set")
+    ]
+    script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+
+    stub_bin = tmp_path / "bin"
+    stub_bin.mkdir()
+    mutated = tmp_path / "mutated"
+    gh = stub_bin / "gh"
+    gh.write_text(f"""#!/bin/sh
+for arg in "$@"; do
+  if [ "$arg" = "POST" ] || [ "$arg" = "PATCH" ] || [ "$arg" = "DELETE" ]; then
+    touch "{mutated}"
+    exit 99
+  fi
+done
+printf '[[{{"id": 424242, "tag_name": "v0.13.1", "draft": {draft_state}}}]]\\n'
+""")
+    gh.chmod(0o755)
+
+    runner_temp = tmp_path / "runner-temp"
+    runner_temp.mkdir()
+    github_output = tmp_path / "github-output.txt"
+    env = os.environ.copy()
+    env.update({
+        "PATH": os.pathsep.join((str(stub_bin), env.get("PATH", ""))),
+        "RELEASE_TAG": "v0.13.1",
+        "GITHUB_REPOSITORY": "example/protocol",
+        "RUNNER_TEMP": str(runner_temp),
+        "GITHUB_OUTPUT": str(github_output),
+    })
+    result = subprocess.run(
+        [bash, "-e", "-c", script],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not mutated.exists()
+    outputs = dict(
+        line.split("=", 1) for line in github_output.read_text(encoding="utf-8").splitlines()
+    )
+    assert outputs == {
+        "release_id": "424242",
+        "already_published": expected_already_published,
+    }
+
+
 def test_push_and_manual_runs_share_one_concurrency_key_per_tag():
     workflow = (ROOT / ".github/workflows/release.yml").read_text()
     group = next(line.strip() for line in workflow.splitlines() if line.strip().startswith("group:"))
@@ -598,6 +746,8 @@ def test_push_and_manual_runs_share_one_concurrency_key_per_tag():
 
 
 def test_release_guard_verifies_exact_wheel_members_against_head(tmp_path):
+    if not (ROOT / ".git").exists() or shutil.which("git") is None:
+        pytest.skip("wheel-member check against HEAD requires a Git checkout")
     path = ROOT / ".github/scripts/release_guard.py"
     spec = importlib.util.spec_from_file_location("release_guard_wheel_check", path)
     assert spec and spec.loader

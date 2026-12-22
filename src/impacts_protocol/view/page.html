@@ -668,7 +668,7 @@ const WORDS = {
     "step_queues": "Warteschlangen je Arbeitsschritt",
     "plan_sub": "Plan nach Phase und Verantwortung. Schritte aufklappen, um Voraussetzungen und Prüfung zu lesen.",
     "requires_all": "Benötigt alle",
-    "outcomes": "Mögliche Ergebnisse",
+    "outcomes": "Entscheidungsausgänge",
     "exception": "Ausnahme",
     "plans": "Pläne",
     "funnel_scope": "Stage-Records unter records/ und verknüpfte Records; jede Adresse einmal. Keine allgemeine Stufenreihenfolge.",
@@ -1053,7 +1053,7 @@ const WORDS = {
     "step_queues": "Queues per Arbeitsschritt",
     "plan_sub": "Design by phase and owner. Expand a step to see its prerequisites and check.",
     "requires_all": "Requires all",
-    "outcomes": "Outcomes",
+    "outcomes": "Decision exits",
     "exception": "Exception",
     "plans": "Plans",
     "funnel_scope": "Stage records under records/ and linked records; each address counted once. No universal stage order.",
@@ -2453,6 +2453,9 @@ function selectionPage() {
     const owners = [...ownerKeys.map(k => sourced(n, fieldLine(k), value(n.meta[k]))),
       ...(n.owners || []).map(x => sourced(n, x.line, inline(x.spans)))];
     const owner = owners.length ? kv(W.verantwortlich, owners) : null;
+    const contact = n.meta.customer_touchpoint;
+    const touchpoint = contact ? kv(W.kundenkontakt, sourced(n, fieldLine("customer_touchpoint"),
+      contact === "sacred" ? sacredPill() : h("span", {title: contact, text: W.menschlich_standard}))) : null;
     const part = nodes.get(n.parent);
     const jobPart = parts.find(p => p.area === "job");
     put(sheetNav(crumbs([vorgang ? crumb("V", vorgangTitle, () => open(vorgang.id)) : null,
@@ -2461,7 +2464,7 @@ function selectionPage() {
         [n.title ? kv(W.name, h("h1", {text: n.title, title: n.path + W.zeile_3 + n.title_line})) : null,
           n.job_summary ? kv(W.auftrag, sourced(n, jobPart ? (jobPart.blocks.find(b => b.type === "para") || jobPart).line : metaLine, inline(n.job_summary))) : null,
           part ? kv(W.gehort_zu, [stepButton(part.id), " · ", stepButton(hp.id)]) : null],
-        [owner, kv(vorgang ? W.fortschritt : W.stand, [vorgang ? sourced(vorgang, vorgang.meta_lines ? vorgang.meta_lines[0] : 1, [standBadge(stand), stagePill(stand), leistungPill(stand),
+        [owner, touchpoint, kv(vorgang ? W.fortschritt : W.stand, [vorgang ? sourced(vorgang, vorgang.meta_lines ? vorgang.meta_lines[0] : 1, [standBadge(stand), stagePill(stand), leistungPill(stand),
           stand.step ? stepButton(stand.step, stand.step_title) : null, stand.nummer ? h("small", {text: W.versuch_2 + stand.nummer}) : null]) : h("small", {text: rev8(revision), title: String(revision)}), fileStand(n)]),
           kv(W.schicht, [vorgang ? W.vorgang : W.definition, " ", h("span", {class: "tag", text: vorgang ? W.vorgang_chip : W.definition_chip})])]),
         row(section("job"), section("inputs"), section("processing")),

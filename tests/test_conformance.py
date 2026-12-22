@@ -1,3 +1,4 @@
+from copy import deepcopy
 import errno
 import importlib.util
 import json
@@ -100,6 +101,76 @@ def test_runner_accepts_valid_reports_and_nullable_tool_version(tmp_path):
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "PASS application-valid" in result.stdout
+
+
+def test_runner_resolves_relative_candidate_path_once_and_keeps_bare_command(tmp_path):
+    runner = _runner_module()
+    assert runner._resolve_candidate(["impacts", "--flag"]) == ["impacts", "--flag"]
+    resolved = runner._resolve_candidate(["./sub/impacts", "--flag"])
+    assert Path(resolved[0]).is_absolute() and resolved[1:] == ["--flag"]
+
+    if os.name == "posix":
+        wrapper = tmp_path / "bin" / "relative-candidate.py"
+        wrapper.parent.mkdir()
+        wrapper.write_text(
+            f"#!{sys.executable}\n" + _emit_report(valid=True),
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(RUNNER),
+                "--command-json",
+                json.dumps(["./bin/relative-candidate.py"]),
+                "--case",
+                "application-valid",
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "PASS application-valid" in result.stdout
+
+
+def test_runner_preserves_relative_symlink_candidate_without_dereferencing(tmp_path, monkeypatch):
+    runner = _runner_module()
+    base = tmp_path.resolve()
+    target = base / "real" / "candidate.py"
+    target.parent.mkdir(parents=True)
+    recorded = base / "argv0.txt"
+    target.write_text(
+        f"#!{sys.executable}\n"
+        f"from pathlib import Path\n"
+        f"import sys\n"
+        f"Path({str(recorded)!r}).write_text(sys.argv[0], encoding='utf-8')\n"
+        + _emit_report(valid=True),
+        encoding="utf-8",
+    )
+    link = base / ".venv" / "bin" / "candidate"
+    link.parent.mkdir(parents=True)
+    try:
+        link.symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    monkeypatch.chdir(base)
+    resolved = runner._resolve_candidate([".venv/bin/candidate", "-B"])
+    assert resolved == [str(link), "-B"]
+    assert Path(resolved[0]).is_symlink()
+    assert Path(resolved[0]) != target
+    assert Path(resolved[0]).resolve() == target
+
+    if os.name == "posix":
+        target.chmod(0o755)
+        manifest, cases = runner._load_manifest()
+        case = next(c for c in cases if c["id"] == "application-valid")
+        exit_code = runner.run_cases([".venv/bin/candidate"], [case], manifest, timeout=10.0)
+        assert exit_code == 0
+        assert recorded.read_text(encoding="utf-8") == str(link)
+        assert recorded.read_text(encoding="utf-8") != str(target)
 
 
 def test_runner_accepts_fixed_hash_vector_report(tmp_path):
@@ -311,6 +382,7 @@ def test_manifest_loader_rejects_duplicate_keys_and_non_finite_values(tmp_path, 
         (errno.EILSEQ, True),
         (errno.EEXIST, False),
         (errno.EACCES, False),
+        (errno.EPERM, False),
         (errno.ENOSPC, False),
     ],
 )
@@ -329,6 +401,7 @@ def test_invalid_filename_setup_does_not_swallow_real_setup_errors(
     def fail_open(*_args, **_kwargs):
         raise OSError(error_number, "simulated filesystem result")
 
+    monkeypatch.setattr(runner.sys, "platform", "darwin")
     monkeypatch.setattr(runner.os, "open", fail_open)
     if is_unsupported:
         with pytest.raises(runner.UnsupportedCase):
@@ -337,6 +410,38 @@ def test_invalid_filename_setup_does_not_swallow_real_setup_errors(
         with pytest.raises(runner.ConformanceError) as raised:
             runner._create_invalid_utf8_file(root, specification)
         assert not isinstance(raised.value, runner.UnsupportedCase)
+
+        if error_number == errno.EPERM:
+            assert str(raised.value).count("simulated filesystem result") == 2
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX filename bytes")
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_invalid_filename_eperm_with_writable_sibling(tmp_path, monkeypatch, platform):
+    runner = _runner_module()
+    specification = {"parent": "input", "name_hex": "ff", "content_hex": "61"}
+    original_open = os.open
+    probes = []
+
+    def reject_invalid(path, *args, **kwargs):
+        if os.path.basename(path) == b"\xff":
+            raise OSError(errno.EPERM, "Operation not permitted")
+        if isinstance(path, bytes) and os.path.basename(path).startswith(b".impacts-utf8-probe-"):
+            probes.append(os.path.dirname(path))
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(runner.sys, "platform", platform)
+    monkeypatch.setattr(runner.os, "open", reject_invalid)
+    if platform == "darwin":
+        with pytest.raises(runner.UnsupportedCase, match="valid sibling writable"):
+            runner._create_invalid_utf8_file(tmp_path, specification)
+        assert probes == [os.fsencode(tmp_path / "input")]
+    else:
+        with pytest.raises(runner.ConformanceError) as raised:
+            runner._create_invalid_utf8_file(tmp_path, specification)
+        assert not isinstance(raised.value, runner.UnsupportedCase)
+        assert not probes
+    assert not list(tmp_path.rglob(".impacts-utf8-probe-*"))
 
 
 @pytest.mark.parametrize(
@@ -600,7 +705,7 @@ def test_frozen_topology_finding_preserves_the_independent_case(tmp_path, case_i
     (False, "preview_pin", "false", "preview_pin"),
     (False, "preview_pin", None, "preview_pin"),
     (False, "protocol_citations_checked", 0, "protocol_citations_checked"),
-    (True, "plans", [{"id": "x"}], "plans must be empty"),
+    (True, "plans", [{"id": "x", "path": "x", "steps": []}], "plans must be empty"),
     (False, "plans", {}, "plans must be a list"),
 ])
 def test_validate_report_distinguishes_skipped_from_checked(skipped, field, value, reason):
@@ -625,11 +730,12 @@ def test_validate_report_distinguishes_skipped_from_checked(skipped, field, valu
         runner._check_report({**report, field: value}, case, Path("/synthetic"), 0)
 
 
-def test_plan_review_join_distinguishes_full_join_from_single_dependency():
+def _validation_example(case_id):
     runner = _runner_module()
     _, cases = runner._load_manifest()
-    case, = [c for c in cases if c["id"] == "plan-review-join"]
-    base = {
+    case = next(c for c in cases if c["id"] == case_id)
+    expected = case["expected"]
+    report = {
         "report_version": 3, "command": "validate",
         "tool": {"name": "synthetic", "version": None, "version_source": "test"},
         "root": "/synthetic", "valid": True, "not_judged": [],
@@ -639,15 +745,96 @@ def test_plan_review_join_distinguishes_full_join_from_single_dependency():
         "held": [], "protocol_citations_checked": None, "top_level_forms": {"delivery": "Pipeline"},
         "superseded": [], "external_references": [], "workspace_judged": True, "issues": [],
     }
-    full = {**base, "plans": [{"id": "edition", "path": "delivery/edition", "steps": [
-        {"id": "text", "depends_on": []}, {"id": "layout", "depends_on": []},
-        {"id": "review", "depends_on": ["text", "layout"]},
-    ]}]}
-    runner._check_report(full, case, Path("/synthetic"), 0)
+    report["valid"] = expected["valid"]
+    report["plans"] = deepcopy(expected.get("plans", []))
+    report["issues"] = [
+        {"code": code, "path": case["expected_issue_paths"][i],
+         "message": case["expected_issue_messages"][i], "rule": "binding.md#layout"}
+        for i, code in enumerate(expected["issue_codes"])
+    ]
+    runner._check_report(report, case, Path("/synthetic"), expected["exit_code"])
+    return runner, case, report
+
+
+def test_plan_review_join_distinguishes_full_join_from_single_dependency():
+    runner, case, report = _validation_example("plan-review-join")
+    review = next(step for step in report["plans"][0]["steps"] if step["id"] == "review")
+    review["depends_on"].reverse()
+    runner._check_report(report, case, Path("/synthetic"), 0)
     for partial_deps in (["text"], ["layout"], []):
-        partial = {**base, "plans": [{"id": "edition", "path": "delivery/edition", "steps": [
-            {"id": "text", "depends_on": []}, {"id": "layout", "depends_on": []},
-            {"id": "review", "depends_on": partial_deps},
-        ]}]}
+        review["depends_on"] = partial_deps
         with pytest.raises(runner.ConformanceError, match="plans"):
-            runner._check_report(partial, case, Path("/synthetic"), 0)
+            runner._check_report(report, case, Path("/synthetic"), 0)
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda plans: plans.__setitem__(0, None),
+    lambda plans: plans[0]["steps"].append(None),
+    lambda plans: plans[0]["steps"].append(plans[0]["steps"][0]),
+    lambda plans: plans[0]["steps"][0].update(depends_on=None),
+    lambda plans: plans[0]["steps"][0].update(outputs=[]),
+    lambda plans: plans[0]["steps"][0].update(on_exception={"": "draft"}),
+])
+def test_malformed_plans_rejected_without_frozen_plan(mutation):
+    runner, case, report = _validation_example("plan-review-join")
+    del case["expected"]["plans"]
+    mutation(report["plans"])
+    with pytest.raises(runner.ConformanceError, match="plans"):
+        runner._check_report(report, case, Path("/synthetic"), 0)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("owner", "agent"), ("source", "other.md"), ("phase", "Prepare"),
+    ("check", None), ("check", "Other check"), ("on_exception", None),
+    ("on_exception", {}), ("outputs", None), ("outcomes", ["ready"]),
+])
+def test_frozen_plan_step_fields(field, value):
+    runner, case, report = _validation_example("plan-handoff-outputs-outcomes")
+    step = next(step for step in report["plans"][0]["steps"] if step["id"] == "decide")
+    if value is None:
+        del step[field]
+    else:
+        step[field] = value
+    with pytest.raises(runner.ConformanceError, match="plans"):
+        runner._check_report(report, case, Path("/synthetic"), 0)
+
+
+@pytest.mark.parametrize("case_id", ["plan-dependency-cycle", "plan-context-map-leak"])
+def test_invalid_plan_cannot_return_stale_plan(case_id):
+    runner, case, report = _validation_example(case_id)
+    report["plans"] = _validation_example("plan-review-join")[2]["plans"]
+    with pytest.raises(runner.ConformanceError, match="plans"):
+        runner._check_report(report, case, Path("/synthetic"), 1)
+
+
+def test_swapped_issue_paths_fail_even_when_codes_match():
+    runner, case, report = _validation_example("topology-link-unbracketed-spaces")
+    report["issues"].reverse()
+    runner._check_report(report, case, Path("/synthetic"), 1)
+    first, second = report["issues"]
+    first["path"], second["path"] = second["path"], first["path"]
+    with pytest.raises(runner.ConformanceError, match="issue paths differ"):
+        runner._check_report(report, case, Path("/synthetic"), 1)
+
+
+def test_overlapping_explanations_require_distinct_issues():
+    runner = _runner_module()
+    case = {"expected": {"issue_codes": ["x", "x"]}, "expected_issue_paths": ["a", "a"],
+            "expected_issue_messages": ["missing", "missing link"]}
+    issues = [{"code": "x", "path": "a", "message": msg} for msg in ("missing link", "missing")]
+    runner._check_diagnostics(issues, case)
+    issues[1]["message"] = "other"
+    with pytest.raises(runner.ConformanceError, match="frozen explanations"):
+        runner._check_diagnostics(issues, case)
+
+
+@pytest.mark.parametrize("field", ["expected_issue_paths", "expected_issue_messages"])
+def test_manifest_requires_one_entry_per_issue(tmp_path, field):
+    runner = _runner_module()
+    manifest, cases = runner._load_manifest()
+    case = next(c for c in cases if c["id"] == "topology-link-unbracketed-spaces")
+    case[field].pop()
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(runner.ConformanceError, match="align with issue_codes"):
+        runner._load_manifest(path)
