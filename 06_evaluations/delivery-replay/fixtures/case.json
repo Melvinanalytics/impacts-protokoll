@@ -5,18 +5,18 @@
   "delivery_time_definitions": {
     "sales": {
       "namespace": "Northstar/Sales (synthetic)",
-      "address": "kennzahl:lieferzeit",
+      "address": "metric:lieferzeit",
       "meaning": "calendar days from accepted order to customer-confirmed arrival date"
     },
     "production": {
       "namespace": "Northstar/Production Planning (synthetic)",
-      "address": "kennzahl:lieferzeit",
+      "address": "metric:lieferzeit",
       "meaning": "machine hours from released order to completed assembly"
     }
   },
   "prescribed_rule": {
     "namespace": "Northstar/Production Planning (synthetic)",
-    "address": "rechenweg:estimated-delivery-r7",
+    "address": "derivation:estimated-delivery-r7",
     "revision": "R7",
     "scenario_premise": "B01",
     "formula": "max(material-ready, capacity-slot) + 2 working days",

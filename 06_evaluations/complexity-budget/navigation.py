@@ -241,7 +241,9 @@ def consumer_audit(
     # Capability homes route to their operational entries. Checks are not operational.
     for path, meta in metas.items():
         top = _normal(path.split("/", 1)[0]) if "/" in path else ""
-        if top == "hauptprozesse" and meta.get("type") == "arbeitsschritt":
+        if top == "processes" and meta.get("type") == "step":
+            add_target(path, top, meta.get("phase") or "step")
+        elif top == "hauptprozesse" and meta.get("type") == "arbeitsschritt":
             add_target(path, top, "arbeitsschritt")
         elif forms.get(top) == "Capability" and posixpath.basename(path) == ROUTER:
             active_sources.add(path)

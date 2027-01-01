@@ -4,11 +4,11 @@ This table serves translators: it inventories finite labels parsed from readable
 
 | Meaning | EN | DE | Reader (file:function) |
 |---|---|---|---|
-| External store declaration | `Ablage:` | — | `src/impacts_protocol/validator.py:_declared_stores`; first router body line label read by the validator (root router only) |
+| External store declaration | `Store:` | — | `src/impacts_protocol/validator.py:_declared_stores`; first router body line label read by the validator (root router only) |
 | Folder form declaration | `Form:` | — | `src/impacts_protocol/topology.py:_read_level`, `src/impacts_protocol/topology.py:_declares_itself` |
 | Level router overview section | `Overview` | `Übersicht` | `src/impacts_protocol/topology.py:_check_sections` |
 | Level router load section | `What to load` | `Was laden` | `src/impacts_protocol/topology.py:_check_sections` |
-| Machine-written table declaration | `impacts:table-contract` | — | `src/impacts_protocol/topology.py:_check_table_contracts`; HTML comment in any router the validator reads and in Hauptprozess, Teilprozess and Arbeitsschritt bodies, as [Router size and table contracts](formwahl.md#router-size-and-table-contracts) lists them |
+| Machine-written table declaration | `impacts:table-contract` | — | `src/impacts_protocol/topology.py:_check_table_contracts`; HTML comment in any router the validator reads and in process and step bodies, as [Router size and table contracts](formwahl.md#router-size-and-table-contracts) lists them |
 | Working language setting | `Working language:` | — | `src/impacts_protocol/view/__init__.py:working_language` |
 | System view declaration | `View:` | — | `src/impacts_protocol/view/selection.py:declared_views` |
 | Flow headings | `flow` | `ablauf` | `src/impacts_protocol/view/page.html:headingText`, `src/impacts_protocol/view/project.py:annotate`, `src/impacts_protocol/view/project.py:sheet_parts`, `src/impacts_protocol/view/project.py:step_refs` |
@@ -41,8 +41,8 @@ This table serves translators: it inventories finite labels parsed from readable
 | Human executor | `human` | `mensch` | `src/impacts_protocol/view/page.html:workstepSheet`, `src/impacts_protocol/view/project.py:execution` |
 | Deterministic executor | `deterministic system` | `deterministisches system` | `src/impacts_protocol/view/page.html:workstepSheet`, `src/impacts_protocol/view/project.py:execution` |
 | Classifier executor | `classifier` | `klassifikator` | `src/impacts_protocol/view/page.html:workstepSheet`, `src/impacts_protocol/view/project.py:execution` |
-| Responsible owner | `responsible` | `verantwortlich` | `src/impacts_protocol/view/page.html:workstepSheet`, `src/impacts_protocol/view/project.py:step_owners` |
-| Owner role | `role` | `rolle` | `src/impacts_protocol/view/page.html:workstepSheet`, `src/impacts_protocol/view/project.py:step_owners` |
+| Responsible owner | `responsible` | `verantwortlich` | `src/impacts_protocol/view/project.py:step_owners` |
+| Owner role | `role` | `rolle` | `src/impacts_protocol/view/project.py:step_owners` |
 | Positive answer | `yes` | `ja` | `src/impacts_protocol/view/project.py:answer` |
 | Negative answer | `no` | `nein` | `src/impacts_protocol/view/project.py:answer` |
 | Unresolved answer | `open` | `offen` | EN: `src/impacts_protocol/view/project.py:answer`, `src/impacts_protocol/view/project.py:labels`; DE: `src/impacts_protocol/view/project.py:answer` |
@@ -52,47 +52,47 @@ This table serves translators: it inventories finite labels parsed from readable
 | Confirmed own-rule basis | `own rule, confirmed` | `eigene regel, bestätigt` | `src/impacts_protocol/view/project.py:minimize` |
 | Open own-rule basis | `own rule, open` | `eigene regel, offen` | `src/impacts_protocol/view/project.py:minimize` |
 | Third-party basis | `third-party obligation` | `pflicht eines dritten` | `src/impacts_protocol/view/project.py:minimize` |
-| Correct earlier contribution | `correct` | `den formularfehler seinem eigentümer melden und das formular korrigieren` | `src/impacts_protocol/view/project.py:minimize` |
+| Correct earlier contribution | `correct`, `fix` | `korrigieren` | `src/impacts_protocol/view/project.py:minimize` |
 | Retain contribution | `keep` | `behalten` | `src/impacts_protocol/view/project.py:minimize` |
-| Remove separation | `remove the separation` | `trennung aufheben` | `src/impacts_protocol/view/project.py:minimize` |
-| Ask rule owner | `ask` | `abteilungsleitung fragen` | `src/impacts_protocol/view/project.py:minimize` |
-| Trim contribution | `trim` | `bericht auf befunde mit verweisen kürzen` | `src/impacts_protocol/view/project.py:minimize` |
+| Remove contribution | `remove` | `entfernen` | `src/impacts_protocol/view/project.py:minimize` |
+| Remove separation | `remove the separation`, `combine` | `trennung aufheben`, `zusammenlegen` | `src/impacts_protocol/view/project.py:minimize` |
+| Ask rule owner | `ask` | `fragen` | `src/impacts_protocol/view/project.py:minimize` |
+| Trim contribution | `trim` | `kürzen` | `src/impacts_protocol/view/project.py:minimize` |
 | Agent executor | `agent` | — | `src/impacts_protocol/view/page.html:workstepSheet`, `src/impacts_protocol/view/project.py:execution` |
-| Capability call identity | `Aufruf-ID` | — | `06_evaluations/cold-walk/check.py:_hauptprozess_call` |
+| Capability call identity | `Call ID` | — | `06_evaluations/cold-walk/check.py:_process_call` |
 | Missing finding | `Befund: fehlt` | — | `06_evaluations/cold-walk/check.py:walk` |
 | Decision rationale | `Begründung` | — | `06_evaluations/cold-walk/check.py:_fields` |
-| Handoff route | `Bei Route` | — | `06_evaluations/cold-walk/check.py:_hauptprozess_handoff`, `06_evaluations/offer-walk/run.py:bound_inputs` |
+| Handoff route | `On route` | — | `06_evaluations/cold-walk/check.py:_process_handoff`, `06_evaluations/offer-walk/run.py:bound_inputs`, `src/impacts_protocol/reference_files.py:parse_handoff_mappings_with_lines`, `src/impacts_protocol/view/project.py:parse_declared_handoffs` |
 | Capability call heading | `capability call` | — | `src/impacts_protocol/view/page.html:headingText` |
-| Capability path | `Capability-Pfad` | — | `06_evaluations/cold-walk/check.py:_hauptprozess_call` |
-| Capability revision | `Capability-Revision` | — | `06_evaluations/cold-walk/check.py:_hauptprozess_call` |
-| Commitment data kind | `Commitment` | — | `src/impacts_protocol/view/project.py:source_kinds` |
+| Capability path | `Capability path` | — | `06_evaluations/cold-walk/check.py:_process_call` |
+| Capability revision | `Capability revision` | — | `06_evaluations/cold-walk/check.py:_process_call` |
+| Commitment data kind | `Commitment record` | — | `src/impacts_protocol/view/project.py:source_kinds` |
 | Control content digest | `Content-Digest` | — | `06_evaluations/cold-walk/check.py:_fields` |
-| Source data kind | `Datenart` | — | `src/impacts_protocol/view/project.py:source_kinds` |
+| Source data kind | `Data kind` | — | `06_evaluations/cold-walk/check.py:_process_source`, `src/impacts_protocol/view/project.py:source_kinds` |
 | Decision data kind | `Decision record` | — | `src/impacts_protocol/view/project.py:source_kinds` |
 | Control input source | `Eingangsquelle` | — | `06_evaluations/cold-walk/check.py:_fields` |
-| Proposed removal | `entfaellt` | — | `src/impacts_protocol/view/project.py:necessity` |
+| Proposed removal | `removed` | — | `src/impacts_protocol/view/project.py:necessity` |
 | Control decision | `Entscheidung` | — | `06_evaluations/cold-walk/check.py:_fields` |
-| Required source control | `Erforderliche Kontrolle` | — | `06_evaluations/cold-walk/check.py:_fields`, `06_evaluations/cold-walk/check.py:_hauptprozess_source` |
+| Required source control | `Required control` | — | `06_evaluations/cold-walk/check.py:_fields`, `06_evaluations/cold-walk/check.py:_process_source` |
 | Foundation data kind | `Foundations` | — | `src/impacts_protocol/view/project.py:source_kinds` |
-| Source origin | `Herkunft` | — | `06_evaluations/cold-walk/check.py:_fields`, `06_evaluations/cold-walk/check.py:_hauptprozess_source` |
+| Source identity | `Source identity` | — | `06_evaluations/cold-walk/check.py:_fields`, `06_evaluations/cold-walk/check.py:_process_source` |
 | Hypothesis evidence | `hypothesis` | — | `src/impacts_protocol/view/project.py:labels` |
 | Condition identity column | `id` | — | `src/impacts_protocol/view/project.py:_shaped` |
-| Control evidence | `Kontrollnachweis` | — | `06_evaluations/cold-walk/check.py:_fields` |
+| Actual source control | `Actual control` | — | `06_evaluations/cold-walk/check.py:_fields` |
 | Loop bound declaration | `Loop bound` | — | `06_evaluations/cold-walk/check.py:_check_loop_bounds` |
-| Capability operation | `Operation` | — | `06_evaluations/cold-walk/check.py:_execute_capability`, `06_evaluations/cold-walk/check.py:_hauptprozess_call` |
-| Owner attribution | `owner` | — | `src/impacts_protocol/view/page.html:workstepSheet`, `src/impacts_protocol/view/project.py:step_owners` |
+| Capability operation | `Operation` | — | `06_evaluations/cold-walk/check.py:_execute_capability`, `06_evaluations/cold-walk/check.py:_process_call` |
+| Owner attribution | `owner` | — | `src/impacts_protocol/view/project.py:step_owners` |
 | Required fields declaration | `Pflichtfelder` | — | `06_evaluations/cold-walk/beispiel/capabilities/vollstaendigkeitsgrad/run.py:calculate` |
 | Population data kind | `Population` | — | `src/impacts_protocol/view/project.py:source_kinds` |
 | Control report | `Prüfbericht` | — | `06_evaluations/cold-walk/check.py:_fields` |
-| Source input declaration | `Quell-Eingabe` | — | `06_evaluations/cold-walk/check.py:_hauptprozess_source`, `src/impacts_protocol/view/project.py:source_kinds` |
+| Source input declaration | `Source input` | — | `06_evaluations/cold-walk/check.py:_process_source`, `src/impacts_protocol/view/project.py:source_kinds` |
 | Received-source data kind | `Received source` | — | `src/impacts_protocol/view/project.py:source_kinds` |
-| Remove contribution | `remove` | — | `src/impacts_protocol/view/project.py:minimize` |
 | Reported evidence | `reported` | — | `src/impacts_protocol/view/project.py:labels` |
 | Run data kind | `Run record` | — | `src/impacts_protocol/view/project.py:source_kinds` |
 | Subject stage | `Stage` | `Stufe` | `src/impacts_protocol/view/selection.py:record_stages` |
-| Source version | `Stand` | — | `06_evaluations/cold-walk/check.py:_fields`, `06_evaluations/cold-walk/check.py:_hauptprozess_source` |
+| Source version | `Source state` | — | `06_evaluations/cold-walk/check.py:_fields`, `06_evaluations/cold-walk/check.py:_process_source` |
 | Subject data kind | `Subject record` | — | `src/impacts_protocol/view/project.py:source_kinds` |
-| Control origin | `Ursprung` | — | `06_evaluations/cold-walk/check.py:_fields`, `06_evaluations/cold-walk/check.py:_hauptprozess_source` |
+| Control origin | `Origin` | — | `06_evaluations/cold-walk/check.py:_fields`, `06_evaluations/cold-walk/check.py:_process_source` |
 | Verified evidence | `verified` | — | `src/impacts_protocol/view/project.py:labels` |
 | Tool headings | `tools` | `werkzeuge` | `src/impacts_protocol/view/page.html:headingText` |
 | Work data kind | `Work` | — | `src/impacts_protocol/view/project.py:source_kinds` |
@@ -102,4 +102,3 @@ This table serves translators: it inventories finite labels parsed from readable
 | Offer request placeholder | `{{request_ref}}` | — | `06_evaluations/offer-walk/run.py:fill_offer` |
 | Offer total placeholder | `{{total}}` | — | `06_evaluations/offer-walk/run.py:fill_offer` |
 | Offer version placeholder | `{{version}}` | — | `06_evaluations/offer-walk/run.py:fill_offer` |
-

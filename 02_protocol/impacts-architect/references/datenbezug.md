@@ -1,8 +1,8 @@
-# From Arbeitsschritte to linked business data
+# From steps to linked business data
 
 Owns: the synthetic linked-data and offer examples with their [file fixtures](../../../06_evaluations/offer-walk/fixtures/). Reader: author. Does not own: general table and relationship requirements, see [Tables and relationships](datenumgang.md#tables-and-relationships).
 
-Synthetic example of [Arbeitsschritt composition](../../impacts-method.md#compose-an-arbeitsschritt), under [Tables and relationships](datenumgang.md#tables-and-relationships). The tables, intervals and `x_tables` dialect are local example rules, not Core schema or a universal business model. Linked German working documents and source values illustrate a German customer interface; surrounding guidance is authoritative English.
+Synthetic example of [step composition](../../impacts-method.md#compose-a-step), under [Tables and relationships](datenumgang.md#tables-and-relationships). The tables, intervals and `x_tables` dialect are local example rules, not Core schema or a universal business model. Linked German working documents and source values illustrate a German customer interface; surrounding guidance is authoritative English.
 
 ## The question determines the read path
 
@@ -10,8 +10,8 @@ Synthetic example of [Arbeitsschritt composition](../../impacts-method.md#compos
 
 | Contribution | Responsibility |
 |---|---|
-| Arbeitsschritt instruction | Use the bound customer excerpt, explain agreed scope and relevant gaps, draft an internal opening. |
-| Tools | Read data in the preceding acquisition job or permitted preparation before opening the drafting attempt. The draft Arbeitsschritt processes its bound excerpt. |
+| Step instruction | Use the bound customer excerpt, explain agreed scope and relevant gaps, draft an internal opening. |
+| Tools | Read data in the preceding acquisition job or permitted preparation before opening the drafting attempt. The draft step processes its bound excerpt. |
 | Data | Domain model and bindings explain relationships; source records supply values; the attempt binds the checked excerpt and provenance. |
 | Check | Customer, contract revision and items must agree. An agreement is not delivery or a billed amount; this draft remains internal. |
 
@@ -32,11 +32,11 @@ Arrows mean references, not execution order. Each item references either a produ
 
 Assume the files below are the agreed system of record after a confirmed storage gap. Existing source systems otherwise remain authoritative. The model owns meaning/access, not duplicate rows. CSV is optional; a path is not a functioning connector.
 
-### `grundlagen/geschaeftsdaten.md`
+### `foundations/business-data.md`
 
-[Synthetic fixture](../../../06_evaluations/offer-walk/fixtures/grundlagen/geschaeftsdaten.md).
+[Synthetic fixture](../../../06_evaluations/offer-walk/fixtures/foundations/geschaeftsdaten.md).
 
-This German domain fixture defines row meaning, composite keys, units and half-open validity intervals. `DomainModel` and `x_tables` are local vocabulary. A reader must implement the required conditions; YAML alone enforces nothing.
+This domain fixture defines row meaning, composite keys, units and half-open validity intervals. `DomainModel` and `x_tables` are local vocabulary. A reader must implement the required conditions; YAML alone enforces nothing.
 
 ### `records/customers.csv`
 
@@ -76,9 +76,9 @@ This compact view is specific to the one selected contract; multiple valid contr
 
 A German operator can read: “Der synthetische Quellausschnitt für Kunde C-1 zum Auswahlstand 2026-09-10 weist für A-1/2 2 Stück des Typs Beispielgerät und 12 Stunden Betreuung aus. Lieferung, Verbrauch und Preise sind damit noch nicht belegt.” Preserve the selection boundary in the readable claim. Its source/provenance must support the intended use; the projection, link or hash alone confirms neither source truth, completeness nor permission. The draft retains relevant gaps and inspectable position identities.
 
-## Vorgang boundary
+## Case boundary
 
-Bind the excerpt before processing. Newly acquired evidence is declared output with provenance; the next designated attempt binds new inputs. One acquisition job can read five tables without creating five agents or Arbeitsschritte. Apply the existing [prerequisite/handoff contract](../../binding.md#work-from-prerequisites).
+Bind the excerpt before processing. Newly acquired evidence is declared output with provenance; the next designated attempt binds new inputs. One acquisition job can read five tables without creating five agents or steps. Apply the existing [prerequisite/handoff contract](../../binding.md#work-from-prerequisites).
 
 The [test reader](../../../tests/test_linked_data.py) checks all loaded rows, so even an invalid row outside the selected customer causes rejection. It supports this local dialect, not a complete generic type/required-field validator. Production access declares its scope and can use source-side keys/filters. Local CSV filtering does not prove indexed or constant-cost retrieval. The model receives only the relevant excerpt. The [Knowledge Walk](formwahl.md#knowledge-walk) tests navigation separately from executed queries.
 
@@ -103,31 +103,31 @@ These tests read the model/table files and mutate synthetic copies. They check s
 
 ## From catalog through pipeline to a filled offer
 
-**Separate synthetic request:** P-10, 2 pieces; S-20, 12 hours. The local price inputs below define this request only. They neither add prices to the historical agreement nor modify its bound inputs. A new request starts a new offer Vorgang.
+**Separate synthetic request:** P-10, 2 pieces; S-20, 12 hours. The local price inputs below define this request only. They neither add prices to the historical agreement nor modify its bound inputs. A new request starts a new offer case.
 
-For the historical agreement, read the [selected agreement excerpt](#bind-a-working-excerpt) and its [model/source tables](#domain-model-and-source-tables). The `grundlagen/` and `records/` paths here name the linked fixture files in this protocol repository.
+For the historical agreement, read the [selected agreement excerpt](#bind-a-working-excerpt) and its [model/source tables](#domain-model-and-source-tables). The `foundations/` and `records/` homes below map onto the linked fixture files in this protocol repository.
 
 | Home | Reused definition or concrete instance |
 |---|---|
-| `grundlagen/geschaeftsdaten.md` | Meaning, keys, relationships and source mapping under the [domain definition pattern](../../ontology.md#domain-definition-pattern). |
+| `foundations/business-data.md` | Meaning, keys, relationships and source mapping under the [domain definition pattern](../../ontology.md#domain-definition-pattern). |
 | Catalog files or existing system | Product/service kinds P-10 and S-20. Price and availability need their applicable source. |
 | Customer/contract records | C-1, A-1/2 and items describe identities and agreed scope. |
-| `grundlagen/angebotsvorlage.md` | Reusable document blank; fill an output copy, preserve the template. |
-| `hauptprozesse/angebot-erstellen/` | Reusable jobs, inputs, outputs, checks and routes. Each Vorgang binds its revision. |
-| `vorgaenge/angebot-001/` | Actual attempt inputs, calculated positions, draft, checks and pending decision. |
+| `foundations/offer-template.md` | Reusable document blank; fill an output copy, preserve the template. |
+| `processes/prepare-offer/` | Reusable jobs, `inputs`, `outputs`, `check` and `routes`. Each case binds its revision. |
+| `cases/offer-001/` | Actual attempt inputs, calculated positions, draft, checks and pending decision. |
 
-An offer system may use `(offer_id, version)`; each position references that whole key and its catalog kind. Preserve quantities, units and prices with the offer revision. Later catalog updates do not overwrite it. Without that system, the versioned Vorgang document can carry the offer; an optional record links it instead of duplicating maintained content.
+An offer system may use `(offer_id, version)`; each position references that whole key and its catalog kind. Preserve quantities, units and prices with the offer revision. Later catalog updates do not overwrite it. Without that system, the versioned case document can carry the offer; an optional record links it instead of duplicating maintained content.
 
 ```text
-Katalog: Produktart P-10                  Serviceart S-20
+Catalog: product kind P-10               service kind S-20
                     ↑                    ↑
-Neue Anfrage → Angebot O-1/Fassung 1 → Angebotspositionen
-                    │                    2 Stück / 12 Stunden
-                    │ tatsächliche Annahme mit Beleg
+New inquiry → Offer O-1 / Version 1 → Offer positions
+                    │                    2 pieces / 12 hours
+                    │ actual acceptance with evidence
                     ↓
-             Vereinbarung A-3/Fassung 1 → vereinbarte Positionen
+            Agreement A-3 / Version 1 → agreed positions
                     │
-                    └── Erfüllungsnachweise → jeweils betroffene Position/Fassung
+                    └── Fulfillment evidence → affected position / version
 ```
 
 This diagram names business relationships. A-3/1 and fulfillment evidence exist only after evidenced acceptance/delivery; neither exists in this scenario. Offer, acceptance and fulfillment are separate claims. Historical A-1/2 remains unchanged.
@@ -143,48 +143,47 @@ This offer ends at an internally approved revision, because sending and the clie
 ## Reusable offer pipeline
 
 ```text
-hauptprozesse/angebot-erstellen/CONTEXT.md                 Hauptprozess
-└── ausarbeitung/CONTEXT.md                               Teilprozess
-    ├── vorbereiten/CONTEXT.md                           Arbeitsschritt
-    ├── entwerfen/CONTEXT.md                              Arbeitsschritt
-    └── freigeben/CONTEXT.md                              Arbeitsschritt
+processes/prepare-offer/CONTEXT.md                         type: process
+├── prepare/CONTEXT.md                                     type: step
+├── draft/CONTEXT.md                                       type: step
+└── approve/CONTEXT.md                                     type: step
 ```
 
-| Arbeitsschritt | Bound inputs/job | Output/check/route |
+| Step | Bound inputs/job | Output/check/route |
 |---|---|---|
-| `vorbereiten` | Request, customer, catalog/price rules and source revision; calculate deterministically. | Data and check/provenance; `bestanden` → `entwerfen`, `ausser-scope` → `end:ausser-scope`. Acquire missing evidence only within permitted work; bind it before dependent processing. |
-| `entwerfen` | Data/provenance, materialized rules and document blank with provenance. | Draft and check report; `bestanden` → `freigeben`, `fehlerhaft` → `vorbereiten`. |
-| `freigeben` | Checked draft and evidence; this example has `gate: human`. | Actual human decision; `freigegeben` → `end:versandbereit`, `abgelehnt` → `entwerfen`. |
+| `prepare` | Request, customer, catalog/price rules and source revision; calculate deterministically. | Data and check/provenance; `passed` → `step:draft`, `out-of-scope` → `end:out-of-scope`. Acquire missing evidence only within permitted work; bind it before dependent processing. |
+| `draft` | Data/provenance, materialized rules and document blank with provenance. | Draft and check report; `passed` → `step:approve`, `defective` → `step:prepare`. |
+| `approve` | Checked draft and evidence; this example has `gate: human`. | Actual human decision; `approved` → `end:ready-to-send`, `rejected` → `step:draft`. |
 
-The Hauptprozess declares `einstieg_ref: arbeitsschritt:vorbereiten`. Roles stay in `type`, IDs are unique. Declare every required [handoff](../../binding.md#visible-output-and-handoff) at the producer; bind byte-identical consumer files with provenance. The table abbreviates inputs and evidence; a real Hauptprozess declares them fully.
+The process declares `entry_ref: step:prepare`. Roles stay in `type`, IDs are unique. Declare every required [handoff](../../binding.md#visible-output-and-handoff) at the producer; bind byte-identical consumer files with provenance. The table abbreviates inputs and evidence; a real process declares them fully.
 
-### Worked Arbeitsschritt contract
+### Worked step contract
 
-From the existing [German Arbeitsschritt template](../../templates/de/arbeitsschritt.md). The materialized rule input contains the question-specific meanings/keys, units, validity, formula and claim limits. Its provenance identifies source/revision; a hash or link cannot replace required rule content. This is a German customer fixture, not the complete Hauptprozess tree.
+From the existing [German step template](../../templates/de/step.md). The materialized rule input contains the question-specific meanings/keys, units, validity, formula and claim limits. Its provenance identifies source/revision; a hash or link cannot replace required rule content. This is a German customer fixture, not the complete process tree.
 
-[Synthetic fixture](../../../06_evaluations/offer-walk/fixtures/arbeitsschritt.md).
+[Synthetic fixture](../../../06_evaluations/offer-walk/fixtures/step.md).
 
-`pruefung` is a string, inputs/outputs are lists, and routes map check results to complete target IDs. Extra fields such as `role`, `input_spec` and `hauptprozess_ref` are rejected by the [schema tests](../../../tests/test_linked_data.py). Core does not execute the body's domain checks.
+`check` is a string, `inputs`/`outputs` are lists, and `routes` map check results to complete target IDs. Extra fields such as `role`, `input_spec` and `process_ref` are rejected by the [schema tests](../../../tests/test_linked_data.py). Core does not execute the body's domain checks.
 
-Each attempt records its selected sources as `gelesen` references with `eingabe` naming the declared slot. The six `material/` names in the linked worked contract are logical slots, not attempt folders. The receiving gate declares `material/angebot.md` and `material/pruefbericht.md`. The intended output-only layout for two independent Vorgänge is:
+Each attempt records its selected sources as `read` references with `input` naming the declared slot. The six `material/` names in the linked worked contract are logical slots, not attempt folders. The receiving gate declares `material/offer.md` and `material/check-report.md`. The intended output-only layout for two independent cases is:
 
 ```text
-vorgaenge/angebot-001/CONTEXT.md
-└── entwerfen/001/output/
-    ├── angebot.md
-    └── pruefbericht.md
+cases/offer-001/CONTEXT.md
+└── draft/001/output/
+    ├── offer.md
+    └── check-report.md
 
-vorgaenge/angebot-002/CONTEXT.md
-└── entwerfen/001/output/
-    ├── angebot.md
-    └── pruefbericht.md
+cases/offer-002/CONTEXT.md
+└── draft/001/output/
+    ├── offer.md
+    └── check-report.md
 ```
 
-This explanatory tree does not establish an actual Vorgang, approval, acceptance or delivery. The omitted preparation and gate Arbeitsschritte still need their own execution entries. Acceptance must identify the exact offer revision/document, not just the Vorgang folder. Preserve original values and leave proposed events explicitly unexecuted.
+This explanatory tree does not establish an actual case, approval, acceptance or delivery. The omitted preparation and gate steps still need their own execution entries. Acceptance must identify the exact offer revision/document, not just the case folder. Preserve original values and leave proposed events explicitly unexecuted.
 
 ### Document blank
 
-German example content of `grundlagen/angebotsvorlage.md`; placeholders are a local convention:
+German example content of `foundations/offer-template.md`; placeholders are a local convention:
 
 [Synthetic fixture](../../../06_evaluations/offer-walk/fixtures/template.de.md).
 
@@ -194,9 +193,9 @@ The same output contract, with unchanged machine references and localized unit l
 
 [Synthetic fixture](../../../06_evaluations/offer-walk/fixtures/template.en.md).
 
-### Concrete Vorgang inputs
+### Concrete case inputs
 
-Abbreviated `material/angebotsdaten.json`. AN-1 and PREIS-1 are synthetic fixtures; a real Vorgang needs their bound sources/control evidence. Calculate each `quantity × unit_price` then sum positions in the declared currency (`CU`). Quantities/prices are finite and nonnegative; IDs and price origins are explicit. Amounts must be exact to two decimal places (minor units); otherwise a rounding rule is missing. There is no discount, conversion, tax or recurrence rule. This is not a complete binding commercial offer form.
+Abbreviated `material/offer-data.json`. AN-1 and PREIS-1 are synthetic fixtures; a real case needs their bound sources/control evidence. Calculate each `quantity × unit_price` then sum positions in the declared currency (`CU`). Quantities/prices are finite and nonnegative; IDs and price origins are explicit. Amounts must be exact to two decimal places (minor units); otherwise a rounding rule is missing. There is no discount, conversion, tax or recurrence rule. This is not a complete binding commercial offer form.
 
 [Synthetic fixture](../../../06_evaluations/offer-walk/fixtures/data.json).
 
@@ -208,6 +207,6 @@ The local arithmetic yields 200.00 CU for OI-1 and 960.00 CU for OI-2. Fill a co
 
 The [filling tests](../../../tests/test_linked_data.py) use Decimal arithmetic, compare this output, reject missing values and incompatible currencies, and fill the same blank for a second independent case. They preserve inputs/templates and simulate no real human approval.
 
-The [paired offer walk](../../../06_evaluations/offer-walk/CONTEXT.md) adds actual Vorgang binding and a checked draft-to-human-gate handoff for German and English. It uses a smaller Hauptprozess with two Arbeitsschritte starting from the prepared fixture; it does not claim to execute the entire acquisition pipeline of three Arbeitsschritte above. The existing cold-walk harness still supports one handoff per route; the offer walk demonstrates its own declared two-file handoff. Both remain local examples, not production services.
+The [paired offer walk](../../../06_evaluations/offer-walk/CONTEXT.md) adds actual case binding and a checked draft-to-human-gate handoff for German and English. It uses a smaller process with two steps starting from the prepared fixture; it does not claim to execute the entire acquisition pipeline of three steps above. The existing cold-walk harness supports one handoff per route; the offer walk demonstrates its own declared two-file handoff. Both remain local examples, not production services.
 
-A second customer receives separate inputs/output. Changed demand yields a traceable new offer revision; retain bound or sent versions. Only separately permitted [writeback](../../binding.md#record-writeback) updates leading business records. Reuse the blank and process definition; keep each filled result with its Vorgang.
+A second customer receives separate inputs/output. Changed demand yields a traceable new offer revision; retain bound or sent versions. Only separately permitted [writeback](../../binding.md#record-writeback) updates leading business records. Reuse the blank and process definition; keep each filled result with its case.

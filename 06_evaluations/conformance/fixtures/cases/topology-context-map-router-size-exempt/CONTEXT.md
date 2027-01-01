@@ -1,8 +1,7 @@
 ---
 type: workspace
-protocol: v0.13.0
+protocol: v0.14.0
 ---
-
 # Synthetic conformance workspace: topology-context-map-router-size-exempt
 
 Form: analyse/ Context Map per capture

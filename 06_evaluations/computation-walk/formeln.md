@@ -7,10 +7,10 @@
 | Responsibility | Existing home |
 |---|---|
 | Meaning, method and applicability | [Foundations](../../02_protocol/impacts-architect/references/formwahl.md#data-kinds). An earned Capability links the rule. |
-| Required sources and controls | Calling Arbeitsschritt, under [source governance](../../02_protocol/binding.md#source-inputs-for-core-hauptprozesse) |
+| Required sources and controls | Calling step, under [source governance](../../02_protocol/binding.md#source-inputs-for-core-processes) |
 | Actual values, origin and time basis | The attempt's snapshot |
 | Results, dependencies, gaps and questions | Ordinary output. Derive other views from its bindings. |
-| Verification and next action | Existing `pruefung` and route |
+| Verification and next action | Existing `check` and route |
 
 ## Selected operations
 

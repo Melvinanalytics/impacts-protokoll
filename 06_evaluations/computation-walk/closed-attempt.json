@@ -1,6 +1,6 @@
 {
   "scenario": "Synthetic WP18 stage A baseline; no customer evidence or approval",
-  "status": "abgeschlossen",
+  "status": "completed",
   "selected_route": "end:calculated",
   "output_contract": "Canonical results only; CLI runtime and diagnostic envelope are not step output.",
   "input": {

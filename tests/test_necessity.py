@@ -29,10 +29,10 @@ TOKEN = re.compile(r"[\w.\-/]+")
 HISTORY_WORD = re.compile(r"\b(previously|formerly|historisch\w*|bisherig\w*|früher\w*)\b", re.IGNORECASE)
 ONTOLOGY = "02_protocol/ontology.md"
 RETIRED_NAMES = "tests/retired_names.md"
-# The Protocol vocabulary glosses each level once in English; P10 exempts only that exact cell, once.
-VOCABULARY_GLOSSES = {"`hauptprozess`": "Main process", "`teilprozess`": "Subprocess",
-                      "`arbeitsschritt`": "Workstep", "`vorgang`": "Process instance"}
+VOCABULARY_GLOSSES: dict[str, str] = {}
 ROOT_DOCS = ("README.md", "CONTRIBUTING.md", "FIRST-WIN.md", "AGENTS.md", "CONTEXT.md")
+HISTORICAL_SECTION = re.compile(r"^### (?:Breaking changes from )?v0\.(?:[0-9]|1[0-3])\b")
+ANY_SECTION = re.compile(r"^#{1,3} ")
 DATED_HEADING = re.compile(r"^#+ .*(\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}|\bv\d+\.\d+)", re.MULTILINE)
 
 
@@ -173,25 +173,46 @@ def retired_names(table: str) -> list[tuple[str, str]]:
     return names
 
 
+INLINE_CODE = re.compile(r"`[^`]*`")
+
+
+def _is_raw_token_rule(name: str) -> bool:
+    return name.startswith("`") or name.endswith("/")
+
+
+def _retired_pattern(name: str) -> re.Pattern[str]:
+    if name.endswith("/") and not name.startswith("`"):
+        return re.compile(rf"(?<![\w\-]){re.escape(name)}")
+    variants = re.escape(name)
+    if name[0].islower():
+        variants = f"{variants}|{re.escape(name[0].upper() + name[1:])}"
+    return re.compile(rf"(?<![\w/`])(?:{variants})(?![\w/`])")
+
+
 def _retired_occurrences(files: dict[str, bytes]):
     names = retired_names(files[RETIRED_NAMES].decode("utf-8"))
     glosses = dict(VOCABULARY_GLOSSES)
-    # Lowercase names also match at a sentence start; a capitalized name matches only as written,
-    # so machine tokens such as `hauptprozess_revision` or `hauptprozesse/` stay outside the check.
-    patterns = [(name, replacement, re.compile(rf"(?<![\w/`])(?:{re.escape(name)}{'|' + re.escape(name[0].upper() + name[1:]) if name[0].islower() else ''})(?![\w/`])"))
-                for name, replacement in names]
+    patterns = [(name, replacement, _is_raw_token_rule(name), _retired_pattern(name)) for name, replacement in names]
     scope = {path: content for path, content in files.items()
-             if (path.startswith("02_protocol/") and path.endswith(".md")) or path in ROOT_DOCS}
+             if (path.startswith("02_protocol/") and path.endswith(".md") and "/de/" not in path)
+             or path in ROOT_DOCS}
     for path, content in sorted(scope.items()):
         text = _text(content) or ""
         seen: dict[str, int] = {}
+        in_historical_section = False
         for line_number, line in enumerate(text.splitlines(), 1):
+            if path in {"CONTRIBUTING.md", "README.md"} and ANY_SECTION.match(line):
+                in_historical_section = bool(HISTORICAL_SECTION.match(line))
+            if in_historical_section:
+                continue
             cells = line.split("|")
             if path == ONTOLOGY and len(cells) > 3 and glosses.get(cells[1].strip()) == cells[2].strip():
                 del glosses[cells[1].strip()]
                 line = "|".join(cells[:2] + cells[3:])
-            for name, replacement, pattern in patterns:
-                for match in pattern.finditer(line):
+            prose_line = INLINE_CODE.sub("``", line)
+            for name, replacement, raw_rule, pattern in patterns:
+                target_line = line if raw_rule else prose_line
+                for match in pattern.finditer(target_line):
                     digest = hashlib.sha256(" ".join(line.split()).encode("utf-8")).hexdigest()
                     key = f"{name}|{digest}"
                     seen[key] = seen.get(key, 0) + 1
@@ -323,39 +344,31 @@ def test_retired_names_skip_tokens_and_paths_but_report_replacements():
     planted = {
         RETIRED_NAMES: (ROOT / RETIRED_NAMES).read_bytes(),
         "02_protocol/rule.md": (
-            "One Application here.\n`hauptprozess_revision` and `hauptprozesse/` are tokens.\n"
+            "One Hauptprozess here.\n`process_revision` and `processes/` are tokens.\n"
             "`Application` and examples/Application/file.md are excluded.\n"
-            "Thin run starts a line.\n"
+            "Thin run starts a line, and `vorgaenge/` is retired.\n"
+        ).encode(),
+        "02_protocol/templates/de/step.md": "Ein Arbeitsschritt im Hauptprozess unter `vorgaenge/`.\n".encode(),
+        "CONTRIBUTING.md": (
+            "## Release notes\n\n### v0.14.0\n\nClean English active notes.\n\n"
+            "### v0.13.1\n\nHistorical Hauptprozess and vorgaenge/ notes stay untouched.\n\n"
+            "## Publish an edition\n\nActive Vorgang here fails.\n"
         ).encode(),
     }
     found = list(_retired_occurrences(planted))
     assert [identity.split("|")[:2] for identity, _ in found] == [
-        ["02_protocol/rule.md", "Application"], ["02_protocol/rule.md", "thin run"],
+        ["02_protocol/rule.md", "hauptprozess"],
+        ["02_protocol/rule.md", "thin run"],
+        ["02_protocol/rule.md", "vorgaenge/"],
+        ["CONTRIBUTING.md", "vorgang"],
     ]
-    assert [detail for _, detail in found] == [
-        "02_protocol/rule.md:1: Application -> Hauptprozess",
-        "02_protocol/rule.md:4: Thin run -> Vorgang",
-    ]
-
-
-def test_retired_names_exempt_only_the_sanctioned_vocabulary_gloss_once():
-    ontology = (
-        "| Machine term | English meaning | Boundary |\n|---|---|---|\n"
-        "| `arbeitsschritt` | Workstep | used by a workstep |\n"
-        "| `arbeitsschritt` | Workstep | job |\n"
-        "| Capability | Application | operation |\n"
-    )
-    found = sorted(identity.split("|")[1] for identity in retired_name_ids({
-        ONTOLOGY: ontology.encode(), RETIRED_NAMES: (ROOT / RETIRED_NAMES).read_bytes(),
-    }))
-    assert found == ["Application", "workstep", "workstep"]
 
 
 def test_retired_name_table_in_active_ontology_is_not_exempt(capsys):
     planted = {
         RETIRED_NAMES: (ROOT / RETIRED_NAMES).read_bytes(),
-        ONTOLOGY: b'<a id="retired-names"></a>\n| Application | Hauptprozess |\n',
+        ONTOLOGY: b'<a id="retired-names"></a>\n| Application | process |\n',
     }
     with pytest.raises(AssertionError, match="new findings"):
         test_p10_retired_names_do_not_rise(planted)
-    assert "Application -> Hauptprozess" in capsys.readouterr().out
+    assert "Application -> [process]" in capsys.readouterr().out

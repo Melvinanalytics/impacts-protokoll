@@ -1,19 +1,23 @@
-"""Pure projections from read nodes to what the page draws: Vorgang state, map tree, overview,
-and the Notwendigkeit table of an Ist-Prozess.
+"""Pure projections from read nodes to what the page draws: case state, map tree, overview,
+and the Necessity table of an as-is process.
 
-These are derived views. They show the laufpfad's execution state, never a business state,
+These are derived views. They show the recorded execution state, never a business state,
 and they decide or change nothing. Every value comes from the files; a missing value stays
 missing, and the page says so.
 """
 from __future__ import annotations
 
-from impacts_protocol.model import ATTEMPT_PHASE, derive_progress
-
+from collections import deque
+from datetime import date, datetime
 import re
-from datetime import datetime
+
+from impacts_protocol.model import ATTEMPT_PHASE, derive_progress
+from impacts_protocol.reference_files import parse_handoff_mappings_with_lines as _parse_handoff_lines
+from impacts_protocol.topology import segments
 
 # One phase vocabulary; page.html holds the words (PHASE). Position is not progress: a waiting
 # step keeps its own quiet phase, never the green of the current position.
+PHASE_BY_STATUS = dict(ATTEMPT_PHASE)
 
 # Accepted headings have one home; each reader derives its original subset.
 # Tuple fields: source heading, sheet area, template subtitle, page word key.
@@ -45,10 +49,11 @@ STEP_HEADINGS = [
     ('werkzeuge', None, None, 'tools_title'),
     ('capability call', None, None, 'capability_call'),
 ]
-SUBJECT_HEADINGS = {"Gegenstand": "Wofür seine Leistung geschuldet ist",
-                    "Subject": "What its Leistung is owed for"}
-SUBTITLE = {"arbeitsschritt": {name: subtitle for name, _, subtitle, _ in STEP_HEADINGS if subtitle},
-            "vorgang": {name.lower(): subtitle for name, subtitle in SUBJECT_HEADINGS.items()}}
+SUBJECT_HEADINGS = {"Gegenstand": "Wofür sein Ergebnis geschuldet ist",
+                    "Subject": "What its result is owed for"}
+_STEP_SUBTITLES = {name: subtitle for name, _, subtitle, _ in STEP_HEADINGS if subtitle}
+_CASE_SUBTITLES = {name.lower(): subtitle for name, subtitle in SUBJECT_HEADINGS.items()}
+SUBTITLE = {"step": _STEP_SUBTITLES, "case": _CASE_SUBTITLES}
 SHEET = {name: area for name, area, _, _ in STEP_HEADINGS if area}
 JOB, AUTHORITY, FLOW, PROCESSING = ({name for name, area in SHEET.items() if area == key}
                                    for key in ("job", "authority", "flow", "processing"))
@@ -57,9 +62,93 @@ EXECUTION = {"deterministisches system": "deterministic", "deterministic system"
              "klassifikator": "classifier", "classifier": "classifier", "agent": "agent", "mensch": "human", "human": "human"}
 OWNER_LABELS = ("owner", "role", "verantwortlich", "rolle", "responsible")
 
+ISO_TIMESTAMP_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$",
+    re.I,
+)
+
+
+def _is_step_kind(kind: object) -> bool:
+    return kind == "step"
+
+
+def _is_process_kind(kind: object) -> bool:
+    return kind == "process"
+
+
+def _is_case_kind(kind: object) -> bool:
+    return kind == "case"
+
+
+def _entries_of(case_node: dict | None) -> list[dict]:
+    if not case_node:
+        return []
+    meta = case_node.get("meta") or {}
+    raw = meta.get("attempts")
+    return raw if isinstance(raw, list) else []
+
+
+def _step_ref(entry: dict) -> str | None:
+    val = entry.get("step_ref")
+    return val if isinstance(val, str) else None
+
+
+def _attempt_num(entry: dict):
+    return entry.get("number")
+
+
+def _selected_route(entry: dict):
+    return entry.get("selected_route")
+
+
+def _status_since(entry: dict):
+    return entry.get("status_since")
+
+
+def _result_of(proc_meta: dict) -> dict:
+    return proc_meta["result"] if isinstance(proc_meta.get("result"), dict) else {}
+
+
+def parse_iso_due(raw_due: object) -> tuple[str | None, bool, float]:
+    """Validate an ISO-8601 timestamp with offset; return (preserved_due, unknown_due, sort_ts)."""
+    if raw_due is None:
+        return None, False, 0.0
+    if isinstance(raw_due, datetime):
+        text = raw_due.isoformat()
+        if raw_due.tzinfo is not None:
+            return text, False, raw_due.timestamp()
+        return text, True, 0.0
+    if isinstance(raw_due, date):
+        return raw_due.isoformat(), True, 0.0
+    if isinstance(raw_due, str):
+        text = raw_due.strip()
+        if not text:
+            return None, False, 0.0
+        if ISO_TIMESTAMP_RE.fullmatch(text):
+            try:
+                dt = datetime.fromisoformat(text)
+                if dt.tzinfo is not None:
+                    return text, False, dt.timestamp()
+            except ValueError:
+                pass
+        return text, True, 0.0
+    return str(raw_due), True, 0.0
+
+
+def _resume_of(entry: dict) -> dict:
+    raw = entry.get("resume") if isinstance(entry.get("resume"), dict) else {}
+    due, unknown_due, ts = parse_iso_due(raw.get("due"))
+    return {
+        "trigger": raw.get("trigger"),
+        "continuation_ref": raw.get("continuation_ref"),
+        "due": due,
+        "unknown_due": unknown_due,
+        "_ts": ts,
+    }
+
 
 def sheet_parts(node: dict) -> list[dict]:
-    """Split only explicitly named Handgriffe subsections; retain all source blocks and lines."""
+    """Split only explicitly named Handgrips/Handgriffe subsections; retain all source blocks and lines."""
     parts = []
     for part in node["sections"]:
         current = {**part, "area": SHEET.get(heading_key(part)), "blocks": []}
@@ -118,24 +207,96 @@ def step_owners(node: dict) -> list[dict]:
     return found
 
 
-DATA_KINDS = {"Work", "Foundations", "Population", "Received source", "Commitment",
+DATA_KINDS = {"Work", "Foundations", "Population", "Received source", "Commitment record",
               "Subject record", "Decision record", "Run record"}
+ATTEMPT_OUTPUT_PATH = re.compile(
+    r"^cases/([a-z0-9]+(?:-[a-z0-9]+)*)/([a-z0-9]+(?:-[a-z0-9]+)*)/([0-9]{3})/output/(.+)$"
+)
+
+
+def _visible_item_text(spans_list: list[list[str]]) -> str:
+    rebuilt: list[str] = []
+    for kind, text, _ in spans_list:
+        if kind == "code":
+            pad = "`" * (max((len(m) for m in re.findall(r"`+", text)), default=0) + 1)
+            rebuilt.append(f"{pad}{text}{pad}")
+        else:
+            rebuilt.append(text)
+    out: list[str] = []
+    for kind, seg in segments("".join(rebuilt)):
+        if kind == "text":
+            out.append(seg)
+        elif kind == "code":
+            n = len(seg) - len(seg.lstrip("`"))
+            out.append(seg[n:-n])
+    return "".join(out)
+
+
+def parse_declared_handoffs(
+    step_id: str,
+    body: str,
+    *,
+    first_line: int = 1,
+    source_path: str | None = None,
+    source_revision: str | None = None,
+) -> list[dict]:
+    """Parse active `On route` output-to-input mappings with exact 1-based line numbers."""
+    rows = _parse_handoff_lines(body, strict=False)
+    found = []
+    for line_no, route, out_path, target_id, in_slot in rows:
+        item = {
+            "from_step": step_id,
+            "route": route,
+            "output": out_path,
+            "to_step": target_id,
+            "input": in_slot,
+            "source_line": first_line + line_no - 1,
+        }
+        if source_path is not None:
+            item["source_path"] = source_path
+        if source_revision is not None:
+            item["source_revision"] = source_revision
+        found.append(item)
+    return found
+
+
+def declared_handoffs(node: dict) -> list[dict]:
+    """Read declared `On route` producer-output -> consumer-input mappings without inferring handoffs."""
+    found = []
+    src_path = node.get("path")
+    for part in node.get("sections", []):
+        text = part.get("text", "")
+        if not text:
+            continue
+        blocks_list = part.get("blocks") or []
+        start_line = blocks_list[0].get("line") if blocks_list else (part.get("line", 1) + (1 if part.get("heading") else 0))
+        found.extend(parse_declared_handoffs(node["id"], text, first_line=start_line or 1, source_path=src_path))
+    return found
 
 
 def source_kinds(node: dict) -> list[dict]:
-    """Read source-requirement kinds as declared material, without inferring authority."""
+    """Read source-requirement kinds as declared material, pairing `Source input`
+    and `Data kind` strictly inside the same contiguous list block."""
     found = []
     for part in node["sections"]:
-        source = None
         for block in part["blocks"]:
+            if block.get("type") != "list":
+                continue
+            source = None
             for item in block.get("items", []):
                 if item["depth"] != 0:
                     continue
-                label, colon, value = plain(item["spans"]).partition(":")
-                if colon and label.strip() == "Quell-Eingabe":
+                cleaned = _visible_item_text(item["spans"])
+                label, colon, value = cleaned.partition(":")
+                if not colon:
+                    continue
+                key = label.strip()
+                if key == "Source input":
                     source = value.strip()
-                elif colon and label.strip() == "Datenart":
-                    found.append({"input": source, "kind": value.strip() if value.strip() in DATA_KINDS else None})
+                elif key == "Data kind":
+                    raw = value.strip()
+                    found.append({"input": source, "kind": raw if raw in DATA_KINDS else None})
+                    source = None
     return found
 
 
@@ -152,7 +313,7 @@ def heading_key(part: dict) -> str:
 
 
 def step_refs(node: dict) -> dict:
-    """Where an Arbeitsschritt says what it does, who decides and where its routes are explained; the first
+    """Where a step says what it does, who decides and where its routes are explained; the first
     paragraph of the job and authority sections is quoted, never paraphrased."""
     def first(names) -> dict | None:
         return next((p for p in node["sections"] if heading_key(p) in names), None)
@@ -187,42 +348,156 @@ def execution(part: dict | None) -> list[dict]:
     return found
 
 
-def annotate(nodes: list[dict]) -> None:
-    """Add template subtitles and, for each Arbeitsschritt, its own references and its routes as
+def annotate(nodes: list[dict], *, revision: str | None = None) -> None:
+    """Add template subtitles and, for each step, its own references and its routes as
     [route, target, target title, direction]. Idempotent."""
     by_id = {n["id"]: n for n in nodes}
-    order = [n["id"] for n in nodes if n["kind"] == "arbeitsschritt"]
+    order = [n["id"] for n in nodes if _is_step_kind(n["kind"])]
+    incoming_map: dict[str, list[dict]] = {sid: [] for sid in order}
     for node in nodes:
-        known = SUBTITLE.get(node["kind"], {})
+        sub_key = "step" if _is_step_kind(node["kind"]) else ("case" if _is_case_kind(node["kind"]) else "")
+        known = SUBTITLE.get(sub_key, {})
         for part in node["sections"]:
             part["subtitle"] = known.get(heading_key(part))
-        if node["kind"] == "arbeitsschritt":
+        if _is_step_kind(node["kind"]):
             node.update(step_refs(node), routes=route_rows(by_id, order, node["id"]))
+            raw_handoffs = node["handoffs"] if "handoffs" in node else declared_handoffs(node)
+            handoffs = []
+            for ho in raw_handoffs:
+                enriched = dict(ho)
+                if "source_path" not in enriched and node.get("path"):
+                    enriched["source_path"] = node["path"]
+                if revision is not None:
+                    enriched["source_revision"] = revision
+                handoffs.append(enriched)
             node.update(sheet_parts=sheet_parts(node), job_summary=first_sentence(node["job"]), owners=step_owners(node),
-                        source_kinds=source_kinds(node))
+                        source_kinds=source_kinds(node), handoffs=handoffs)
+            for ho in handoffs:
+                if ho["to_step"] in incoming_map:
+                    incoming_map[ho["to_step"]].append(ho)
+    for sid in order:
+        by_id[sid]["incoming_handoffs"] = incoming_map[sid]
 
 
 def phases(nodes: list[dict], entries: list[dict], *, superseded: bool = False) -> dict:
     """Project Core's single progress derivation."""
-    return derive_progress(entries, {n["id"]: n["meta"] for n in nodes if n["kind"] == "arbeitsschritt"},
-                           nodes[0].get("meta", {}).get("leistung", {}), superseded=superseded)
+    proc_meta = nodes[0].get("meta", {}) if nodes else {}
+    res_meta = _result_of(proc_meta)
+    steps = {n["id"]: n["meta"] for n in nodes if _is_step_kind(n["kind"])}
+    return derive_progress(entries, steps, res_meta, superseded=superseded)
+
+
+def _step_adj(by_id: dict, order: list[str]) -> dict[str, list[str]]:
+    order_set = set(order)
+    adj: dict[str, list[str]] = {}
+    for sid in order:
+        node = by_id.get(sid) or {}
+        raw_routes = node.get("routes")
+        if isinstance(raw_routes, list):
+            targets = [r[1] for r in raw_routes if len(r) >= 2]
+        else:
+            meta = node.get("meta") or {}
+            rmap = meta.get("routes")
+            targets = list(rmap.values()) if isinstance(rmap, dict) else []
+        adj[sid] = list(dict.fromkeys(t for t in targets if t in order_set and t != sid))
+    return adj
+
+
+def _reach_without(adj: dict[str, list[str]], start: str, blocked: set[str]) -> set[str]:
+    if start in blocked:
+        return set()
+    seen, queue = {start}, deque([start])
+    while queue:
+        for nxt in adj.get(queue.popleft(), ()):
+            if nxt not in blocked and nxt not in seen:
+                seen.add(nxt)
+                queue.append(nxt)
+    return seen
+
+
+def _dominators(adj: dict[str, list[str]], order: list[str], entry: str) -> dict[str, set[str]]:
+    reachable = _reach_without(adj, entry, set())
+    if entry not in reachable:
+        return {}
+    preds: dict[str, list[str]] = {u: [] for u in reachable}
+    for u in reachable:
+        for v in adj.get(u, ()):
+            if v in reachable:
+                preds[v].append(u)
+    dom: dict[str, set[str]] = {u: ({entry} if u == entry else set(reachable)) for u in reachable}
+    changed = True
+    while changed:
+        changed = False
+        for u in order:
+            if u == entry or u not in reachable or not preds[u]:
+                continue
+            new_dom = {u} | set.intersection(*(dom[p] for p in preds[u]))
+            if new_dom != dom[u]:
+                dom[u] = new_dom
+                changed = True
+    return dom
+
+
+def _entry_step_id(by_id: dict, order: list[str]) -> str | None:
+    if not order:
+        return None
+    for node in by_id.values():
+        if _is_process_kind(node.get("kind")):
+            meta = node.get("meta") or {}
+            ref = meta.get("entry_ref")
+            if isinstance(ref, str) and ref in order:
+                return ref
+    return min(order, key=lambda sid: by_id.get(sid, {}).get("graph_rank", order.index(sid)))
+
+
+def _graph_ranks(by_id: dict, adj: dict[str, list[str]], order: list[str], entry: str | None) -> dict[str, int]:
+    """Pure graph BFS visit rank from `entry`, independent of `NN-` display prefixes."""
+    if all(isinstance((by_id.get(u) or {}).get("graph_rank"), int) for u in order):
+        return {u: by_id[u]["graph_rank"] for u in order}
+    visited: list[str] = []
+    seen: set[str] = set()
+    queue = deque([entry] if entry and entry in order else [])
+    while queue:
+        cur = queue.popleft()
+        if cur in seen:
+            continue
+        seen.add(cur)
+        visited.append(cur)
+        for nxt in adj.get(cur, ()):
+            if nxt not in seen:
+                queue.append(nxt)
+    for u in order:
+        if u not in seen:
+            visited.append(u)
+    return {u: idx for idx, u in enumerate(visited)}
 
 
 def direction(by_id: dict, order: list[str], source: str, target: str) -> str:
-    """A back route targets an earlier step that can actually lead to this source."""
+    """Classify a definition route edge without letting display or tie-break ranks redefine loops.
+
+    - `"end"` for terminal `end:*` targets.
+    - `"back"` strictly for self-loops and edges returning to a strict dominator from entry.
+    - `"neutral"` whenever `NN-` display prefix ranks tie/reverse or a non-dominated split cycle reverses rank.
+    - `"forward"` for acyclic forward edges and forward cycle edges.
+    """
     if target not in order:
         return "end"
-    if order.index(target) > order.index(source):
-        return "forward"
-    pending, seen = [target], set()
-    while pending:
-        step = pending.pop()
-        if step == source:
-            return "back"
-        if step in seen:
-            continue
-        seen.add(step)
-        pending.extend(route[1] for route in by_id[step]["routes"] if route[1] in order)
+    if target == source:
+        return "back"
+    adj = _step_adj(by_id, order)
+    entry = _entry_step_id(by_id, order)
+    dom = _dominators(adj, order, entry) if entry else {}
+    if source in dom and target in dom[source]:
+        return "back"
+    src_pref = (by_id.get(source) or {}).get("prefix_rank")
+    tgt_pref = (by_id.get(target) or {}).get("prefix_rank")
+    if src_pref is not None and tgt_pref is not None and src_pref >= tgt_pref:
+        return "neutral"
+    target_reaches_source = source in _reach_without(adj, target, set())
+    if target_reaches_source:
+        g_ranks = _graph_ranks(by_id, adj, order, entry)
+        if g_ranks[target] < g_ranks[source]:
+            return "neutral"
     return "forward"
 
 
@@ -231,35 +506,41 @@ def route_rows(by_id: dict, order: list[str], step_id: str) -> list[list[str]]:
             for route, target, *_ in by_id[step_id]["routes"]]
 
 
-def map_tree(nodes: list[dict], vorgang: dict | None, view: dict | None) -> dict:
-    """HP → TP → AS → attempts and routes, each box with its phase key."""
+def map_tree(nodes: list[dict], case: dict | None, view: dict | None) -> dict:
+    """Process -> Step -> attempts and routes, each box with its phase key."""
     by_id = {n["id"]: n for n in nodes}
-    order = [n["id"] for n in nodes if n["kind"] == "arbeitsschritt"]
-    entries = vorgang["meta"]["laufpfad"] if vorgang else []
+    order = [n["id"] for n in nodes if _is_step_kind(n["kind"])]
+    entries = _entries_of(case)
     box = lambda label, kind, phase="", **extra: {"label": label, "kind": kind, "phase": phase, "children": [], **extra}
 
     def container(kids: list[dict]) -> str:
         found = {k["phase"] for k in kids}
         return "current" if found & {"current", "next"} else "waiting" if "waiting" in found else ""
 
+    ended_target = view.get("end") if view else None
+    phase_map = view["phase"] if view and isinstance(view.get("phase"), dict) else {}
+
     def step(step_id: str) -> dict:
         meta = by_id[step_id]["meta"]
-        phase = "" if not vorgang else view["phase"].get(step_id, "future")
+        phase = "" if not case else phase_map.get(step_id, "future")
         flags = [f for f, on in (("gate", meta.get("gate") == "human"), ("sacred", meta.get("customer_touchpoint") == "sacred")) if on]
         node = box(title_of(by_id[step_id]), "as", phase, ref=step_id, flags=flags)
-        mine = [(i, e) for i, e in enumerate(entries, 1) if e["arbeitsschritt_ref"] == step_id]
+        mine = [(i, e) for i, e in enumerate(entries, 1) if _step_ref(e) == step_id]
         last = mine[-1][1] if mine else None
-        if len(mine) > 1 or (last and last["status"] != "abgeschlossen"):
-            node["children"] += [box(f"Versuch {e['nummer']}", "attempt", ATTEMPT_PHASE[e["status"]], attempt=e["nummer"], entry=i)
-                                 for i, e in mine]
-        chosen_in = {e["gewaehlte_route"]: e["nummer"] for _, e in mine if e.get("gewaehlte_route")}
+        last_done = last is not None and last.get("status") == "completed"
+        if len(mine) > 1 or (last and not last_done):
+            node["children"] += [
+                box(f"Attempt {_attempt_num(e)}", "attempt", PHASE_BY_STATUS[e["status"]], attempt=_attempt_num(e), entry=i)
+                for i, e in mine
+            ]
+        chosen_in = {_selected_route(e): _attempt_num(e) for _, e in mine if _selected_route(e)}
         for route, target, target_title, way in route_rows(by_id, order, step_id):
-            chosen = bool(last and last["status"] == "abgeschlossen" and last.get("gewaehlte_route") == route)
+            chosen = bool(last_done and _selected_route(last) == route)
             if phase in ("", "current", "waiting"):
                 rphase = {"": "", "current": "option", "waiting": "possible"}[phase]
             elif chosen and phase in ("done", "next", "looped"):
                 # A reached end is a fact, not a success: it is marked, never coloured as done.
-                rphase = "reached" if way == "end" and view["ended"] == target else "done"
+                rphase = "reached" if way == "end" and ended_target == target else "done"
             else:
                 rphase = "past" if phase in ("done", "looped") else "future"
             extra = {"attempt": chosen_in[route]} if route in chosen_in else {}
@@ -267,83 +548,266 @@ def map_tree(nodes: list[dict], vorgang: dict | None, view: dict | None) -> dict
                                         dir=way, **extra))
         return node
 
-    def part(part_id: str) -> dict:
-        kids = [step(s) for s in by_id[part_id]["children"]]
-        return box(title_of(by_id[part_id]), "tp", container(kids), ref=part_id, children=kids)
-
     root = nodes[0]
-    parts = [part(p) for p in root["children"]]
-    return box(title_of(root), "hp", "reached" if view and view["ended"] else container(parts), ref=root["id"], children=parts)
+    step_boxes = [step(s) for s in root["children"]]
+    return box(title_of(root), "hp", "reached" if ended_target else container(step_boxes),
+               ref=root["id"], children=step_boxes)
 
 
-def stand(nodes: list[dict], vorgang: dict | None, view: dict | None) -> dict:
-    """Where the Vorgang stands, as plain fields for the page's fixed sentences."""
-    if vorgang is None:
+def _clean_optional_text(value) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def _bound_input_summary(reference: dict) -> dict | None:
+    if not isinstance(reference, dict):
+        return None
+    if "store" in reference:
+        return {
+            "kind": "external_store",
+            "input": reference.get("input"),
+            "store": reference.get("store"),
+            "key": reference.get("key"),
+            "sha256": reference.get("sha256"),
+        }
+    path = reference.get("path")
+    if not isinstance(path, str):
+        return None
+    revision = reference.get("revision")
+    if revision is None and (match := ATTEMPT_OUTPUT_PATH.match(path)):
+        return {
+            "kind": "attempt_output",
+            "input": reference.get("input"),
+            "path": path,
+            "sha256": reference.get("sha256"),
+            "producer_case": match.group(1),
+            "producer_step": f"step:{match.group(2)}",
+            "producer_number": int(match.group(3)),
+            "producer_output": f"output/{match.group(4)}",
+        }
+    if isinstance(revision, str) and revision:
+        return {
+            "kind": "versioned_source",
+            "input": reference.get("input"),
+            "path": path,
+            "revision": revision,
+            "sha256": reference.get("sha256"),
+        }
+    return None
+
+
+def matrix_view(nodes: list[dict], case: dict | None, view: dict | None) -> dict | None:
+    """Project an Owner (rows) × Phase (columns) matrix in stable definition order when declared.
+
+    Places `None` (`unassigned` / `unphased`) in the trailing row and trailing column.
+    Returns None when neither phase nor owner distinguishes anything, falling back cleanly to the
+    route view. Never infers a handoff from owner/phase changes.
+    """
+    steps = [n for n in nodes if _is_step_kind(n["kind"])]
+    if not steps:
+        return None
+    step_phase = {s["id"]: _clean_optional_text(s["meta"].get("phase")) for s in steps}
+    step_owner = {s["id"]: _clean_optional_text(s["meta"].get("owner")) for s in steps}
+    has_phase = any(v is not None for v in step_phase.values())
+    has_owner = any(v is not None for v in step_owner.values())
+    if not has_phase and not has_owner:
+        return None
+    raw_phases = list(dict.fromkeys(step_phase[s["id"]] for s in steps))
+    phase_cols = [p for p in raw_phases if p is not None] + ([None] if None in raw_phases else [])
+    raw_owners = list(dict.fromkeys(step_owner[s["id"]] for s in steps))
+    owner_rows = [o for o in raw_owners if o is not None] + ([None] if None in raw_owners else [])
+    if len(phase_cols) <= 1 and len(owner_rows) <= 1 and not (has_phase and has_owner):
+        return None
+
+    entries = _entries_of(case)
+    phase_map = view["phase"] if view and isinstance(view.get("phase"), dict) else {}
+    all_handoffs = []
+    incoming: dict[str, list[dict]] = {s["id"]: [] for s in steps}
+    for s in steps:
+        for raw in (s.get("handoffs") if "handoffs" in s else declared_handoffs(s)):
+            target = raw["to_step"]
+            item = {
+                **raw,
+                "from_title": title_of(s),
+            }
+            all_handoffs.append(item)
+            if target in incoming:
+                incoming[target].append(item)
+
+    def project_step(s: dict) -> dict:
+        sid = s["id"]
+        mine = [(idx, e) for idx, e in enumerate(entries, 1) if _step_ref(e) == sid]
+        attempts = []
+        for idx, e in mine:
+            raw_reads = e.get("read")
+            attempts.append({
+                "entry": idx,
+                "number": _attempt_num(e),
+                "status": e["status"],
+                "phase": PHASE_BY_STATUS[e["status"]],
+                "route": _selected_route(e),
+                "bound_inputs": [
+                    summary
+                    for ref in (raw_reads if isinstance(raw_reads, list) else [])
+                    if (summary := _bound_input_summary(ref)) is not None
+                ],
+            })
+        return {
+            "id": sid,
+            "title": title_of(s),
+            "owner": step_owner[sid],
+            "phase": step_phase[sid],
+            "execution_phase": "" if not case else phase_map.get(sid, "future"),
+            "gate": s["meta"].get("gate"),
+            "customer_touchpoint": s["meta"].get("customer_touchpoint"),
+            "incoming_handoffs": incoming[sid],
+            "attempts": attempts,
+        }
+
+    rows = []
+    for owner in owner_rows:
+        cells = []
+        for phase_col in phase_cols:
+            cell_steps = [
+                project_step(s)
+                for s in steps
+                if step_owner[s["id"]] == owner and step_phase[s["id"]] == phase_col
+            ]
+            cells.append({"owner": owner, "phase": phase_col, "steps": cell_steps})
+        rows.append({"owner": owner, "cells": cells})
+
+    return {
+        "phases": phase_cols,
+        "owners": owner_rows,
+        "rows": rows,
+        "handoffs": all_handoffs,
+    }
+
+
+def stand(nodes: list[dict], case: dict | None, view: dict | None) -> dict:
+    """Where the case stands, as plain fields for the page's fixed sentences."""
+    if case is None:
         return {"kind": "definition"}
     by_id = {n["id"]: n for n in nodes}
-    order = [n["id"] for n in nodes if n["kind"] == "arbeitsschritt"]
-    entries = vorgang["meta"]["laufpfad"]
+    order = [n["id"] for n in nodes if _is_step_kind(n["kind"])]
+    entries = _entries_of(case)
     last = entries[-1]
-    found = dict.fromkeys(("kind", "entry", "entries", "step", "step_title", "part_title", "nummer", "gate", "routes",
-                           "ausloeser", "continuation_ref", "faellig", "status_seit", "from_step", "from_title", "route", "end",
-                           "stufe", "erreicht"))
-    found.update(entry=len(entries), entries=len(entries), status_seit=last.get("status_seit"), stufe=view.get("subject_stage", "open"))
-    source = last["arbeitsschritt_ref"]
-    if view["status"] in ("zwischen", "beendet"):
-        found.update(from_step=source, from_title=title_of(by_id[source]), route=last["gewaehlte_route"])
-    if view["ended"]:
-        found.update(kind="ended", end=short(view["ended"]), erreicht=view["erreicht"])
+    found = dict.fromkeys((
+        "kind", "entry", "entries", "step", "step_title", "number", "gate", "routes",
+        "trigger", "continuation_ref", "due", "unknown_due", "status_since",
+        "from_step", "from_title", "route", "end", "stage", "achieves_result",
+    ))
+    found.update(
+        entry=len(entries),
+        entries=len(entries),
+        status_since=_status_since(last),
+        stage=view.get("subject_stage", "open"),
+        unknown_due=False,
+    )
+    source = _step_ref(last)
+    vstatus = view["status"]
+    ended_target = view.get("end")
+    achieved = view.get("achieves_result")
+    if vstatus in ("between", "ended"):
+        found.update(from_step=source, from_title=title_of(by_id[source]), route=_selected_route(last))
+    if ended_target:
+        found.update(kind="ended", end=short(ended_target), achieves_result=achieved)
         return found
-    if view["status"] in ("abgebrochen", "superseded"):
-        found.update(kind="stopped" if view["status"] == "abgebrochen" else "superseded", erreicht=view["erreicht"])
+    if vstatus in ("aborted", "superseded"):
+        found.update(kind="stopped" if vstatus == "aborted" else "superseded", achieves_result=achieved)
         return found
-    step = view["current"]
-    found.update(step=step, step_title=title_of(by_id[step]), part_title=title_of(by_id[by_id[step]["parent"]]),
+    step = view.get("step")
+    found.update(step=step, step_title=title_of(by_id[step]),
                  gate=by_id[step]["meta"].get("gate"), routes=route_rows(by_id, order, step))
-    if view["status"] == "zwischen":
+    if vstatus == "between":
         found["kind"] = "next"
     else:
-        found.update(kind={"aktiv": "current", "wartend": "waiting"}[view["status"]], nummer=view["nummer"])
-        resume = last.get("wiedereinstieg") or {}
-        found.update(ausloeser=resume.get("ausloeser"), continuation_ref=resume.get("continuation_ref"), faellig=resume.get("faellig"))
+        found.update(kind={"active": "current", "waiting": "waiting"}[vstatus], number=view.get("number"))
+        resume = _resume_of(last)
+        found.update(
+            trigger=resume["trigger"],
+            continuation_ref=resume["continuation_ref"],
+            due=resume["due"],
+            unknown_due=resume["unknown_due"],
+        )
     return found
 
 
-def vorgang_summary(name: str, model: dict, head: str | None) -> dict:
-    summary = {"page": name, "id": model["selection"]["vorgang"], "issues": model["issues"]}
+def case_summary(name: str, model: dict, head: str | None) -> dict:
+    sel = model["selection"]
+    case_sel = sel.get("case")
+    summary = {"page": name, "id": case_sel, "issues": model["issues"]}
+    if model.get("incomplete_inventory"):
+        summary["incomplete_inventory"] = model["incomplete_inventory"]
     if model.get("not_judged"):
         summary["not_judged"] = model["not_judged"]
         return summary
     if model["issues"]:
         return summary
-    vorgang = model["vorgang"]
+    case = model["case"]
+    entries = _entries_of(case)
     summary.update(
-        id=vorgang["id"], title=vorgang["title"], revision=model["selection"]["revision"], path=vorgang["path"],
-        stand=model["stand"], statuses=[e["status"] for e in vorgang["meta"]["laufpfad"]],
+        id=case["id"], title=case["title"], revision=sel["revision"], path=case["path"],
+        stand=model["stand"], statuses=[e["status"] for e in entries],
         attempt_phases=model["attempt_phases"],
-        matches_head=None if head is None else model["selection"]["revision"] == f"git-tree:{head}")
+        matches_head=None if head is None else sel["revision"] == f"git-tree:{head}")
     return summary
 
 
 def due_list(pages: dict[str, dict]) -> list[dict]:
-    """Current waits, ordered by their recorded check instant; missing timing stays visible.
+    """Current waits, ordered by their recorded check instant; non-ISO and missing timing stay visible.
 
     No wall-clock judgement, route selection or record-deadline interpretation.
     """
     rows = []
     for page, model in pages.items():
-        if model["kind"] != "vorgang" or model["issues"] or model.get("not_judged"):
+        if not _is_case_kind(model["kind"]) or model["issues"] or model.get("not_judged"):
             continue
         view = model["view"]
-        if view["status"] != "wartend":
+        if view["status"] != "waiting":
             continue
-        entry = model["vorgang"]["meta"]["laufpfad"][-1]
-        resume = entry.get("wiedereinstieg") or {}
-        rows.append({"page": page, "id": model["vorgang"]["id"], "step": view["current"],
-                     "faellig": resume.get("faellig"), "ausloeser": resume.get("ausloeser"),
-                     "missing_due": not resume.get("faellig")})
-    return sorted(rows, key=lambda r: (r["missing_due"],
-                  datetime.fromisoformat(r["faellig"]).timestamp() if r["faellig"] else 0, r["page"]))
+        case = model["case"]
+        entry = _entries_of(case)[-1]
+        resume = _resume_of(entry)
+        rows.append({
+            "page": page,
+            "id": case["id"],
+            "step": view.get("step"),
+            "due": resume["due"],
+            "unknown_due": resume["unknown_due"],
+            "trigger": resume["trigger"],
+            "missing_due": resume["due"] is None,
+            "_ts": resume["_ts"],
+        })
+    ordered = sorted(rows, key=lambda r: (r["missing_due"], r["unknown_due"], r["_ts"], r["page"]))
+    for row in ordered:
+        row.pop("_ts", None)
+    return ordered
+
+
+def incomplete_inventory_list(
+    pages: dict[str, dict],
+    extra_incomplete: list[dict] | None = None,
+) -> list[dict]:
+    """Cases and retired/unjudged records whose inventory could not be completely verified."""
+    rows = []
+    seen_paths: set[str] = set()
+    for page, model in pages.items():
+        if not _is_case_kind(model.get("kind")):
+            continue
+        inc = model.get("incomplete_inventory")
+        if isinstance(inc, dict):
+            row = {"page": page, **inc}
+            rows.append(row)
+            if isinstance(inc.get("path"), str):
+                seen_paths.add(inc["path"])
+    for inc in extra_incomplete or ():
+        if isinstance(inc, dict) and inc.get("path") not in seen_paths:
+            rows.append({"page": None, **inc})
+            if isinstance(inc.get("path"), str):
+                seen_paths.add(inc["path"])
+    return sorted(rows, key=lambda r: (bool(r.get("superseded")), str(r.get("path") or r["page"] or "")))
 
 
 def funnel(pages: dict[str, dict], records: list[dict] | None = None) -> list[dict]:
@@ -355,7 +819,7 @@ def funnel(pages: dict[str, dict], records: list[dict] | None = None) -> list[di
     for record in records or []:
         subjects.setdefault(record["record"], set()).add(record["stage"])
     for model in pages.values():
-        if model["kind"] != "vorgang" or model["issues"] or model.get("not_judged"):
+        if not _is_case_kind(model["kind"]) or model["issues"] or model.get("not_judged"):
             continue
         subject = model.get("subject")
         if subject:
@@ -364,37 +828,41 @@ def funnel(pages: dict[str, dict], records: list[dict] | None = None) -> list[di
     for record, stages in subjects.items():
         stage = next(iter(stages)) if len(stages) == 1 else "open"
         groups.setdefault(stage, []).append(record)
-    return [{"stage": stage, "count": len(records), "records": sorted(records)}
-            for stage, records in sorted(groups.items())]
+    return [{"stage": stage, "count": len(recs), "records": sorted(recs)}
+            for stage, recs in sorted(groups.items())]
 
 
 def step_queues(pages: dict[str, dict]) -> list[dict]:
-    """One queue per Arbeitsschritt and bound Hauptprozess revision, including empty queues.
+    """One queue per step and bound process revision, including empty queues.
 
-    Zwischen names the unopened successor (nummer=None); it invents no attempt.
+    `between` names the unopened successor (number=None); it invents no attempt.
     """
     queues = {}
     for page, model in pages.items():
-        if model["kind"] not in ("hauptprozess", "vorgang") or model["issues"] or model.get("not_judged"):
+        if not (_is_process_kind(model["kind"]) or _is_case_kind(model["kind"])) or model["issues"] or model.get("not_judged"):
             continue
-        hp = model["nodes"][0]["id"]
+        proc_id = model["nodes"][0]["id"]
         tree = model["selection"].get("tree")
         revision = f"git-tree:{tree}" if tree else model["selection"]["revision"]
         view = model.get("view")
+        vstatus = view["status"] if view else None
+        cur_step = view.get("step") if view else None
+        case = model.get("case")
         for node in model["nodes"]:
-            if node["kind"] != "arbeitsschritt":
+            if not _is_step_kind(node["kind"]):
                 continue
-            key = hp, revision, node["id"]
-            queue = queues.setdefault(key, {"hauptprozess": hp, "revision": revision,
-                                           "step": node["id"], "title": title_of(node), "vorgaenge": []})
-            if view and view["status"] in ("aktiv", "wartend", "zwischen") and view["current"] == node["id"]:
-                queue["vorgaenge"].append({"page": page, "id": model["vorgang"]["id"],
-                                          "status": view["status"], "nummer": view["nummer"]})
+            key = proc_id, revision, node["id"]
+            queue = queues.setdefault(key, {"process": proc_id, "revision": revision,
+                                            "step": node["id"], "title": title_of(node), "cases": []})
+            if view and vstatus in ("active", "waiting", "between") and cur_step == node["id"]:
+                queue["cases"].append({"page": page, "id": case["id"],
+                                       "status": vstatus, "number": view.get("number")})
     return [queues[key] for key in sorted(queues)]
 
 
-def ist_title(model: dict) -> str:
-    rel = model["selection"]["ist_prozess"]
+def as_is_title(model: dict) -> str:
+    sel = model["selection"]
+    rel = sel["as_is_process"]
     stem = rel.rsplit("/", 1)[-1].removesuffix(".md")
     if model["issues"]:
         return stem
@@ -404,72 +872,135 @@ def ist_title(model: dict) -> str:
 
 
 def overview(workspace: str, pages: dict[str, dict], heads: dict[str, str | None],
-             workspace_issues: list[dict], has_head: bool, ist_skipped: list[dict] | None,
+             workspace_issues: list[dict], has_head: bool, as_is_skipped: list[dict] | None,
              schemas: dict[str, dict], *, records: list[dict] | None = None,
              system_views: list[dict] | None = None, workspace_judged: bool = True,
              pin: str | None = None, release: str | None = None,
-             not_judged: dict | None = None) -> dict:
-    """Leistungen, each with its Vorgänge, and the Ist-Prozess files. No edges between Hauptprozesse:
-    Core declares none, and the view does not invent them. A Vorgang whose Hauptprozess is
-    no longer in the working files keeps the Leistung of the revision it binds."""
-    hauptprozesse, by_hp = [], {}
+             not_judged: dict | None = None,
+             extra_incomplete: list[dict] | None = None) -> dict:
+    """Results, each with its cases, and the as-is process files. No edges between processes:
+    Core declares none, and the view does not invent them. Duplicate process IDs match cases
+    uniquely by bound `git-tree:<oid>` or fall back to `unassigned` (`unresolved: True`) so a
+    case is never misattributed to a sibling definition."""
+    processes: list[dict] = []
+    by_id: dict[str, list[tuple[dict, str | None]]] = {}
+    refused_by_id: set[str] = set()
+    refused_heads: set[str] = set()
+    historic_by_rev: dict[tuple[str, str], dict] = {}
     for name, model in pages.items():
-        if model["kind"] != "hauptprozess":
+        if not _is_process_kind(model["kind"]):
             continue
         folder = model["selection"]["folder"]
-        head, tree = heads.get(folder), model["selection"].get("tree")
-        entry = {"page": name, "folder": folder, "current": True, "issues": model["issues"], "head": head,
-                 "same_as_head": None if head is None or tree is None else tree == head, "vorgaenge": []}
+        col = model["selection"].get("collection") or "processes"
+        head = heads.get(f"{col}/{folder}") if f"{col}/{folder}" in heads else heads.get(folder)
+        tree = model["selection"].get("tree")
+        entry = {"page": name, "folder": folder, "collection": col, "current": True,
+                 "issues": model["issues"], "head": head,
+                 "same_as_head": None if head is None or tree is None else tree == head, "cases": []}
         if not model["issues"]:
-            hp = model["nodes"][0]
-            entry.update(id=hp["id"], title=hp["title"], leistung=hp["meta"]["leistung"],
-                         steps=sum(1 for n in model["nodes"] if n["kind"] == "arbeitsschritt"))
-            by_hp[hp["id"]] = entry
-        hauptprozesse.append(entry)
+            proc = model["nodes"][0]
+            entry.update(id=proc["id"], title=proc["title"], result=_result_of(proc["meta"]),
+                         steps=sum(1 for n in model["nodes"] if _is_step_kind(n["kind"])))
+            by_id.setdefault(proc["id"], []).append((entry, tree))
+        else:
+            inferred_slug = re.sub(r"^[0-9]{2}-", "", str(folder))
+            if inferred_slug:
+                refused_by_id.add(f"process:{inferred_slug}")
+            if head:
+                refused_heads.add(f"git-tree:{head}")
+        processes.append(entry)
+
     unassigned = []
     for name, model in pages.items():
-        if model["kind"] != "vorgang":
+        if not _is_case_kind(model["kind"]):
             continue
         if model["issues"] or model.get("not_judged"):
-            unassigned.append(vorgang_summary(name, model, None))
+            unassigned.append(case_summary(name, model, None))
             continue
-        hp, revision = model["nodes"][0], model["selection"]["revision"]
-        # A vanished Hauptprozess is known only per bound revision; each may state another Leistung.
-        key = hp["id"] if hp["id"] in by_hp else (hp["id"], revision)
-        if key not in by_hp:
-            by_hp[key] = {"page": None, "folder": None, "current": False, "issues": [], "head": None,
-                          "same_as_head": None, "vorgaenge": [], "id": hp["id"], "revision": revision,
-                          "title": hp["title"], "leistung": hp["meta"]["leistung"],
-                          "steps": sum(1 for n in model["nodes"] if n["kind"] == "arbeitsschritt")}
-            hauptprozesse.append(by_hp[key])
-        owner = by_hp[key]
-        owner["vorgaenge"].append(vorgang_summary(name, model, owner["head"]))
-    ist = None
-    if ist_skipped is not None:
-        ist = {"pages": [{"page": name, "file": m["selection"]["ist_prozess"], "title": ist_title(m), "issues": m["issues"],
-                          "evidence_status": None if m["issues"] else m["nodes"][0]["meta"].get("evidence_status"),
-                          "analysis": None if m["issues"] else ("bridge" if m.get("bridge") else m["necessity"]["status"]),
-                          "rows": 0 if m["issues"] else len(m["necessity"]["rows"])}
-                         for name, m in pages.items() if m["kind"] == "ist-prozess"],
-               "skipped": ist_skipped}
-    vorgaenge = [m for m in pages.values() if m["kind"] == "vorgang"]
-    current = [a for a in hauptprozesse if a["current"]]
-    population = {"hauptprozesse": len(current), "hauptprozesse_refused": sum(bool(a["issues"]) for a in current),
-                  "historic": len(hauptprozesse) - len(current),
-                  "vorgaenge": len(vorgaenge), "vorgaenge_refused": sum(bool(m["issues"]) for m in vorgaenge),
-                  "vorgaenge_not_judged": sum(bool(m.get("not_judged")) for m in vorgaenge),
-                  "ist": len(ist["pages"]) if ist else 0}
-    shown = [m for m in pages.values() if m["kind"] == "hauptprozess" and not m["issues"]]
-    counts = {kind: sum(n["kind"] == kind for m in shown for n in m["nodes"]) for kind in ("hauptprozess", "teilprozess", "arbeitsschritt")}
-    counts |= {"leistung": counts["hauptprozess"], "vorgang": sum(not m["issues"] and not m.get("not_judged") for m in vorgaenge),
-               "versuch": sum(len(m["vorgang"]["meta"]["laufpfad"]) for m in vorgaenge if not m["issues"] and not m.get("not_judged"))}
-    result = {"format": "impacts-view/5", "kind": "overview", "selection": {"workspace": workspace, "head": has_head},
-              "workspace_judged": workspace_judged,
-              "protocol": {"pin": pin, "release": release},
-              "issues": workspace_issues, "population": population,
-              "hauptprozesse": hauptprozesse, "unassigned": unassigned, "ist": ist,
-              "due_list": due_list(pages), "funnel": funnel(pages, records), "step_queues": step_queues(pages),
-              "data_model": data_model(schemas, counts)}
+        proc, revision = model["nodes"][0], model["selection"]["revision"]
+        pid = proc["id"]
+        candidates = by_id.get(pid, [])
+        has_refused_conflict = pid in refused_by_id or revision in refused_heads
+        tree_matches = [
+            entry for entry, tree in candidates
+            if (tree and f"git-tree:{tree}" == revision) or (entry["head"] and f"git-tree:{entry['head']}" == revision)
+        ]
+        if len(tree_matches) == 1:
+            owner = tree_matches[0]
+            owner["cases"].append(case_summary(name, model, owner["head"]))
+        elif len(tree_matches) == 0 and len(candidates) == 1 and not has_refused_conflict:
+            owner = candidates[0][0]
+            owner["cases"].append(case_summary(name, model, owner["head"]))
+        elif len(candidates) == 0 and not has_refused_conflict:
+            key = (pid, revision)
+            if key not in historic_by_rev:
+                historic_by_rev[key] = {
+                    "page": None, "folder": None, "current": False, "issues": [], "head": None,
+                    "same_as_head": None, "cases": [], "id": pid, "revision": revision,
+                    "title": proc["title"], "result": _result_of(proc["meta"]),
+                    "steps": sum(1 for n in model["nodes"] if _is_step_kind(n["kind"])),
+                }
+                processes.append(historic_by_rev[key])
+            owner = historic_by_rev[key]
+            owner["cases"].append(case_summary(name, model, owner["head"]))
+        else:
+            ambiguous = case_summary(name, model, None)
+            ambiguous["unresolved"] = True
+            unassigned.append(ambiguous)
+
+    as_is = None
+    if as_is_skipped is not None:
+        as_is = {
+            "pages": [
+                {
+                    "page": name,
+                    "file": m["selection"]["as_is_process"],
+                    "title": as_is_title(m),
+                    "issues": m["issues"],
+                    "evidence_status": None if m["issues"] else m["nodes"][0]["meta"].get("evidence_status"),
+                    "analysis": None if m["issues"] else ("bridge" if m.get("bridge") else m["necessity"]["status"]),
+                    "rows": 0 if m["issues"] else len(m["necessity"]["rows"]),
+                }
+                for name, m in pages.items() if m["kind"] == "as-is-process"
+            ],
+            "skipped": as_is_skipped,
+        }
+    cases = [m for m in pages.values() if _is_case_kind(m["kind"])]
+    current = [a for a in processes if a["current"]]
+    population = {
+        "processes": len(current),
+        "processes_refused": sum(bool(a["issues"]) for a in current),
+        "historic": len(processes) - len(current),
+        "cases": len(cases),
+        "cases_refused": sum(bool(m["issues"]) and not m.get("not_judged") for m in cases),
+        "cases_not_judged": sum(bool(m.get("not_judged")) for m in cases),
+        "as_is": len(as_is["pages"]) if as_is else 0,
+    }
+    shown = [m for m in pages.values() if _is_process_kind(m["kind"]) and not m["issues"]]
+    proc_count = sum(_is_process_kind(n["kind"]) for m in shown for n in m["nodes"])
+    step_count = sum(_is_step_kind(n["kind"]) for m in shown for n in m["nodes"])
+    case_count = sum(not m["issues"] and not m.get("not_judged") for m in cases)
+    attempt_count = sum(len(_entries_of(m["case"])) for m in cases if not m["issues"] and not m.get("not_judged"))
+    counts = {
+        "process": proc_count, "result": proc_count, "step": step_count, "case": case_count, "attempt": attempt_count,
+    }
+    result = {
+        "format": "impacts-view/6",
+        "kind": "overview",
+        "selection": {"workspace": workspace, "head": has_head},
+        "workspace_judged": workspace_judged,
+        "protocol": {"pin": pin, "release": release},
+        "issues": workspace_issues,
+        "population": population,
+        "processes": processes,
+        "unassigned": unassigned,
+        "as_is": as_is,
+        "due_list": due_list(pages),
+        "incomplete_inventory": incomplete_inventory_list(pages, extra_incomplete),
+        "funnel": funnel(pages, records),
+        "step_queues": step_queues(pages),
+        "data_model": data_model(schemas, counts),
+    }
     if not_judged is not None:
         result["not_judged"] = not_judged
     if system_views:
@@ -479,15 +1010,16 @@ def overview(workspace: str, pages: dict[str, dict], heads: dict[str, str | None
 
 # ---------- Data model: the packaged schemas, read and never restated ----------
 
-ENTITIES = ("hauptprozess", "leistung", "teilprozess", "arbeitsschritt", "vorgang")
-# Where each kind lives in a workspace; a list item names its file and field.
-HOMES = {"hauptprozess": "hauptprozesse/<slug>/CONTEXT.md", "leistung": "hauptprozesse/<slug>/CONTEXT.md · leistung",
-         "teilprozess": "hauptprozesse/<slug>/<teil>/CONTEXT.md", "arbeitsschritt": "hauptprozesse/<slug>/<teil>/<schritt>/CONTEXT.md",
-         "vorgang": "vorgaenge/<slug>/CONTEXT.md", "versuch": "vorgaenge/<slug>/CONTEXT.md · laufpfad"}
-# A reference names its target kind as the prefix of a pattern, such as ^(?:arbeitsschritt|end):.
+ENTITIES = ("process", "result", "step", "case")
+HOMES = {
+    "process": "processes/<slug>/CONTEXT.md",
+    "result": "processes/<slug>/CONTEXT.md · result",
+    "step": "processes/<slug>/<NN-><step>/CONTEXT.md",
+    "case": "cases/<slug>/CONTEXT.md",
+    "attempt": "cases/<slug>/CONTEXT.md · attempts",
+}
 PREFIX = re.compile(r"^\^(?:\((?:\?:)?([a-z-]+(?:\|[a-z-]+)*)\)|([a-z-]+)):")
-# Prefixes that point at something: a kind, an end, a record state or the bound Hauptprozess tree.
-POINTS = {*ENTITIES, "versuch", "end", "stand", "git-tree"}
+POINTS = {*ENTITIES, "attempt", "end", "stage", "stand", "git-tree"}
 
 
 def targets(schema: dict, defs: dict) -> list[str]:
@@ -520,16 +1052,16 @@ def data_model(schemas: dict[str, dict], counts: dict[str, int]) -> list[dict]:
     for name in ENTITIES:
         schema = schemas[name]
         defs = schema.get("$defs", {})
-        rows.append(entity(name, schema, defs, counts[name]))
+        rows.append(entity(name, schema, defs, counts.get(name, 0)))
         for field in schema["properties"].values():
             item = field.get("items", {}).get("$ref", "")
             if item.startswith("#/$defs/"):
                 child = item.removeprefix("#/$defs/")
-                rows.append(entity(child, defs[child], defs, counts[child]))
+                rows.append(entity(child, defs[child], defs, counts.get(child, 0)))
     return rows
 
 
-# ---------- Notwendigkeit: the analysis table of an Ist-Prozess, read, never judged ----------
+# ---------- Necessity: the analysis table of an as-is process, read, never judged ----------
 
 LABELS = ("open", "hypothesis", "reported", "verified")  # weakest first
 NAMES = {"analysis": {"analyse", "analysis"}, "conditions": {"geforderte bedingungen", "required conditions"},
@@ -543,9 +1075,10 @@ HEADS = {"analysis": ([NUMBER_COLUMNS[0], "dient", "ergebnisarbeit", "koordinati
 MARK = {"ja": "yes", "yes": "yes", "nein": "no", "no": "no", "offen": "open", "open": "open"}
 LEADING = re.compile(r"^\W*([A-Za-zÄÖÜäöüß]+)")
 CODE_LIKE = re.compile(r"[A-Z]{1,3}\d+")
-# Ist und Ziel: a proposed move names its target steps as `arbeitsschritt:<slug>` or proposes removal with `entfaellt`.
-TARGET = re.compile(r"(?<![\w:-])arbeitsschritt:([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w:/-]|\.[\w])")
-REMOVED = "entfaellt"
+# A proposed move names its target steps as `step:<slug>` or proposes removal with `removed`.
+TARGET = re.compile(r"(?<![\w:-])step:([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w:/-]|\.[\w])")
+REMOVED = ("removed",)
+REMOVED_TOKENS = frozenset(REMOVED)
 
 
 def plain(spans: list[list[str]]) -> str:
@@ -596,32 +1129,54 @@ MINIMIZE_ROWS = (
     "Coordination across a required separation",
     "Result work for a recipient condition, a third-party obligation or an own rule its owner has confirmed",
 )
-# A bare Keep names several rows; it cannot distinguish their different conditions.
-MOVE_NAMES = {"correct": (1,), "keep": (2, 7, 8), "remove": (3,),
-              "remove the separation": (4,), "ask": (5,), "trim": (6,),
-              "den formularfehler seinem eigentümer melden und das formular korrigieren": (1,),
-              "behalten": (2, 7, 8),
-              "trennung aufheben": (4,), "abteilungsleitung fragen": (5,),
-              "bericht auf befunde mit verweisen kürzen": (6,)}
-
-
-
+# Maintained EN + DE proposal verbs without template sample sentences (`P5 A-10`).
+MOVE_NAMES = {
+    "correct": (1,),
+    "fix": (1,),
+    "keep": (2, 7, 8),
+    "remove": (3,),
+    "remove the separation": (4,),
+    "combine": (4,),
+    "ask": (5,),
+    "trim": (6,),
+    "korrigieren": (1,),
+    "behalten": (2, 7, 8),
+    "entfernen": (3,),
+    "trennung aufheben": (4,),
+    "zusammenlegen": (4,),
+    "fragen": (5,),
+    "kürzen": (6,),
+}
 def _prefix(text: str, vocabulary: dict) -> str | None:
     text = text.strip().casefold()
     return next((value for key, value in vocabulary.items()
                  if text.startswith(key) and (len(text) == len(key) or not text[len(key)].isalnum())), None)
 
 
+def _match_move(proposal: str) -> str | None:
+    """Match only affirmative leading EN/DE proposal verbs (`P5`)."""
+    ordered = {name: name for name in sorted(MOVE_NAMES, key=len, reverse=True)}
+    return _prefix(proposal, ordered)
+
+
 def minimize(row: dict, conditions: dict) -> dict:
-    """First applicable prose-table row; an unknown earlier premise blocks later rows."""
+    """First applicable prose-table row; an unknown earlier premise blocks later rows.
+    Returns explicit `unrecognized` when a proposal starts with no recognized EN/DE move verb."""
     answers = row["answers"]
     work, coordination, failure, duplicate, excess = ("open" if "open" in a["labels"] else a["mark"] for a in answers)
+
     def result(number=None, missing=None):
         proposal = plain(row["move"]["spans"])
-        move = _prefix(proposal, {name: name for name in sorted(MOVE_NAMES, key=len, reverse=True)})
+        move = _match_move(proposal)
         alternatives = MOVE_NAMES.get(move, ())
         mismatch = bool(alternatives and number not in alternatives)
-        return {"row": number, "reason": missing, "mismatch": bool(number and mismatch)}
+        return {
+            "row": number,
+            "reason": missing,
+            "mismatch": bool(number and mismatch),
+            "unrecognized": move is None,
+        }
+
     for number, mark in ((1, failure), (2, duplicate)):
         if mark not in {"yes", "no"}:
             return result(missing=MINIMIZE_ROWS[number - 1])
@@ -703,7 +1258,7 @@ def _move_prose(spans: list[list[str]], ranges: list[tuple[int, int]]) -> list[l
                 break
         if cursor < finish:
             kept.append(text[cursor - offset:])
-        visible = "" if kind == "code" and text.strip() == REMOVED else "".join(kept)
+        visible = "" if kind == "code" and text.strip() in REMOVED_TOKENS else "".join(kept)
         result.append([kind, visible, ref])
         offset = finish
     return result
@@ -765,7 +1320,7 @@ def necessity(node: dict) -> dict:
             "answers": [answer(c) for c in cells[2:7]],
             "move": {"spans": cells[7], "labels": labels([cells[7]]), "targets": _unique(match.group(1) for match in targets),
                      "prose": _move_prose(cells[7], [match.span() for match in targets]),
-                     "removed": any(kind == "code" and text.strip() == REMOVED for kind, text, _ in cells[7]), "resolved": None}})
+                     "removed": any(kind == "code" and text.strip() in REMOVED_TOKENS for kind, text, _ in cells[7]), "resolved": None}})
     for row in result["rows"]:
         row["minimize"] = minimize(row, result["conditions"] or {})
     reconcile_ist(result)
@@ -819,31 +1374,33 @@ def reconcile_ist(result: dict) -> None:
 
 
 def link_ist(pages: dict[str, dict]) -> None:
-    """Resolve each target step of every Ist analysis against the Hauptprozesse of the same view, all read
-    from the working files. A step found in no or in several Hauptprozesse stays a gap; each found step
-    lists the Ist rows that name it. Nothing is matched by title."""
-    steps: dict[str, list] = {}
+    """Resolve each target step of every as-is analysis against the processes of the same view, all read
+    from the working files. A step found in no or in several processes stays a gap; each found step
+    lists the as-is rows that name it. Nothing is matched by title."""
+    steps_by_slug: dict[str, list] = {}
     for name, model in pages.items():
-        if model["kind"] == "hauptprozess" and not model["issues"]:
+        if _is_process_kind(model["kind"]) and not model["issues"]:
             for node in model["nodes"]:
-                if node["kind"] == "arbeitsschritt":
-                    steps.setdefault(node["id"], []).append((name, model, node))
+                if _is_step_kind(node["kind"]):
+                    steps_by_slug.setdefault(short(node["id"]), []).append((name, model, node))
     for name, model in pages.items():
-        if model["kind"] != "ist-prozess" or model["issues"]:
+        if model["kind"] != "as-is-process" or model["issues"]:
             continue
+        file_rel = model["selection"]["as_is_process"]
         for index, row in enumerate(model["necessity"]["rows"]):
             resolved = []
             for slug in row["move"]["targets"] if row["mapping"] == "found" else []:
-                ref, hits = "arbeitsschritt:" + slug, steps.get("arbeitsschritt:" + slug, [])
+                hits = steps_by_slug.get(slug, [])
                 if len(hits) != 1:
+                    ref = hits[0][2]["id"] if hits else f"step:{slug}"
                     resolved.append({"ref": ref, "status": "missing" if not hits else "ambiguous"})
                     continue
-                page, hauptprozess, node = hits[0]
-                resolved.append({"ref": ref, "status": "found", "page": page, "title": title_of(node),
-                                 "hauptprozess": title_of(hauptprozess["nodes"][0]), "gate": node["meta"].get("gate") == "human",
+                page, proc, node = hits[0]
+                resolved.append({"ref": node["id"], "status": "found", "page": page, "title": title_of(node),
+                                 "process": title_of(proc["nodes"][0]), "gate": node["meta"].get("gate") == "human",
                                  "touchpoint": node["meta"].get("customer_touchpoint"),
                                  "execution": _unique(e["kind"] for e in node["execution"])})
-                node.setdefault("ist", []).append({"page": name, "nr": row["nr"], "file": model["selection"]["ist_prozess"],
+                node.setdefault("ist", []).append({"page": name, "nr": row["nr"], "file": file_rel,
                                                    "activity": row["activity"]["name"] if row["activity"] else None,
                                                    "row": row, "index": index, "heading_line": model["necessity"]["heading_line"],
                                                    "heading": plain(next(b["spans"] for p in model["nodes"][0]["sections"]

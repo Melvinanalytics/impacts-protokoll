@@ -63,7 +63,7 @@ def file_references(attempt_root: Path, declared: Sequence[str]) -> list[dict[st
         except (OSError, ValueError, RuntimeError) as error:
             raise HashSurfaceError("binding.reference_missing", source, f"Hash surface cannot be read: {error}") from error
     return [
-        {"pfad": path, "sha256": "sha256:" + digest}
+        {"path": path, "sha256": "sha256:" + digest}
         for path, digest in sorted(files.items(), key=lambda item: item[0].encode("utf-8"))
     ]
 

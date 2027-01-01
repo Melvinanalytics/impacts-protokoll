@@ -25,7 +25,7 @@ def result_bytes(results: dict) -> bytes:
 
 def replay(candidate: Path) -> dict:
     record = read_json((HOME / "closed-attempt.json").read_bytes())
-    if record["status"] != "abgeschlossen" or record["selected_route"] != "end:calculated":
+    if record["status"] != "completed" or record["selected_route"] != "end:calculated":
         raise ValueError("record is not the closed calculation attempt")
     for key, name in (("input", "scenario.json"), ("rule", "run.py"), ("output", "recorded-results.json")):
         ref = record[key]

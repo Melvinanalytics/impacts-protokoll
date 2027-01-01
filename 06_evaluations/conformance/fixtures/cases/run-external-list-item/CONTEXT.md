@@ -1,11 +1,10 @@
 ---
 type: workspace
-protocol: v0.13.0
+protocol: v0.14.0
 ---
-
 # Synthetic run-external-list-item
 
-- Ablage: synthetic-external-store Synthetic system
+- Store: synthetic-external-store Synthetic system
 
 Form: records/ Record Library per source record
 [Source records](records/CONTEXT.md)

@@ -20,7 +20,11 @@ from .plan import read_plan
 
 LEVEL_FORMS = ("Record Library", "Knowledge Bundle", "Context Map")
 CODE_FORMS = ("Capability", "Tool", "Check")
-IMPLICIT = {"hauptprozesse", "vorgaenge", "__pycache__"}
+FIXED_FORMS = {"records": "Record Library", "foundations": "Knowledge Bundle", "analysis": "Context Map", "capabilities": "Capability"}
+_UNIT_FORM_RE = re.compile(rf"({'|'.join(map(re.escape, (*LEVEL_FORMS, 'Pipeline')))}) per (\S.*)")
+_HOLD_ATTEMPT_RE = re.compile(r"none:[ \t]*\S.*")
+CORE_FOLDERS = frozenset((*WORKSPACE_FOLDERS, "hauptprozesse", "vorgaenge"))
+IMPLICIT = set(CORE_FOLDERS) | {"__pycache__"}
 ROOT_STANDARD_DOCS = frozenset({"agents.md", "claude.md", "gemini.md", "context.md", "readme.md", "contributing.md", "changelog.md", "license.md"})
 DATED = re.compile(r"\d{4}-\d{2}-\d{2}")
 SCHEME = re.compile(r"[a-z][a-z0-9+.-]*:", re.IGNORECASE)
@@ -51,7 +55,7 @@ def _visible(body: str, *, mask_code: str | None) -> str:
     inline code is masked or kept as written. Masking keeps column-zero rules; a comment
     or raw HTML block keeps its line breaks or a space so split tokens never glue."""
     parts = []
-    for kind, text in _segments(body):
+    for kind, text in segments(body):
         if kind == "text" or kind == "code" and not mask_code:
             parts.append(text)
         elif kind == "code":
@@ -61,13 +65,13 @@ def _visible(body: str, *, mask_code: str | None) -> str:
     return "".join(parts)
 
 
-FENCE = re.compile(r"([ \t]*)(`{3,}|~{3,})(.*)")
+FENCE = re.compile(r"(`{3,}|~{3,})(.*)")
 ATX_HEADING = re.compile(r"#{1,6}(?:[ \t]+.*|[ \t]*)$")
 THEMATIC_BREAK = re.compile(r"(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
 SETEXT_UNDERLINE = re.compile(r"(?:=+|-+)[ \t]*$")
-LIST_ITEM = re.compile(r"([ \t]*)(?:[-+*]|\d{1,9}[.)])([ \t]+)")
-HTML_RAW_OPEN = re.compile(r"<(pre|code|script|style|textarea)(?:[\s/][^>]*)?>", re.IGNORECASE | re.DOTALL)
-SPECIAL = re.compile(r"`+|<!--|<(?:pre|code|script|style|textarea)(?=[\s/>])|\n", re.IGNORECASE)
+LIST_ITEM = re.compile(r"(?:[-+*]|\d{1,9}[.)])(?:([ \t]+)|$)")
+HTML_RAW_OPEN = re.compile(r"<(pre|code|script|style|textarea|template)(?:[\s/][^>]*)?>", re.IGNORECASE | re.DOTALL)
+SPECIAL = re.compile(r"`+|<!--|<(?:pre|code|script|style|textarea|template)(?=[\s/>])|\n", re.IGNORECASE)
 # A code span stays in its paragraph: a blank line, a fence or a heading line ends it.
 PARAGRAPH_END = re.compile(r"\n(?=[ \t]*(?:\n|\Z)| {0,3}(?:`{3,}|~{3,}|#{1,6}(?:[ \t]|\n|\Z)))")
 
@@ -91,73 +95,226 @@ def _leading_indent(line: str) -> tuple[int, int]:
     return col, idx
 
 
-def _segments(body: str) -> list[tuple[str, str]]:
+def _match_fence_containers(
+    close_raw: str, containers: list[tuple[str, int]]
+) -> tuple[int, int, str] | None:
+    """Verify active list/blockquote containers on a fence line; return `(min_rel, rel_indent, rest)`."""
+    q_base = 0
+    c_ind, c_pos = _leading_indent(close_raw)
+    n_c = len(close_raw)
+    cur_min_rel = 0
+    for idx, (kind, req) in enumerate(containers):
+        if kind == "list":
+            if c_pos >= n_c:
+                if any(k == "quote" for k, _ in containers[idx + 1 :]):
+                    return None
+                return req, 0, ""
+            if c_ind - q_base < req:
+                return None
+            cur_min_rel = req
+        else:
+            if c_pos >= n_c or close_raw[c_pos] != ">" or c_ind - q_base > cur_min_rel + 3:
+                return None
+            c_pos += 1
+            after_gt = c_ind + 1
+            if c_pos < n_c and close_raw[c_pos] == " ":
+                c_pos += 1
+                c_ind = after_gt + 1
+                q_base = c_ind
+            elif c_pos < n_c and close_raw[c_pos] == "\t":
+                q_base = after_gt + 1
+                c_ind = (after_gt // 4 + 1) * 4
+                c_pos += 1
+            else:
+                c_ind = after_gt
+                q_base = after_gt
+            while c_pos < n_c and close_raw[c_pos] in " \t":
+                c_ind = (c_ind // 4 + 1) * 4 if close_raw[c_pos] == "\t" else c_ind + 1
+                c_pos += 1
+            cur_min_rel = 0
+    return cur_min_rel, c_ind - q_base, close_raw[c_pos:]
+
+
+def segments(body: str) -> list[tuple[str, str]]:
     """Split Markdown in one document-order pass into text, inline code, comment, html_raw
     and fence segments. Whatever opens first wins: a `<!--` or `<pre>` inside a fence or
     inline code span opens nothing, and a `<!--` inside `<pre>` opens no comment. A code
     span closes within its paragraph or not at all. Indented code blocks require a preceding
     blank line or block boundary (ATX heading, thematic break, Setext heading, fence) and
-    indentation >= 4 columns past any active list item's content column."""
+    indentation >= 4 columns past any active list item's or blockquote's content column."""
     body = re.sub(r"\r\n?", "\n", body)
     segments: list[tuple[str, str]] = []
     index, size = 0, len(body)
     can_indent_code = True
     line_has_content = False
     line_ends_block = False
-    list_indents: list[int] = []
+    active_containers: list[tuple[str, int]] = []
+    line_content_start = 0
+    cur_line_indent = 0
+    cur_line_base = 0
     while index < size:
         if index == 0 or body[index - 1] == "\n":
             line_end = body.find("\n", index)
             line_end = size if line_end < 0 else line_end + 1
             raw_line = body[index:line_end].rstrip("\n")
-            if raw_line.strip():
+            line_content_start = index
+            cur_line_indent = 0
+            cur_line_base = 0
+            if not raw_line.strip():
+                first_q = next(
+                    (i for i, (k, _) in enumerate(active_containers) if k == "quote"),
+                    len(active_containers),
+                )
+                del active_containers[first_q:]
+                line_ends_block = True
+            else:
                 indent, first_nonws = _leading_indent(raw_line)
-                if can_indent_code:
-                    while list_indents and indent < list_indents[-1]:
-                        list_indents.pop()
-                base = list_indents[-1] if list_indents else 0
-                opener = FENCE.match(raw_line) if indent <= base + 3 else None
-                if opener and not (opener[2][0] == "`" and "`" in opener[3]):
-                    fence_indent, fence, close = indent, opener[2], line_end
-                    while close < size:
-                        end = body.find("\n", close)
-                        end = size if end < 0 else end + 1
-                        close_raw = body[close:end].rstrip("\n")
-                        close_indent, _ = _leading_indent(close_raw)
-                        marker = FENCE.match(close_raw) if close_indent <= fence_indent + 3 else None
-                        close = end
-                        if marker and marker[2][0] == fence[0] and len(marker[2]) >= len(fence) and not marker[3].strip():
+                n_raw = len(raw_line)
+                q_base = 0
+                cur_min_rel = 0
+                matched_len = 0
+                for idx, (kind, req) in enumerate(active_containers):
+                    if kind == "list":
+                        if first_nonws >= n_raw:
+                            matched_len = next(
+                                (j for j in range(idx + 1, len(active_containers)) if active_containers[j][0] == "quote"),
+                                len(active_containers),
+                            )
                             break
-                    segments.append(("fence", body[index:close]))
-                    index = close
-                    can_indent_code = True
-                    line_has_content = False
-                    line_ends_block = False
-                    continue
-                if can_indent_code and indent >= base + 4:
-                    segments.append(("fence", body[index:line_end]))
-                    index = line_end
-                    can_indent_code = True
-                    line_has_content = False
-                    line_ends_block = False
-                    continue
-                rest = raw_line[first_nonws:]
-                if indent <= base + 3 and (
-                    THEMATIC_BREAK.fullmatch(rest)
-                    or ATX_HEADING.match(rest)
-                    or (not can_indent_code and SETEXT_UNDERLINE.fullmatch(rest))
-                ):
-                    if THEMATIC_BREAK.fullmatch(rest) or ATX_HEADING.match(rest):
-                        while list_indents and indent < list_indents[-1]:
-                            list_indents.pop()
+                        if indent - q_base < req:
+                            break
+                        cur_min_rel = req
+                        matched_len = idx + 1
+                    else:
+                        if first_nonws >= n_raw or raw_line[first_nonws] != ">" or indent - q_base > cur_min_rel + 3:
+                            break
+                        first_nonws += 1
+                        after_gt = indent + 1
+                        if first_nonws < n_raw and raw_line[first_nonws] == " ":
+                            first_nonws += 1
+                            indent = after_gt + 1
+                            q_base = indent
+                        elif first_nonws < n_raw and raw_line[first_nonws] == "\t":
+                            q_base = after_gt + 1
+                            indent = (after_gt // 4 + 1) * 4
+                            first_nonws += 1
+                        else:
+                            indent = after_gt
+                            q_base = after_gt
+                        while first_nonws < n_raw and raw_line[first_nonws] in " \t":
+                            indent = (indent // 4 + 1) * 4 if raw_line[first_nonws] == "\t" else indent + 1
+                            first_nonws += 1
+                        cur_min_rel = 0
+                        matched_len = idx + 1
+                if first_nonws >= n_raw:
+                    next_q = next(
+                        (j for j in range(matched_len, len(active_containers)) if active_containers[j][0] == "quote"),
+                        len(active_containers),
+                    )
+                    del active_containers[next_q:]
+                    line_content_start = index + first_nonws
                     line_ends_block = True
-                elif (item := LIST_ITEM.match(raw_line)) and indent <= base + 3:
-                    while list_indents and indent < list_indents[-1]:
-                        list_indents.pop()
-                    marker_end_col = _col_width(raw_line[: item.start(2)])
-                    spaces_after = _col_width(item.group(2), marker_end_col) - marker_end_col
-                    content_col = marker_end_col + (1 if spaces_after >= 5 else spaces_after)
-                    list_indents.append(content_col)
+                else:
+                    had_all_containers = matched_len == len(active_containers)
+                    line_containers = list(active_containers[:matched_len])
+                    base = q_base + cur_min_rel
+                    opened_container = False
+                    while first_nonws < n_raw and indent <= base + 3:
+                        if raw_line[first_nonws] == ">":
+                            opened_container = True
+                            line_containers.append(("quote", 0))
+                            first_nonws += 1
+                            after_gt = indent + 1
+                            if first_nonws < n_raw and raw_line[first_nonws] == " ":
+                                first_nonws += 1
+                                col = after_gt + 1
+                                q_base = col
+                            elif first_nonws < n_raw and raw_line[first_nonws] == "\t":
+                                q_base = after_gt + 1
+                                col = (after_gt // 4 + 1) * 4
+                                first_nonws += 1
+                            else:
+                                col = after_gt
+                                q_base = after_gt
+                            cur_min_rel = 0
+                            base = q_base
+                            while first_nonws < n_raw and raw_line[first_nonws] in " \t":
+                                col = (col // 4 + 1) * 4 if raw_line[first_nonws] == "\t" else col + 1
+                                first_nonws += 1
+                            indent = col
+                            continue
+                        rest_here = raw_line[first_nonws:]
+                        if THEMATIC_BREAK.fullmatch(rest_here):
+                            break
+                        item = LIST_ITEM.match(rest_here)
+                        if not item or (item.group(1) is None and not (can_indent_code or opened_container)):
+                            break
+                        opened_container = True
+                        if item.group(1) is None:
+                            marker_end_col = _col_width(rest_here, indent)
+                            content_col = marker_end_col + 1
+                            after_ws_col = marker_end_col
+                            after_pos = n_raw
+                        else:
+                            marker_end_col = _col_width(rest_here[: item.start(1)], indent)
+                            after_ws_col = _col_width(item.group(1), marker_end_col)
+                            spaces_after = after_ws_col - marker_end_col
+                            after_pos = first_nonws + item.end()
+                            content_col = (
+                                marker_end_col + 1
+                                if after_pos >= n_raw
+                                else marker_end_col + (1 if spaces_after >= 5 else spaces_after)
+                            )
+                        cur_min_rel = content_col - q_base
+                        line_containers.append(("list", cur_min_rel))
+                        base = content_col
+                        indent = after_ws_col
+                        first_nonws = after_pos
+                    if can_indent_code or opened_container:
+                        active_containers = line_containers
+                    line_content_start = index + first_nonws
+                    cur_line_indent = indent
+                    cur_line_base = base
+                    rest = raw_line[first_nonws:]
+                    opener = FENCE.match(rest) if rest and indent <= base + 3 else None
+                    if opener and not (opener[1][0] == "`" and "`" in opener[2]):
+                        active_containers = line_containers
+                        fence = opener[1]
+                        close = line_end
+                        while close < size:
+                            end = body.find("\n", close)
+                            end = size if end < 0 else end + 1
+                            matched = _match_fence_containers(body[close:end].rstrip("\n"), line_containers)
+                            if matched is None:
+                                break
+                            f_min_rel, rel_indent, after_c = matched
+                            close = end
+                            marker = FENCE.match(after_c) if rel_indent <= f_min_rel + 3 else None
+                            if marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip(" \t"):
+                                break
+                        segments.append(("fence", body[index:close]))
+                        index = close
+                        can_indent_code = True
+                        line_has_content = False
+                        line_ends_block = False
+                        continue
+                    if (can_indent_code or opened_container) and rest and indent >= base + 4:
+                        active_containers = line_containers
+                        segments.append(("fence", body[index:line_end]))
+                        index = line_end
+                        can_indent_code = True
+                        line_has_content = False
+                        line_ends_block = False
+                        continue
+                    if not rest:
+                        line_ends_block = True
+                    elif indent <= base + 3 and (
+                        THEMATIC_BREAK.fullmatch(rest)
+                        or ATX_HEADING.match(rest)
+                        or (not can_indent_code and not opened_container and had_all_containers and SETEXT_UNDERLINE.fullmatch(rest))
+                    ):
+                        active_containers = line_containers
+                        line_ends_block = True
         special = SPECIAL.search(body, index)
         if special is None:
             segments.append(("text", body[index:]))
@@ -165,7 +322,7 @@ def _segments(body: str) -> list[tuple[str, str]]:
         if special.start() > index:
             chunk = body[index:special.start()]
             segments.append(("text", chunk))
-            if chunk.strip():
+            if body[max(index, line_content_start) : special.start()].strip():
                 line_has_content = True
         token = special[0]
         if token == "\n":
@@ -195,14 +352,26 @@ def _segments(body: str) -> list[tuple[str, str]]:
                     end = opened.end()
                 else:
                     tag = opened[1]
-                    close = re.compile(rf"</{tag}\s*>", re.IGNORECASE).search(body, opened.end())
-                    if close is not None:
-                        end = close.end()
+                    if tag.lower() in {"script", "style", "textarea"}:
+                        close = re.compile(rf"</{tag}\s*>", re.IGNORECASE).search(body, opened.end())
+                        end = close.end() if close is not None else None
                     else:
-                        line_start = body.rfind("\n", 0, special.start()) + 1
-                        prefix = body[line_start:special.start()]
-                        base = list_indents[-1] if list_indents else 0
-                        if not prefix.strip() and _col_width(prefix) <= base + 3:
+                        nested_re = re.compile(
+                            rf"<(/?){tag}(?=[\s/>])((?:\"[^\"]*\"|'[^']*'|[^>\"'])*)(/?)>",
+                            re.IGNORECASE | re.DOTALL,
+                        )
+                        depth = 1
+                        end = None
+                        for m_tag in nested_re.finditer(body, opened.end()):
+                            if m_tag.group(1):
+                                depth -= 1
+                                if depth == 0:
+                                    end = m_tag.end()
+                                    break
+                            elif not m_tag.group(3):
+                                depth += 1
+                    if end is None:
+                        if special.start() == line_content_start and cur_line_indent <= cur_line_base + 3:
                             end = size
                         else:
                             segments.append(("text", opened[0]))
@@ -261,12 +430,12 @@ def is_ignored(path: Path, root: Path, ignored: set[str]) -> bool:
     )
 
 
-def blocks_vorgaenge(issue: Issue) -> bool:
-    """A non-topology finding outside the Core folders: Core may not have checked any Vorgang."""
+def blocks_cases(issue: Issue) -> bool:
+    """A non-topology finding outside the Core folders: Core may not have checked any case."""
     return (
         not issue.code.startswith("topology.")
-        and issue.path != "hauptprozesse"
-        and not issue.path.startswith(("hauptprozesse/", "vorgaenge/"))
+        and issue.path not in ("processes", "hauptprozesse", "vorgaenge")
+        and not issue.path.startswith(("processes/", "cases/", "hauptprozesse/", "vorgaenge/"))
     )
 
 
@@ -318,17 +487,35 @@ def check_topology(root: Path, human_pattern: str, *, protocol_source: Path | No
     for entry in _entries(state, root):
         try:
             if entry.is_dir() and entry.name not in IMPLICIT and entry not in state.attempted:
-                state.add("topology.form_missing", entry, f"{entry.name}/ has no Form line; add `Form: {entry.name}/ <form> per <unit>` as a plain unindented line in the root CONTEXT.md; if it has no form, move its content to the case, record or Vorgang it serves or leave it to Git history; only a person may hold it")
+                code_form = {"capabilities": "Capability", "tools": "Tool", "checks": "Check"}.get(entry.name)
+                fixed_form = FIXED_FORMS.get(entry.name)
+                if entry.name == "capabilities":
+                    prescription = f"`Form: {entry.name}/ Capability`"
+                elif code_form is not None:
+                    prescription = f"`Form: {entry.name}/ {code_form}` (or `Form: {entry.name}/ <form> per <unit>`)"
+                elif fixed_form is not None:
+                    prescription = f"`Form: {entry.name}/ {fixed_form} per <unit>`"
+                else:
+                    prescription = (
+                        f"`Form: {entry.name}/ <form> per <unit>` "
+                        f"(or `Form: {entry.name}/ <Capability|Tool|Check>` for a code folder)"
+                    )
+                state.add(
+                    "topology.form_missing",
+                    entry,
+                    f"{entry.name}/ has no Form line; add {prescription} as a plain unindented line in the root CONTEXT.md; "
+                    "if it has no form, move its content to the case or record it serves or leave it to Git history; only a person may hold it",
+                )
             elif entry.is_file() and not entry.is_symlink() and entry.suffix.lower() == ".md" and entry.name.lower() not in ROOT_STANDARD_DOCS:
                 if _nfc(str(entry.resolve())) not in root_targets:
-                    state.add("topology.link_missing", entry, f"{entry.name} sits unlinked at the workspace root; move it into its declared form (records/, grundlagen/, analyse/) or link it from {ROUTER}")
+                    state.add("topology.link_missing", entry, f"{entry.name} sits unlinked at the workspace root; move it into its declared form (records/, foundations/, analysis/) or link it from {ROUTER}")
         except (OSError, ValueError) as error:
             _unreadable(state, entry, error)
     for child in sorted(children):
         if not state.opaque(child):
             _visit(state, child)
     _scan_definitions(state, root)
-    _check_definitions(state, root / "hauptprozesse")
+    _check_definitions(state, root / "processes")
     for folder, form in sorted(state.forms.items()):
         if folder.parent == root and form in CODE_FORMS and not folder.is_symlink():
             _check_code_routers(state, folder)
@@ -454,9 +641,9 @@ def _scan_definitions(state: Topology, folder: Path) -> None:
         try:
             if state.skip(child) or child.name.startswith(".") or child.is_symlink() or not child.is_dir():
                 continue
-            if state.forms.get(child) == "none" or (child == state.root / "analyse" and state.forms.get(child) == "Context Map"):
+            if state.forms.get(child) in ("none", "Context Map"):
                 continue
-            if child.parent == state.root and child.name in WORKSPACE_FOLDERS:
+            if child.parent == state.root and child.name in CORE_FOLDERS:
                 continue
             context = child / ROUTER
             if not state.skip(context) and not context.is_symlink() and context.is_file():
@@ -465,12 +652,16 @@ def _scan_definitions(state: Topology, folder: Path) -> None:
                 except (ValueError, YAMLError, RecursionError):
                     text = context.read_text(encoding="utf-8-sig", errors="replace")
                     front = re.match(r"\A---[ \t]*\n(.*?)\n---(?:\n|$)", text, re.DOTALL)
-                    document = {"type": "hauptprozess"} if front and re.search(r"^type:[ \t]*(['\"]?)hauptprozess\1[ \t]*$", front[1], re.MULTILINE) else {}
+                    document = (
+                        {"type": "process"}
+                        if front and re.search(r"^type:[ \t]*(['\"]?)(?:process|hauptprozess)\1[ \t]*$", front[1], re.MULTILINE)
+                        else {}
+                    )
                 except OSError as error:
                     _unreadable(state, context, error)
                     document = {}
-                if isinstance(document, dict) and document.get("type") == "hauptprozess":
-                    state.add("topology.shape", context, "Hauptprozess definition outside hauptprozesse/ cannot be bound. Please report it to the owner.")
+                if isinstance(document, dict) and document.get("type") in ("process", "hauptprozess"):
+                    state.add("topology.shape", context, "Process definition outside processes/ cannot be bound. Please report it to the owner.")
             _scan_definitions(state, child)
         except (OSError, ValueError) as error:
             _unreadable(state, child, error)
@@ -504,7 +695,7 @@ def _declare(state: Topology, folder: Path, context: Path, value: str) -> Path |
     path_match = None if whole[0] else re.match(r"(.+?/)\s+(.*)$", value)
     candidate = path_match[2] if path_match else value
     token, hold = _token(state, candidate)
-    if folder != state.root and token is None and not re.fullmatch(r"none:[ \t]*\S.*", candidate):
+    if folder != state.root and token is None and not _HOLD_ATTEMPT_RE.fullmatch(candidate):
         return None
     if path_match:
         name, value = path_match.groups()
@@ -527,7 +718,12 @@ def _declare(state: Topology, folder: Path, context: Path, value: str) -> Path |
             _unreadable(state, folder, error)
             return None
     elif folder == state.root:
-        state.add("topology.form_invalid", context, f"Root Form line {value!r} names no folder; write Form: <folder>/ <form> per <unit>")
+        hint = (
+            f"Form: <folder>/ {whole[0]}"
+            if whole[0] in CODE_FORMS
+            else "Form: <folder>/ <form> per <unit> (or Form: <folder>/ <Capability|Tool|Check>)"
+        )
+        state.add("topology.form_invalid", context, f"Root Form line {value!r} names no folder; write {hint}")
         return None
     state.attempted.add(target)
     if folder != state.root and (token in CODE_FORMS + ("Pipeline", "Context Map", "none") or value.startswith("none:")):
@@ -537,15 +733,11 @@ def _declare(state: Topology, folder: Path, context: Path, value: str) -> Path |
     if token is None:
         state.add("topology.form_invalid", context, f"Form line for {label} is not valid: {value!r}; write a form with its unit, `Capability`, `Tool` or `Check` alone, or a held row with reason and decided by human:<id>")
         return None
-    fixed = {"records": "Record Library", "grundlagen": "Knowledge Bundle", "analyse": "Context Map", "capabilities": "Capability"}
-    if hold and target.name in WORKSPACE_FOLDERS:
+    if hold and target.name in CORE_FOLDERS:
         state.add("topology.form_invalid", context, f"{label} is a Core collection and cannot be held")
         return None
-    if target.parent == state.root and target.name in fixed and token != fixed[target.name] and not (target.name == "analyse" and hold):
-        state.add("topology.form_invalid", context, f"{label} must be {fixed[target.name]}; use its fixed form")
-        return None
-    if token == "Context Map" and _normal(target.name) == "analyse" and target.name != "analyse":
-        state.add("topology.form_invalid", context, f"{label} resembles analyse/. Use the exact name or a distinct folder name.")
+    if target.parent == state.root and target.name in FIXED_FORMS and token != FIXED_FORMS[target.name] and not (target.name == "analysis" and hold):
+        state.add("topology.form_invalid", context, f"{label} must be {FIXED_FORMS[target.name]}; use its fixed form")
         return None
     if target in state.forms:
         state.add("topology.form_invalid", context, f"{label} has a second Form line; keep exactly one")
@@ -573,17 +765,49 @@ def _declare(state: Topology, folder: Path, context: Path, value: str) -> Path |
 
 def parse_form_token(value: str, *, human_pattern: str | None = None):
     """Match one Form declaration token: LEVEL_FORMS, CODE_FORMS, Pipeline, or none: hold."""
-    for form in LEVEL_FORMS:
-        if re.fullmatch(re.escape(form) + r" per \S.*", value):
-            return form, None
+    if match := _UNIT_FORM_RE.fullmatch(value):
+        return match[1], None
     if value in CODE_FORMS:
         return value, None
-    if re.fullmatch(r"Pipeline per \S.*", value):
-        return "Pipeline", None
     hold = re.fullmatch(r"none:[ \t]*(.*?); decided by (human:.*)", value)
-    if hold and hold[1].strip() and (human_pattern is None or re.fullmatch(human_pattern, hold[2])):
+    if (
+        hold
+        and hold[1].strip()
+        and hold[2].isprintable()
+        and not any(unicodedata.category(c) == "Cf" for c in hold[2])
+        and (human_pattern is None or re.fullmatch(human_pattern, hold[2]))
+    ):
         return "none", hold
     return None, None
+
+
+def parse_form_line(
+    line: str, *, human_pattern: str | None = None
+) -> tuple[str | None, str | None, str | None, bool]:
+    """Parse one `Form:` line into `(folder_or_None, form_token, unit_or_None, is_hold_attempt)`.
+
+    `folder_or_None` is `None` for self-declarations (`Form: Record Library per <unit>`),
+    or the unnormalized folder name before `/` (preserving spaces such as `paid orders`).
+    """
+    if not line.startswith("Form:"):
+        return None, None, None, False
+    raw = line[len("Form:"):].strip()
+    if not raw:
+        return None, None, None, False
+    tok, _ = parse_form_token(raw, human_pattern=human_pattern)
+    folder: str | None = None
+    candidate = raw
+    if tok is None and not _HOLD_ATTEMPT_RE.fullmatch(raw):
+        path_match = re.match(r"(.+?/)\s+(.*)$", raw)
+        if not path_match:
+            return None, None, None, False
+        folder_slash, candidate = path_match.groups()
+        if folder_slash.count("/") != 1 or folder_slash[:-1] in {".", ".."} or "\\" in folder_slash:
+            return None, None, None, False
+        folder = folder_slash[:-1]
+        tok, _ = parse_form_token(candidate, human_pattern=human_pattern)
+    unit_m = _UNIT_FORM_RE.fullmatch(candidate)
+    return folder, tok, (unit_m[2].strip() if unit_m else None), bool(_HOLD_ATTEMPT_RE.fullmatch(candidate))
 
 
 def _token(state: Topology, value: str):
@@ -619,7 +843,7 @@ def _visit_readable(state: Topology, folder: Path) -> None:
             _check_sections(state, folder, body)
         # A Record Library router links every instance, so it grows with the library.
         _check_router_file(state, context, body, advice=SIZE_ADVICE.get(token))
-    if token == "Pipeline" and folder.name not in WORKSPACE_FOLDERS:
+    if token == "Pipeline" and folder.name not in CORE_FOLDERS:
         _pipeline(state, folder, targets, entries)
     elif token == "Record Library":
         _record_library(state, folder, body, entries)
@@ -641,7 +865,7 @@ def _declares_itself(state: Topology, entry: Path) -> bool:
         return False
     except YAMLError:
         return False
-    return any(line.startswith("Form:") and (_token(state, line[5:].strip())[0] is not None or re.fullmatch(r"none:[ \t]*\S.*", line[5:].strip())) for line in body_lines(body))
+    return any(line.startswith("Form:") and (_token(state, line[5:].strip())[0] is not None or _HOLD_ATTEMPT_RE.fullmatch(line[5:].strip())) for line in body_lines(body))
 
 
 def _record_library(state: Topology, folder: Path, body: str, entries: list[Path]) -> None:
@@ -708,7 +932,7 @@ def _linked_entries(state: Topology, folder: Path, body: str, entries: list[Path
     for entry in entries:
         try:
             if knowledge and _dated(_normal(entry.name)):
-                state.add("topology.shape", entry, f"{entry.name} is dated work; move it to its case, its Vorgang or Git history; a rule's validity date goes inside the file or after its name")
+                state.add("topology.shape", entry, f"{entry.name} is dated work; move it to its case or Git history; a rule's validity date goes inside the file or after its name")
             elif entry in state.attempted and entry not in state.forms:
                 continue
             elif knowledge and entry.is_dir() and entry not in state.forms:
@@ -960,11 +1184,11 @@ def _check_sections(state: Topology, folder: Path, body: str) -> None:
     if missing:
         names = " and ".join(f"'{name}'" for name in missing)
         noun, pronoun = ("sections", "them") if len(missing) > 1 else ("section", "it")
-        state.add("topology.router_sections", folder / ROUTER, f"{state.name(folder / ROUTER)} lacks the {noun} {names}; add {pronoun} as `impacts template ebene` lays them out (German: 'Übersicht', 'Was laden')")
+        state.add("topology.router_sections", folder / ROUTER, f"{state.name(folder / ROUTER)} lacks the {noun} {names}; add {pronoun} as `impacts template level` lays them out (German: 'Übersicht', 'Was laden')")
 
 
 SPLIT = "move detail into linked sibling files and keep the router to routes"
-ARBEITSSCHRITT_SPLIT = "move detail into linked sibling files or referenced foundations and keep the Arbeitsschritt body within the Knowledge Walk budget"
+STEP_SPLIT = "move detail into linked sibling files or referenced foundations and keep the step body within the Knowledge Walk budget"
 # A router that must link every entry cannot shed links, so the advice depends on the form.
 # Record Library and Context Map routers have no size advice: they are not measured, since
 # a Context Map cannot have sub-levels and a Record Library kind splits by period instead.
@@ -1011,7 +1235,7 @@ def _check_protocol_citations(state: Topology, context: Path, body: str) -> None
     state.protocol_citations[context] = 0
     if "02_protocol/" not in body:
         return
-    for kind, text in _segments(body):
+    for kind, text in segments(body):
         if kind != "code":
             continue
         inner = text.strip("`").strip()
@@ -1066,7 +1290,7 @@ def _check_level_citations(state: Topology, folder: Path) -> None:
 
 
 def check_protocol_citations_tree(root: Path, protocol_source: Path) -> Topology:
-    """Check `02_protocol/...` code-span citations in a standalone Hauptprozess tree."""
+    """Check `02_protocol/...` code-span citations in a standalone process tree."""
     state = Topology(Path(os.path.abspath(root)), "", protocol_source=Path(os.path.abspath(protocol_source)))
     for context in sorted(state.root.rglob(ROUTER)):
         if any(part.startswith(("_", ".")) for part in context.relative_to(state.root).parts):
@@ -1101,7 +1325,7 @@ def _check_table_contracts(state: Topology, context: Path, body: str) -> None:
     if "impacts:table-contract" not in body:
         return
     lines = _prose(body).split("\n")
-    for kind, text in _segments(body):
+    for kind, text in segments(body):
         marker = CONTRACT.fullmatch(text) if kind == "comment" else None
         if marker is None:
             continue
@@ -1163,7 +1387,7 @@ def _unindexed(state: Topology, folder: Path, located: Path) -> bool:
     target = Path(os.path.normpath(located))
     if target in state.forms or any(state.opaque(path) for path in (target, *target.parents)):
         return False
-    if any(path.parent == state.root and path.name in WORKSPACE_FOLDERS for path in (target, *target.parents)):
+    if any(path.parent == state.root and path.name in CORE_FOLDERS for path in (target, *target.parents)):
         return False
     try:
         return not any(child.name in (ROUTER, "README.md") and not state.skip(child) and child.is_file() and not child.is_symlink() for child in located.iterdir())
@@ -1187,7 +1411,7 @@ def _check_code_routers(state: Topology, home: Path) -> None:
 
 
 def _check_definitions(state: Topology, folder: Path) -> None:
-    """Links in each Hauptprozess, Teilprozess and Arbeitsschritt body resolve inside the workspace.
+    """Links in each process and step body resolve inside the workspace.
     Core reports unreadable or unparseable definitions; this check stays silent on them."""
     try:
         if state.skip(folder) or folder.is_symlink() or not folder.is_dir():
@@ -1203,7 +1427,7 @@ def _check_definitions(state: Topology, folder: Path) -> None:
             meta, body = None, None
         if body is not None:
             _check_links(state, context, body)
-            _check_router_file(state, context, body, advice=ARBEITSSCHRITT_SPLIT if meta.get("type") == "arbeitsschritt" else None)
+            _check_router_file(state, context, body, advice=STEP_SPLIT if meta.get("type") == "step" else None)
     for child in children:
         if not child.name.startswith(("_", ".")):
             _check_definitions(state, child)

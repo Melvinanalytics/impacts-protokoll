@@ -17,7 +17,9 @@ from pathlib import Path
 import re
 import ssl
 import subprocess
+import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 from urllib.error import HTTPError, URLError
@@ -46,14 +48,16 @@ PUBLIC_PATHS = (
 PINNED_VERSION_FILES = (
     ("FIRST-WIN.md", re.compile(r"protocol:\s+v(\d+\.\d+\.\d+)")),
     ("02_protocol/templates/workspace.md", re.compile(r"protocol:\s+v(\d+\.\d+\.\d+)")),
-    ("02_protocol/templates/vorgang.md", re.compile(r"protocol:\s+v(\d+\.\d+\.\d+)")),
+    ("02_protocol/templates/de/workspace.md", re.compile(r"protocol:\s+v(\d+\.\d+\.\d+)")),
+    ("02_protocol/templates/case.md", re.compile(r"protocol:\s+v(\d+\.\d+\.\d+)")),
+    ("02_protocol/templates/de/case.md", re.compile(r"protocol:\s+v(\d+\.\d+\.\d+)")),
     (".github/assets/architecture-light.svg", re.compile(r"pin:\s+v(\d+\.\d+\.\d+)")),
     (".github/assets/architecture-dark.svg", re.compile(r"pin:\s+v(\d+\.\d+\.\d+)")),
 )
 
 
-PAIRS = [(f"02_protocol/templates/{kind}.md", f"02_protocol/templates/de/{kind}.md") for kind in ("hauptprozess", "teilprozess", "arbeitsschritt", "vorgang", "herkunft", "ebene", "workspace", "agents")]
-PAIRS += [("02_protocol/impacts-architect/templates/ist-prozess.md", "02_protocol/impacts-architect/templates/de/ist-prozess.md"),
+PAIRS = [(f"02_protocol/templates/{kind}.md", f"02_protocol/templates/de/{kind}.md") for kind in ("process", "step", "case", "provenance", "level", "workspace", "agents")]
+PAIRS += [("02_protocol/impacts-architect/templates/as-is-process.md", "02_protocol/impacts-architect/templates/de/as-is-process.md"),
           ("02_protocol/impacts-architect/templates/subject-record.md", "02_protocol/impacts-architect/templates/de/subject-record.md"),
           ("02_protocol/impacts-architect/templates/bridge.md", "02_protocol/impacts-architect/templates/de/bridge.md")]
 
@@ -160,6 +164,78 @@ def verify_source_claims(root: Path, tag: str) -> str:
     verify_translations(root)
     verify_release_notes(root, tag)
     return version
+
+
+def verify_generated_roots(root: Path, version: str) -> None:
+    """Verify `impacts init` in both EN and DE stamps the release pin, English Core folders, and validates cleanly."""
+    env = dict(os.environ)
+    src_path = str((root / "src").resolve())
+    env["PYTHONPATH"] = f"{src_path}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else src_path
+    expected_pin = f"v{version}"
+    cli_entry = (
+        "import importlib.metadata as _m, sys; "
+        "_orig = _m.distribution; "
+        "_m.distribution = lambda n: (_ for _ in ()).throw(_m.PackageNotFoundError(n)) if n == 'impacts-protocol' else _orig(n); "
+        "from impacts_protocol.cli import main; "
+        "raise SystemExit(main(sys.argv[1:]))"
+    )
+    with tempfile.TemporaryDirectory(prefix="impacts-release-guard-") as tmp:
+        base = Path(tmp)
+        for lang in ("en", "de"):
+            ws = base / f"ws-{lang}"
+            init_run = subprocess.run(
+                [sys.executable, "-c", cli_entry, "init", str(ws), "--language", lang],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            if init_run.returncode != 0:
+                detail = init_run.stderr.strip() or init_run.stdout.strip()
+                raise ReleaseGuardError(f"impacts init ({lang}) failed ({init_run.returncode}): {detail}")
+            for folder in ("processes", "cases"):
+                if not (ws / folder).is_dir():
+                    raise ReleaseGuardError(f"impacts init ({lang}) omitted required folder {folder}/")
+            for legacy_folder in ("hauptprozesse", "vorgaenge"):
+                if (ws / legacy_folder).exists():
+                    raise ReleaseGuardError(f"impacts init ({lang}) created retired folder {legacy_folder}/")
+            context_text = (ws / "CONTEXT.md").read_text(encoding="utf-8")
+            agents_text = (ws / "AGENTS.md").read_text(encoding="utf-8")
+            if f"protocol: {expected_pin}" not in context_text:
+                raise ReleaseGuardError(
+                    f"impacts init ({lang}) CONTEXT.md does not declare protocol: {expected_pin}"
+                )
+            if f"Working language: {lang}" not in context_text:
+                raise ReleaseGuardError(
+                    f"impacts init ({lang}) CONTEXT.md does not declare Working language: {lang}"
+                )
+            if "<!-- Translation source:" in context_text or "<!-- Translation source:" in agents_text:
+                raise ReleaseGuardError(
+                    f"impacts init ({lang}) leaked translation marker into generated workspace"
+                )
+            val_run = subprocess.run(
+                [sys.executable, "-c", cli_entry, "validate", str(ws), "--json"],
+                cwd=root,
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            try:
+                report = json.loads(val_run.stdout)
+            except json.JSONDecodeError as error:
+                raise ReleaseGuardError(f"impacts validate ({lang}) emitted invalid JSON: {error}") from error
+            if (
+                val_run.returncode != 0
+                or report.get("valid") is not True
+                or report.get("workspace_judged") is not True
+                or report.get("pin") != expected_pin
+                or report.get("release") != expected_pin
+            ):
+                raise ReleaseGuardError(
+                    f"impacts validate ({lang}) failed on generated root (rc={val_run.returncode}, "
+                    f"valid={report.get('valid')}, judged={report.get('workspace_judged')}, "
+                    f"pin={report.get('pin')!r}, release={report.get('release')!r})"
+                )
 
 
 def release_section(text: str, tag: str) -> tuple[str, str] | None:

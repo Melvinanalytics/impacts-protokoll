@@ -28,7 +28,7 @@ FIXTURES = ROOT / "06_evaluations/offer-walk/fixtures"
 
 @pytest.fixture
 def source():
-    model = yaml.safe_load((FIXTURES / "grundlagen/geschaeftsdaten.md").read_text().split("---")[1])["x_tables"]
+    model = yaml.safe_load((FIXTURES / "foundations/geschaeftsdaten.md").read_text().split("---")[1])["x_tables"]
     tables = {path.stem: list(csv.DictReader(StringIO(path.read_text())))
               for path in (FIXTURES / "records").glob("*.csv")}
     assert set(tables) == set(model)
@@ -177,12 +177,12 @@ def test_compact_document_view_matches_computed_excerpt(source):
 
 def test_form_is_local_vocabulary_not_a_core_pipeline():
     """The knowledge form must not masquerade as a Core object: its frontmatter
-    type is local vocabulary, and no laufpfad/route machinery is involved."""
+    type is local vocabulary, and no attempts/route machinery is involved."""
     text = DOCUMENT.read_text(encoding="utf-8")
-    model_type = yaml.safe_load((FIXTURES / "grundlagen/geschaeftsdaten.md").read_text().split("---")[1])["type"]
+    model_type = yaml.safe_load((FIXTURES / "foundations/geschaeftsdaten.md").read_text().split("---")[1])["type"]
     assert model_type == "DomainModel"
     assert model_type not in SCHEMA_NAMES
-    assert "laufpfad" not in text.split("## Domain model and source tables")[1].split("## Bind a working excerpt")[0]
+    assert "attempts" not in text.split("## Domain model and source tables")[1].split("## Bind a working excerpt")[0]
 
 
 def test_fresh_reader_resolves_fact_through_declared_links(source):
@@ -319,19 +319,19 @@ def test_offer_cannot_hide_an_unfilled_required_placeholder(offer):
 
 @pytest.fixture
 def offer_workstep():
-    return yaml.safe_load((FIXTURES / "arbeitsschritt.md").read_text().split("---")[1])
+    return yaml.safe_load((FIXTURES / "step.md").read_text().split("---")[1])
 
 
 def test_worked_offer_step_uses_the_existing_core_schema(offer_workstep):
-    assert list(SCHEMA_REGISTRY.errors("arbeitsschritt", offer_workstep)) == []
+    assert list(SCHEMA_REGISTRY.errors("step", offer_workstep)) == []
 
 
 @pytest.mark.parametrize("changes", [
     {"role": "dokumentrohling-agent"},
     {"input_spec": [{"name": "angebotsdaten.json"}]},
     {"id": "entwerfen"},
-    {"pruefung": [{"name": "betraege_korrekt"}]},
+    {"check": [{"name": "betraege_korrekt"}]},
 ])
 def test_weak_model_schema_inventions_are_rejected(offer_workstep, changes):
     offer_workstep.update(changes)
-    assert list(SCHEMA_REGISTRY.errors("arbeitsschritt", offer_workstep))
+    assert list(SCHEMA_REGISTRY.errors("step", offer_workstep))

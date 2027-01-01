@@ -1,5 +1,5 @@
-"""Focused tests for v0.9.0 capabilities: preview-pin, protocol-source, Arbeitsschritt size,
-public vorgang_model/--json-stdout, and Human view upgrades."""
+"""Focused tests for v0.9.0+ capabilities: preview-pin, protocol-source, step size,
+public case_model/--json-stdout, and Human view upgrades."""
 from __future__ import annotations
 
 import json
@@ -7,17 +7,16 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 from urllib.parse import unquote
 
 import pytest
 
-from impacts_protocol import validate
+from impacts_protocol import validate, view
 from impacts_protocol.cli import main
-from impacts_protocol.view import site_model, vorgang_model, write
+from impacts_protocol.view import case_model, site_model, write
 from tests.support import (
     committed_workspace, entry_active, entry_completed, entry_waiting, make_attempt,
-    read_context, replace_context, write_context, write_hauptprozess, write_vorgang,
+    read_context, replace_context, write_context, write_vorgang,
 )
 from tests.test_view import elements, embedded, render_page, text_content
 
@@ -27,13 +26,14 @@ ROOT = Path(__file__).resolve().parents[1]
 # --- Item 1: --preview-pin ---
 
 def test_preview_pin_judges_older_workspace_without_writing(tmp_path, capsys):
-    root, revision = committed_workspace(tmp_path)
+    root, _ = committed_workspace(tmp_path)
     replace_context(root / "CONTEXT.md", {"type": "workspace", "protocol": "v0.7.0"})
     (root / "loose.md").write_text("unlinked\n", encoding="utf-8")
     before = (root / "CONTEXT.md").read_bytes()
 
     unjudged = validate(root)
-    assert unjudged.valid and not unjudged.workspace_judged and unjudged.pin == "v0.7.0"
+    assert not unjudged.valid and not unjudged.workspace_judged and unjudged.pin == "v0.7.0"
+    assert [i.code for i in unjudged.issues] == ["binding.protocol_mismatch"]
 
     preview = validate(root, preview_pin=True)
     assert preview.workspace_judged and preview.preview_pin is True
@@ -45,21 +45,16 @@ def test_preview_pin_judges_older_workspace_without_writing(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "(preview)" in out and "topology.link_missing" in out
 
-    # Combining --preview-pin and --require-judged is rejected so gates never accept a preview.
-    with pytest.raises(SystemExit) as rejected:
-        main(["validate", str(root), "--preview-pin", "--require-judged"])
-    assert rejected.value.code == 2
-    capsys.readouterr()
-
     (root / "loose.md").unlink()
     assert main(["validate", str(root), "--preview-pin", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["valid"] is True and payload["workspace_judged"] is True
     assert payload["pin"] == "v0.7.0" and payload["preview_pin"] is True
 
-    assert main(["validate", str(root), "--json"]) == 0
+    assert main(["validate", str(root), "--json"]) == 1
     unjudged_payload = json.loads(capsys.readouterr().out)
     assert unjudged_payload["workspace_judged"] is False and unjudged_payload["preview_pin"] is False
+    assert unjudged_payload["valid"] is False
 
 
 # --- Item 8: --protocol-source ---
@@ -89,21 +84,22 @@ def test_protocol_source_checks_code_span_citations_and_anchors(tmp_path, capsys
     assert not bad.valid and bad.issues[0].code == "structure.level"
 
 
-# --- Item 13: public vorgang_model & --json-stdout ---
+# --- Item 13: public case_model & --json-stdout ---
 
-def test_public_vorgang_model_and_cli_json_stdout(tmp_path, capsys):
+def test_public_case_model_and_cli_json_stdout(tmp_path, capsys):
+    assert not hasattr(view, "vorgang_model")
     root, revision = committed_workspace(tmp_path)
-    attempt = make_attempt(root / "vorgaenge" / "case-1", "start", 1, input_bytes="synthetic")
-    vorgang_dir = write_vorgang(root, "case-1", revision, [entry_active("start", 1, attempt)])
-    vorgang_file = vorgang_dir / "CONTEXT.md"
+    attempt = make_attempt(root / "cases" / "case-1", "start", 1, input_bytes="synthetic")
+    case_dir = write_vorgang(root, "case-1", revision, [entry_active("start", 1, attempt)])
+    case_file = case_dir / "CONTEXT.md"
 
-    model = vorgang_model(vorgang_file)
-    assert model["kind"] == "vorgang" and model["issues"] == []
-    assert model["view"]["status"] == "aktiv" and model["view"]["current"] == "arbeitsschritt:start"
+    model = case_model(case_file)
+    assert model["kind"] == "case" and model["issues"] == []
+    assert model["view"]["status"] == "active" and model["view"]["step"] == "step:start"
 
-    assert main(["view", str(vorgang_file), "--json-stdout"]) == 0
+    assert main(["view", str(case_file), "--json-stdout"]) == 0
     cli_payload = json.loads(capsys.readouterr().out)
-    assert cli_payload["kind"] == "vorgang" and cli_payload["language"] == "en"
+    assert cli_payload["kind"] == "case" and cli_payload["language"] == "en"
     assert cli_payload["view"] == model["view"]
 
     assert main(["view", str(root), "--json-stdout"]) == 0
@@ -111,7 +107,7 @@ def test_public_vorgang_model_and_cli_json_stdout(tmp_path, capsys):
     assert "index.html" in ws_payload and "v-case-1.html" in ws_payload
 
     with pytest.raises(ValueError):
-        vorgang_model(tmp_path / "not-a-vorgang.md")
+        case_model(tmp_path / "not-a-case.md")
 
 
 # --- Items 16–21: Human view upgrades ---
@@ -125,38 +121,38 @@ def test_view_supports_nested_analyse_bridge_multi_record_stufe_legacy_outputs_a
     (bestand / "fall-a.md").write_text("# Fall A\n\nStufe: geprueft\n", encoding="utf-8")
     (bestand / "liste.md").write_text("| ID | Stufe |\n|---|---|\n| <a id=\"L1\"></a> L1 | beworben |\n", encoding="utf-8")
 
-    # 2) Nested analyse/ist-prozesse/ + bridge.md
-    analyse = root / "analyse"
-    (analyse / "ist-prozesse").mkdir(parents=True)
-    (analyse / "CONTEXT.md").write_text("# Analyse\n\n## Was laden\n\n## Übersicht\n\n[Ist](ist-prozesse/)\n[Bridge](offer-bridge.md)\n", encoding="utf-8")
-    (analyse / "ist-prozesse" / "aufnahme.md").write_text(
-        "---\ntype: ist-prozess\nname: Aufnahme Unterordner\n---\n\n# Aufnahme Unterordner\n", encoding="utf-8"
+    # 2) Nested analysis/as-is/ + bridge.md
+    analysis = root / "analysis"
+    (analysis / "ist-prozesse").mkdir(parents=True)
+    (analysis / "CONTEXT.md").write_text("# Analysis\n\n## Was laden\n\n## Übersicht\n\n[Ist](ist-prozesse/)\n[Bridge](offer-bridge.md)\n", encoding="utf-8")
+    (analysis / "ist-prozesse" / "aufnahme.md").write_text(
+        "---\ntype: as-is-process\nname: Aufnahme Unterordner\n---\n\n# Aufnahme Unterordner\n", encoding="utf-8"
     )
-    (analyse / "offer-bridge.md").write_text(
+    (analysis / "offer-bridge.md").write_text(
         "# Reality and Leistungsstückliste bridge: Demo\n\n## 1. Result boundary\n\n- Unit: synthetic\n", encoding="utf-8"
     )
 
     # 3) System/Market views (both HTML and Markdown) docked via View:
-    grundlagen = root / "grundlagen"
-    grundlagen.mkdir()
-    (grundlagen / "CONTEXT.md").write_text("# Grundlagen\n\n## Was laden\n\n## Übersicht\n\n[Markt](markt.html)\n[Topologie](topologie.md)\n", encoding="utf-8")
-    (grundlagen / "markt.html").write_text("<!doctype html><html><head><title>Markttopologie</title></head><body><h1>Markt</h1></body></html>\n", encoding="utf-8")
-    (grundlagen / "topologie.md").write_text("# Marktbeziehungen\n\n## Teilnehmer\n\nKunde und Anbieter.\n", encoding="utf-8")
+    foundations = root / "foundations"
+    foundations.mkdir()
+    (foundations / "CONTEXT.md").write_text("# Grundlagen\n\n## Was laden\n\n## Übersicht\n\n[Markt](markt.html)\n[Topologie](topologie.md)\n", encoding="utf-8")
+    (foundations / "markt.html").write_text("<!doctype html><html><head><title>Markttopologie</title></head><body><h1>Markt</h1></body></html>\n", encoding="utf-8")
+    (foundations / "topologie.md").write_text("# Marktbeziehungen\n\n## Teilnehmer\n\nKunde und Anbieter.\n", encoding="utf-8")
 
     with (root / "CONTEXT.md").open("a", encoding="utf-8") as handle:
         handle.write(
             "\nForm: bestand/ Record Library per Eintrag\n"
-            "Form: analyse/ Context Map per Erfassung\n"
-            "Form: grundlagen/ Knowledge Bundle per Thema\n"
+            "Form: analysis/ Context Map per Erfassung\n"
+            "Form: foundations/ Knowledge Bundle per Thema\n"
             "[Bestand](bestand/CONTEXT.md)\n"
-            "[Analyse](analyse/CONTEXT.md)\n"
-            "[Grundlagen](grundlagen/CONTEXT.md)\n"
-            "View: grundlagen/markt.html | Matching-Architektur\n"
-            "View: grundlagen/topologie.md\n"
+            "[Analysis](analysis/CONTEXT.md)\n"
+            "[Grundlagen](foundations/CONTEXT.md)\n"
+            "View: foundations/markt.html | Matching-Architektur\n"
+            "View: foundations/topologie.md\n"
         )
 
-    # 4) Judged Vorgang with completed output + open-attempt draft
-    v_ok_dir = root / "vorgaenge" / "live-001"
+    # 4) Judged case with completed output + open-attempt draft
+    v_ok_dir = root / "cases" / "live-001"
     a1 = make_attempt(v_ok_dir, "start", 1, input_bytes="synthetic", output_bytes="# Ergebnis Start\nAlles belegt.\n")
     a2 = make_attempt(v_ok_dir, "pruefen", 1, input_bytes="synthetic")
     draft_dir = v_ok_dir / "pruefen" / "001" / "output"
@@ -167,29 +163,14 @@ def test_view_supports_nested_analyse_bridge_multi_record_stufe_legacy_outputs_a
         [entry_completed("start", 1, a1, route="weiter"), entry_waiting("pruefen", 1, a2)],
     )
 
-    # 5) Legacy (not_judged) Vorgang with readable history + subject link
-    v_old_dir = root / "vorgaenge" / "legacy-001"
-    v_old_dir.mkdir(parents=True)
-    write_context(
-        v_old_dir / "CONTEXT.md",
-        {
-            "type": "vorgang",
-            "protocol": "v0.3.32",
-            "id": "vorgang:legacy-001",
-            "hauptprozess_revision": "legacy-tree",
-            "laufpfad": [{"arbeitsschritt_ref": "arbeitsschritt:start", "nummer": 1, "status": "abgeschlossen", "gewaehlte_route": "ok"}],
-        },
-        "# Legacy Fall 001\n\n## Gegenstand\n\n[Fall A](../../bestand/fall-a.md)\n\n## Notiz\n\nAlte Aufzeichnung.\n",
-    )
-
     out = tmp_path / "site-out"
     assert main(["view", str(root), "--out", str(out), "--json"]) == 0
     exported = json.loads((out / "model.json").read_text(encoding="utf-8"))
 
-    # Check nested ist-prozess & bridge.md discovered
-    assert "i-ist-prozesse-aufnahme.html" in exported
-    assert "i-offer-bridge.html" in exported
-    assert exported["i-offer-bridge.html"]["bridge"] is True
+    # Check nested as-is-process & bridge.md discovered
+    assert "i-analysis-ist-prozesse-aufnahme.html" in exported
+    assert "i-analysis-offer-bridge.html" in exported
+    assert exported["i-analysis-offer-bridge.html"]["bridge"] is True
 
     # Check multi-Record-Library + German Stufe:
     stages = {row["stage"]: row["records"] for row in exported["index.html"]["funnel"]}
@@ -207,19 +188,6 @@ def test_view_supports_nested_analyse_bridge_multi_record_stufe_legacy_outputs_a
     assert outputs[0][0]["draft"] is False and "Ergebnis Start" in outputs[0][0]["preview"]
     assert outputs[1][0]["draft"] is True and "Entscheidung (Entwurf)" in outputs[1][0]["preview"]
 
-    # Check legacy read projection on not_judged Vorgang (without adding 'nodes')
-    legacy_page = exported["v-legacy-001.html"]
-    assert "nodes" not in legacy_page
-    assert legacy_page["not_judged"]["protocol"] == "v0.3.32"
-    assert legacy_page["legacy"]["title"] == "Legacy Fall 001"
-    assert legacy_page["legacy"]["subject"] == {"record": "bestand/fall-a.md", "stage": "geprueft"}
-    assert len(legacy_page["legacy"]["laufpfad"]) == 1
-
-    # Render checks in node harness
-    rendered_legacy = render_page(tmp_path, (out / "v-legacy-001.html").read_text(encoding="utf-8"))
-    legacy_text = text_content(rendered_legacy["sheet"])
-    assert "Legacy reading" in legacy_text and "Legacy Fall 001" in legacy_text and "bestand/fall-a.md" in legacy_text
-
     rendered_index = render_page(tmp_path, (out / "index.html").read_text(encoding="utf-8"))
     index_text = text_content(rendered_index["sheet"])
     assert "Matching-Architektur" in index_text and "Marktbeziehungen" in index_text
@@ -228,6 +196,26 @@ def test_view_supports_nested_analyse_bridge_multi_record_stufe_legacy_outputs_a
 
     rendered_md_sv = render_page(tmp_path, (out / "s-topologie.html").read_text(encoding="utf-8"))
     assert "Kunde und Anbieter" in text_content(rendered_md_sv["sheet"])
+
+    # 5) Adding a retired vorgaenge/ entry fails closed and surfaces in incomplete_inventory
+    v_old_dir = root / "vorgaenge" / "legacy-001"
+    v_old_dir.mkdir(parents=True)
+    write_context(
+        v_old_dir / "CONTEXT.md",
+        {
+            "type": "vorgang",
+            "protocol": "v0.3.32",
+            "id": "vorgang:legacy-001",
+            "hauptprozess_revision": "legacy-tree",
+            "laufpfad": [{"arbeitsschritt_ref": "arbeitsschritt:start", "nummer": 1, "status": "abgebrochen"}],
+        },
+        "# Legacy Fall 001\n",
+    )
+    refused_out = tmp_path / "site-refused"
+    assert main(["view", str(root), "--out", str(refused_out), "--json"]) == 1
+    refused_exported = json.loads((refused_out / "model.json").read_text(encoding="utf-8"))
+    assert "v-legacy-001.html" not in refused_exported
+    assert any(r["path"] == "vorgaenge/legacy-001/CONTEXT.md" for r in refused_exported["index.html"]["incomplete_inventory"])
 
 
 def test_exported_map_svg_embeds_style_and_resolves_css_variables(tmp_path):
@@ -326,19 +314,21 @@ console.log(JSON.stringify(captured));
     assert "var(--" not in svg_text
 
 
-def test_view_on_older_pinned_workspace_renders_legacy_projection_without_crashing(tmp_path):
+def test_view_on_older_pinned_workspace_reports_not_judged_without_crashing(tmp_path):
     root, _ = committed_workspace(tmp_path)
     replace_context(root / "CONTEXT.md", {"type": "workspace", "protocol": "v0.8.2"})
-    v_dir = root / "vorgaenge" / "old-run"
-    v_dir.mkdir(parents=True)
+    c_dir = root / "cases" / "old-run"
+    c_dir.mkdir(parents=True)
     write_context(
-        v_dir / "CONTEXT.md",
-        {"type": "vorgang", "id": "vorgang:old-run", "laufpfad": [{"arbeitsschritt_ref": "arbeitsschritt:start", "nummer": 1, "status": "aktiv"}]},
+        c_dir / "CONTEXT.md",
+        {"type": "case", "protocol": "v0.8.2", "id": "case:old-run", "attempts": [{"step_ref": "step:start", "number": 1, "status": "active"}]},
         "# Old Run\n",
     )
     pages = site_model(root)
+    assert pages["index.html"]["workspace_judged"] is False
     assert pages["v-old-run.html"]["not_judged"]["protocol"] == "v0.8.2"
-    assert pages["v-old-run.html"]["legacy"]["title"] == "Old Run"
-    single = vorgang_model(v_dir / "CONTEXT.md")
+    assert "legacy" not in pages["v-old-run.html"]
+    assert any(r["path"] == "cases/old-run/CONTEXT.md" for r in pages["index.html"]["incomplete_inventory"])
+    single = case_model(c_dir / "CONTEXT.md")
     assert single["not_judged"]["protocol"] == "v0.8.2"
-    assert single["legacy"]["title"] == "Old Run"
+    assert "legacy" not in single

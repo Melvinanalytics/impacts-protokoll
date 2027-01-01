@@ -24,7 +24,7 @@ def test_hauptprozess_id_matches_its_folder_slug():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
         metadata = read_context(root / "CONTEXT.md")
-        metadata["id"] = "hauptprozess:anderer-name"
+        metadata["id"] = "process:other-name"
         replace_context(root / "CONTEXT.md", metadata)
 
         assert "structure.level" in codes(root)
@@ -32,14 +32,14 @@ def test_hauptprozess_id_matches_its_folder_slug():
 
 def test_hauptprozess_folder_requires_a_slug():
     with TemporaryDirectory() as directory:
-        root = write_hauptprozess(Path(directory) / "Bad Hauptprozess")
+        root = write_hauptprozess(Path(directory) / "Bad Process")
 
         issue = next(issue for issue in validate(root).issues if issue.code == "structure.level")
 
         assert issue.path == "."
         assert "lowercase ASCII letters and digits" in issue.message
         assert "single hyphens" in issue.message
-        assert "bestellung-ausloesen" in issue.message
+        assert "place-order" in issue.message
 
 
 @pytest.mark.parametrize("slug", ["caf\u00e9", "cafe\u0301"])
@@ -55,7 +55,7 @@ def test_hauptprozess_folder_rejects_non_ascii_slug(tmp_path, slug):
 def test_hauptprozess_rejects_an_unknown_runtime_subtree():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        runtime = root / "produktion" / "start" / "runtime"
+        runtime = root / "start" / "runtime"
         runtime.mkdir()
         (runtime / "state.json").write_text("{}", encoding="utf-8")
 
@@ -65,7 +65,8 @@ def test_hauptprozess_rejects_an_unknown_runtime_subtree():
 def test_hauptprozess_requires_each_hierarchy_child():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        shutil.rmtree(root / "produktion")
+        shutil.rmtree(root / "start")
+        shutil.rmtree(root / "pruefen")
 
         assert "structure.level" in codes(root)
 
@@ -81,7 +82,7 @@ def test_root_rejects_retired_layout_type():
 def test_hauptprozess_rejects_a_file_beside_context():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        (root / "notizen.md").write_text("frei", encoding="utf-8")
+        (root / "notes.md").write_text("free", encoding="utf-8")
 
         assert "structure.level" in codes(root)
 
@@ -91,14 +92,14 @@ def test_schema_violation_fails_at_public_interface():
         root = write_hauptprozess(Path(directory) / "video")
         path = root / "CONTEXT.md"
         metadata = read_context(path)
-        metadata.pop("leistung")
+        metadata.pop("result")
         replace_context(path, metadata)
 
         errors = [issue for issue in validate(root).issues if issue.code == "schema.invalid"]
         assert len(errors) == 1
         assert errors[0].path == "CONTEXT.md"
         assert errors[0].message == (
-            "'leistung' is a required property; add `leistung` to this frontmatter mapping"
+            "'result' is a required property; add `result` to this frontmatter mapping"
         )
 
 
@@ -123,35 +124,35 @@ def test_missing_id_reports_nearest_mapping_and_avoids_folder_mismatch(tmp_path)
 
 
 def test_workspace_hauptprozess_issues_include_each_hauptprozess_path(tmp_path):
-    root = init_workspace(tmp_path / "kunde")
+    root = init_workspace(tmp_path / "customer")
     for slug in ("video-a", "video-b"):
-        hauptprozess = write_hauptprozess(root / "hauptprozesse" / slug)
-        metadata = read_context(hauptprozess / "CONTEXT.md")
-        metadata["id"] = f"hauptprozess:{slug}"
-        metadata.pop("einstieg_ref")
-        replace_context(hauptprozess / "CONTEXT.md", metadata)
+        process = write_hauptprozess(root / "processes" / slug)
+        metadata = read_context(process / "CONTEXT.md")
+        metadata["id"] = f"process:{slug}"
+        metadata.pop("entry_ref")
+        replace_context(process / "CONTEXT.md", metadata)
 
     errors = [
         issue
         for issue in validate(root).issues
         if issue.code == "schema.invalid"
         and issue.message == (
-            "'einstieg_ref' is a required property; "
-            "add `einstieg_ref` to this frontmatter mapping"
+            "'entry_ref' is a required property; "
+            "add `entry_ref` to this frontmatter mapping"
         )
     ]
 
     assert [issue.path for issue in errors] == [
-        "hauptprozesse/video-a/CONTEXT.md",
-        "hauptprozesse/video-b/CONTEXT.md",
+        "processes/video-a/CONTEXT.md",
+        "processes/video-b/CONTEXT.md",
     ]
-    assert validate(root / "hauptprozesse" / "video-a").issues[0].path == "CONTEXT.md"
+    assert validate(root / "processes" / "video-a").issues[0].path == "CONTEXT.md"
 
 
-@pytest.mark.parametrize("field", ["pruefung", "routen"])
+@pytest.mark.parametrize("field", ["check", "routes"])
 def test_missing_top_level_workstep_field_omits_root_prefix(tmp_path, field):
     root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion/start/CONTEXT.md"
+    path = root / "start/CONTEXT.md"
     metadata = read_context(path)
     metadata.pop(field)
     replace_context(path, metadata)
@@ -159,7 +160,7 @@ def test_missing_top_level_workstep_field_omits_root_prefix(tmp_path, field):
     errors = [issue for issue in validate(root).issues if issue.code == "schema.invalid"]
 
     assert len(errors) == 1
-    assert errors[0].path == "produktion/start/CONTEXT.md"
+    assert errors[0].path == "start/CONTEXT.md"
     assert errors[0].message == (
         f"'{field}' is a required property; add `{field}` to this frontmatter mapping"
     )
@@ -169,12 +170,12 @@ def test_missing_top_level_workstep_field_omits_root_prefix(tmp_path, field):
 def test_schema_errors_locate_nested_array_values(tmp_path, invalid):
     root = write_hauptprozess(tmp_path / "video")
     metadata = read_context(root / "CONTEXT.md")
-    metadata["leistung"]["abnahme"] = invalid
+    metadata["result"]["acceptance"] = invalid
     replace_context(root / "CONTEXT.md", metadata)
 
     errors = [issue for issue in validate(root).issues if issue.code == "schema.invalid"]
 
-    expected = ["/leistung/abnahme/0:", "/leistung/abnahme/1:"] if invalid else ["/leistung/abnahme:"]
+    expected = ["/result/acceptance/0:", "/result/acceptance/1:"] if invalid else ["/result/acceptance:"]
     assert len(errors) == len(expected)
     assert all(issue.path == "CONTEXT.md" for issue in errors)
     assert all(issue.message.startswith(pointer) for issue, pointer in zip(errors, expected))
@@ -182,24 +183,24 @@ def test_schema_errors_locate_nested_array_values(tmp_path, invalid):
 
 def test_wrong_type_has_one_primary_diagnostic_and_keeps_other_schema_errors(tmp_path):
     root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion/start/CONTEXT.md"
+    path = root / "start/CONTEXT.md"
     metadata = read_context(path)
-    metadata["eingaben"] = "input/auftrag.md"
-    metadata["ausgaben"] = ["output//ergebnis.md"]
+    metadata["inputs"] = "input/auftrag.md"
+    metadata["outputs"] = ["output//ergebnis.md"]
     replace_context(path, metadata)
 
     errors = [issue for issue in validate(root).issues if issue.code == "schema.invalid"]
 
     assert len(errors) == 2
-    assert any(issue.message.startswith("/eingaben:") and "type" in issue.message for issue in errors)
-    assert any(issue.message.startswith("/ausgaben/0:") for issue in errors)
+    assert any(issue.message.startswith("/inputs:") and "type" in issue.message for issue in errors)
+    assert any(issue.message.startswith("/outputs/0:") for issue in errors)
 
 
 @pytest.mark.parametrize("body", ["", "   \n\t"])
 def test_workstep_requires_a_processing_body(body):
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        path = root / "produktion/start/CONTEXT.md"
+        path = root / "start/CONTEXT.md"
         metadata = read_context(path)
         write_context(path, metadata, body)
 
@@ -209,19 +210,10 @@ def test_workstep_requires_a_processing_body(body):
 def test_workstep_ids_are_hauptprozess_wide_unique():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        second = root / "zweite"
-        write_context(
-            second / "CONTEXT.md",
-            {
-                "type": "teilprozess",
-                "id": "teilprozess:zweite",
-                "ergebnis": "Zweites Ergebnis",
-            },
-        )
         write_workstep(
-            second,
-            "start",
-            step_id="arbeitsschritt:start",
+            root,
+            "02-start",
+            step_id="step:start",
         )
 
         assert "structure.duplicate_id" in codes(root)
@@ -230,63 +222,63 @@ def test_workstep_ids_are_hauptprozess_wide_unique():
 def test_workstep_id_matches_its_folder_slug():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        path = root / "produktion/start/CONTEXT.md"
+        path = root / "start/CONTEXT.md"
         metadata = read_context(path)
-        metadata["id"] = "arbeitsschritt:anderer-name"
+        metadata["id"] = "step:other-name"
         replace_context(path, metadata)
 
         assert "structure.level" in codes(root)
 
 
-def test_invalid_teilprozess_slug_is_primary_over_dependent_graph_errors():
+def test_invalid_workstep_slug_is_primary_over_dependent_graph_errors():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        invalid_part = root / "Bestellung_Auslösen"
-        (root / "produktion").rename(invalid_part)
+        invalid_step = root / "Bestellung_Auslösen"
+        (root / "start").rename(invalid_step)
 
         issues = validate(root).issues
 
     primary = next(
         issue for issue in issues
-        if issue.code == "structure.level" and issue.path == invalid_part.name
+        if issue.code == "structure.level" and issue.path == invalid_step.name
     )
     assert "lowercase ASCII letters and digits" in primary.message
     assert "single hyphens" in primary.message
-    assert "bestellung-ausloesen" in primary.message
+    assert "place-order" in primary.message
     assert not any(issue.code == "reference.unresolved" for issue in issues)
-    assert not any("Hauptprozess needs at least one Teilprozess" in issue.message for issue in issues)
+    assert not any("Process needs at least one step" in issue.message for issue in issues)
 
 
 def test_incomplete_step_enumeration_keeps_independent_human_gate_error():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
         write_workstep(
-            root / "produktion",
+            root,
             "Bad_step",
-            step_id="arbeitsschritt:bad-step",
+            step_id="step:bad-step",
         )
         metadata = read_context(root / "CONTEXT.md")
-        metadata["einstieg_ref"] = "arbeitsschritt:bad-step"
+        metadata["entry_ref"] = "step:bad-step"
         replace_context(root / "CONTEXT.md", metadata)
-        gate_path = root / "produktion" / "pruefen" / "CONTEXT.md"
+        gate_path = root / "pruefen" / "CONTEXT.md"
         metadata = read_context(gate_path)
-        metadata["routen"] = {"yes": "end:done"}
+        metadata["routes"] = {"yes": "end:done"}
         replace_context(gate_path, metadata)
 
         issues = validate(root).issues
 
     assert any(
-        issue.code == "process.gate" and issue.path == "produktion/pruefen/CONTEXT.md"
+        issue.code == "process.gate" and issue.path == "pruefen/CONTEXT.md"
         for issue in issues
     )
-    assert any(issue.code == "structure.level" and issue.path == "produktion/Bad_step" for issue in issues)
+    assert any(issue.code == "structure.level" and issue.path == "Bad_step" for issue in issues)
     assert not any(issue.code in {"reference.unresolved", "process.unreachable", "process.no_end"} for issue in issues)
 
 
 def test_double_leading_bom_has_one_primary_format_error():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        path = root / "produktion" / "start" / "CONTEXT.md"
+        path = root / "start" / "CONTEXT.md"
         original = path.read_bytes()
 
         path.write_bytes(b"\xef\xbb\xbf" + original)
@@ -299,7 +291,7 @@ def test_double_leading_bom_has_one_primary_format_error():
     assert len(report.issues) == 1
     issue = report.issues[0]
     assert issue.code == "format.invalid"
-    assert issue.path == "produktion/start/CONTEXT.md"
+    assert issue.path == "start/CONTEXT.md"
     assert "line 1" in issue.message
     assert "remove extra leading BOMs" in issue.message
 
@@ -307,16 +299,16 @@ def test_double_leading_bom_has_one_primary_format_error():
 def test_unresolved_route_is_rejected():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        path = root / "produktion/start/CONTEXT.md"
+        path = root / "start/CONTEXT.md"
         metadata = read_context(path)
-        metadata["routen"] = {"weiter": "arbeitsschritt:fehlt"}
+        metadata["routes"] = {"weiter": "step:missing"}
         replace_context(path, metadata)
 
         issues = validate(root).issues
 
         assert any(
             issue.code == "reference.unresolved"
-            and issue.path == "produktion/start/CONTEXT.md"
+            and issue.path == "start/CONTEXT.md"
             and "Route target does not resolve" in issue.message
             for issue in issues
         )
@@ -324,15 +316,15 @@ def test_unresolved_route_is_rejected():
 
 def test_missing_routes_blocks_only_route_derived_graph_conclusions(tmp_path):
     root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion/start/CONTEXT.md"
+    path = root / "start/CONTEXT.md"
     metadata = read_context(path)
-    metadata.pop("routen")
+    metadata.pop("routes")
     replace_context(path, metadata)
 
     issues = validate(root).issues
 
     assert any(
-        issue.code == "schema.invalid" and "`routen`" in issue.message
+        issue.code == "schema.invalid" and "`routes`" in issue.message
         for issue in issues
     )
     assert not any(
@@ -343,20 +335,20 @@ def test_missing_routes_blocks_only_route_derived_graph_conclusions(tmp_path):
 
 def test_missing_routes_does_not_hide_independent_local_gate_error(tmp_path):
     root = write_hauptprozess(tmp_path / "video")
-    start_path = root / "produktion/start/CONTEXT.md"
+    start_path = root / "start/CONTEXT.md"
     metadata = read_context(start_path)
-    metadata.pop("routen")
+    metadata.pop("routes")
     replace_context(start_path, metadata)
-    gate_path = root / "produktion/pruefen/CONTEXT.md"
+    gate_path = root / "pruefen/CONTEXT.md"
     metadata = read_context(gate_path)
-    metadata["routen"] = {"ok": "end:fertig"}
+    metadata["routes"] = {"ok": "end:done"}
     replace_context(gate_path, metadata)
 
     issues = validate(root).issues
 
     assert any(issue.code == "schema.invalid" for issue in issues)
     assert any(
-        issue.code == "process.gate" and issue.path == "produktion/pruefen/CONTEXT.md"
+        issue.code == "process.gate" and issue.path == "pruefen/CONTEXT.md"
         for issue in issues
     )
     assert not any(
@@ -369,9 +361,9 @@ def test_unknown_regular_file_does_not_hide_computable_graph_error():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
         (root / ".DS_Store").write_bytes(b"metadata")
-        path = root / "produktion" / "start" / "CONTEXT.md"
+        path = root / "start" / "CONTEXT.md"
         metadata = read_context(path)
-        metadata["routen"] = {"weiter": "arbeitsschritt:fehlt"}
+        metadata["routes"] = {"weiter": "step:missing"}
         replace_context(path, metadata)
 
         issues = validate(root).issues
@@ -379,12 +371,12 @@ def test_unknown_regular_file_does_not_hide_computable_graph_error():
     assert any(
         issue.code == "structure.level"
         and issue.path == ".DS_Store"
-        and issue.message == "Unknown Hauptprozess entry; keep only CONTEXT.md and the declared definition directories"
+        and issue.message == "Unknown process entry; keep only CONTEXT.md and the declared definition directories"
         for issue in issues
     )
     assert any(
         issue.code == "reference.unresolved"
-        and issue.path == "produktion/start/CONTEXT.md"
+        and issue.path == "start/CONTEXT.md"
         and "Route target does not resolve" in issue.message
         for issue in issues
     )
@@ -395,7 +387,7 @@ def test_unresolved_entry_is_rejected_when_tree_is_fully_readable():
         root = write_hauptprozess(Path(directory) / "video")
         path = root / "CONTEXT.md"
         metadata = read_context(path)
-        metadata["einstieg_ref"] = "arbeitsschritt:fehlt"
+        metadata["entry_ref"] = "step:missing"
         replace_context(path, metadata)
 
         issues = validate(root).issues
@@ -403,7 +395,7 @@ def test_unresolved_entry_is_rejected_when_tree_is_fully_readable():
     assert any(
         issue.code == "reference.unresolved"
         and issue.path == "CONTEXT.md"
-        and "Hauptprozess entry does not resolve" in issue.message
+        and "Process entry does not resolve" in issue.message
         for issue in issues
     )
 
@@ -411,7 +403,7 @@ def test_unresolved_entry_is_rejected_when_tree_is_fully_readable():
 def test_unreachable_workstep_is_rejected():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        write_workstep(root / "produktion", "verwaist")
+        write_workstep(root, "orphan")
 
         assert "process.unreachable" in codes(root)
 
@@ -419,11 +411,11 @@ def test_unreachable_workstep_is_rejected():
 def test_every_workstep_needs_a_path_to_end():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        path = root / "produktion/pruefen/CONTEXT.md"
+        path = root / "pruefen/CONTEXT.md"
         metadata = read_context(path)
-        metadata["routen"] = {
-            "freigegeben": "arbeitsschritt:start",
-            "abgelehnt": "arbeitsschritt:start",
+        metadata["routes"] = {
+            "approved": "step:start",
+            "rejected": "step:start",
         }
         replace_context(path, metadata)
 
@@ -433,9 +425,9 @@ def test_every_workstep_needs_a_path_to_end():
 def test_human_gate_has_exact_decision_routes():
     with TemporaryDirectory() as directory:
         root = write_hauptprozess(Path(directory) / "video")
-        path = root / "produktion/pruefen/CONTEXT.md"
+        path = root / "pruefen/CONTEXT.md"
         metadata = read_context(path)
-        metadata["routen"] = {"ok": "end:fertig"}
+        metadata["routes"] = {"ok": "end:done"}
         replace_context(path, metadata)
 
         assert "process.gate" in codes(root)
@@ -443,29 +435,29 @@ def test_human_gate_has_exact_decision_routes():
 
 def _set_routes(path: Path, routes: dict) -> None:
     metadata = read_context(path)
-    metadata["routen"] = routes
+    metadata["routes"] = routes
     replace_context(path, metadata)
 
 
 def test_self_loop_with_exit_remains_valid(tmp_path):
     root = write_hauptprozess(tmp_path / "video")
-    _set_routes(root / "produktion/start/CONTEXT.md",
-                {"weiter": "arbeitsschritt:pruefen", "warten": "arbeitsschritt:start"})
+    _set_routes(root / "start/CONTEXT.md",
+                {"weiter": "step:pruefen", "wait": "step:start"})
 
     assert validate(root).valid
 
 
 def test_cross_hauptprozess_step_route_rejected(tmp_path):
-    """Independent Hauptprozesse exchange results through separate Vorgänge,
-    never through a step route into another Hauptprozess."""
-    root = init_workspace(tmp_path / "kunde")
-    write_hauptprozess(root / "hauptprozesse/video")
-    write_hauptprozess(root / "hauptprozesse/andere")
-    metadata = read_context(root / "hauptprozesse/andere/CONTEXT.md")
-    metadata["id"] = "hauptprozess:andere"
-    replace_context(root / "hauptprozesse/andere/CONTEXT.md", metadata)
-    _set_routes(root / "hauptprozesse/video/produktion/start/CONTEXT.md",
-                {"weiter": "arbeitsschritt:pruefen", "extern": "arbeitsschritt:fremd"})
+    """Independent processes exchange results through separate cases,
+    never through a step route into another process."""
+    root = init_workspace(tmp_path / "customer")
+    write_hauptprozess(root / "processes/video")
+    write_hauptprozess(root / "processes/other")
+    metadata = read_context(root / "processes/other/CONTEXT.md")
+    metadata["id"] = "process:other"
+    replace_context(root / "processes/other/CONTEXT.md", metadata)
+    _set_routes(root / "processes/video/start/CONTEXT.md",
+                {"weiter": "step:pruefen", "external": "step:foreign"})
 
     assert "reference.unresolved" in codes(root)
 
@@ -474,8 +466,8 @@ def test_causal_vocabulary_as_route_key_is_structural_only(tmp_path):
     """A causal claim worded as a route key passes and is traversed as an
     execution edge: Core does not interpret route semantics."""
     root = write_hauptprozess(tmp_path / "video")
-    _set_routes(root / "produktion/start/CONTEXT.md",
-                {"weiter": "arbeitsschritt:pruefen", "weil-fehler": "arbeitsschritt:pruefen"})
+    _set_routes(root / "start/CONTEXT.md",
+                {"weiter": "step:pruefen", "because-error": "step:pruefen"})
 
     assert validate(root).valid
 
@@ -500,181 +492,178 @@ def test_validation_is_read_only():
 
 
 def test_unresolved_route_suppresses_only_derived_graph_issues(tmp_path):
-    root = write_hauptprozess(tmp_path / 'video')
-    path = root / 'produktion/start/CONTEXT.md'
+    root = write_hauptprozess(tmp_path / "video")
+    path = root / "start/CONTEXT.md"
     metadata = read_context(path)
-    metadata['routen'] = {'weiter': 'arbeitsschritt:pruefn'}
+    metadata["routes"] = {"weiter": "step:pruefn"}
     replace_context(path, metadata)
 
     issues = validate(root).issues
 
     assert len(issues) == 1
-    assert issues[0].code == 'reference.unresolved'
-    assert 'arbeitsschritt:pruefn' in issues[0].message
+    assert issues[0].code == "reference.unresolved"
+    assert "step:pruefn" in issues[0].message
 
 
 def test_unresolved_route_keeps_independent_gate_and_schema_errors(tmp_path):
-    root = write_hauptprozess(tmp_path / 'video')
-    path = root / 'produktion/start/CONTEXT.md'
+    root = write_hauptprozess(tmp_path / "video")
+    path = root / "start/CONTEXT.md"
     metadata = read_context(path)
-    metadata['routen'] = {'weiter': 'arbeitsschritt:pruefn'}
+    metadata["routes"] = {"weiter": "step:pruefn"}
     replace_context(path, metadata)
-    gate = root / 'produktion/pruefen/CONTEXT.md'
+    gate = root / "pruefen/CONTEXT.md"
     metadata = read_context(gate)
-    metadata['routen'] = {'ok': 'end:done'}
-    metadata['pruefung'] = 42
+    metadata["routes"] = {"ok": "end:done"}
+    metadata["check"] = 42
     replace_context(gate, metadata)
 
     issues = validate(root).issues
 
-    assert sorted(issue.code for issue in issues) == ['process.gate', 'reference.unresolved', 'schema.invalid']
-    assert not any(issue.code in {'process.unreachable', 'process.no_end'} for issue in issues)
+    assert sorted(issue.code for issue in issues) == ["process.gate", "reference.unresolved", "schema.invalid"]
+    assert not any(issue.code in {"process.unreachable", "process.no_end"} for issue in issues)
 
 
-@pytest.mark.parametrize('preamble', ['\n', 'Text before metadata\n', ''])
+@pytest.mark.parametrize("preamble", ["\n", "Text before metadata\n", ""])
 def test_typed_context_without_an_opening_delimiter_has_one_format_error(tmp_path, preamble):
-    root = write_hauptprozess(tmp_path / 'video')
-    path = root / 'produktion/start/CONTEXT.md'
+    root = write_hauptprozess(tmp_path / "video")
+    path = root / "start/CONTEXT.md"
     original = path.read_text()
-    path.write_text(preamble + original if preamble else '')
+    path.write_text(preamble + original if preamble else "")
 
     issues = validate(root).issues
 
     assert len(issues) == 1
-    assert issues[0].code == 'format.invalid'
-    assert issues[0].path == 'produktion/start/CONTEXT.md'
-    assert 'line 1' in issues[0].message and 'frontmatter must open with ---' in issues[0].message
+    assert issues[0].code == "format.invalid"
+    assert issues[0].path == "start/CONTEXT.md"
+    assert "line 1" in issues[0].message and "frontmatter must open with ---" in issues[0].message
 
 
-@pytest.mark.parametrize('bom', ['', '\ufeff'])
+@pytest.mark.parametrize("bom", ["", "\ufeff"])
 def test_accepted_whitespace_around_frontmatter_delimiters_stays_valid(tmp_path, bom):
-    root = write_hauptprozess(tmp_path / 'video')
-    path = root / 'produktion/start/CONTEXT.md'
+    root = write_hauptprozess(tmp_path / "video")
+    path = root / "start/CONTEXT.md"
     original = path.read_text()
-    path.write_text(bom + original.replace('---', ' \t--- \t', 2))
+    path.write_text(bom + original.replace("---", " \t--- \t", 2))
 
     assert validate(root).valid
 
 
 def test_delimited_empty_metadata_is_not_a_missing_opening_delimiter(tmp_path):
-    root = write_hauptprozess(tmp_path / 'video')
-    path = root / 'produktion/start/CONTEXT.md'
-    path.write_text('---\n---\n# Body\n')
+    root = write_hauptprozess(tmp_path / "video")
+    path = root / "start/CONTEXT.md"
+    path.write_text("---\n---\n# Body\n")
 
     issues = validate(root).issues
 
-    assert issues and all(issue.code == 'schema.invalid' for issue in issues)
-    assert not any('frontmatter must open' in issue.message for issue in issues)
+    assert issues and all(issue.code == "schema.invalid" for issue in issues)
+    assert not any("frontmatter must open" in issue.message for issue in issues)
 
 
 def test_missing_router_type_keeps_only_the_required_schema_error(tmp_path):
-    root = write_hauptprozess(tmp_path / 'video')
-    path = root / 'produktion/CONTEXT.md'
+    root = write_hauptprozess(tmp_path / "video")
+    path = root / "start/CONTEXT.md"
     metadata = read_context(path)
-    metadata.pop('type')
+    metadata.pop("type")
     replace_context(path, metadata)
 
     issues = validate(root).issues
 
-    assert len(issues) == 1 and issues[0].code == 'schema.invalid'
+    assert len(issues) == 1 and issues[0].code == "schema.invalid"
     assert "'type' is a required property" in issues[0].message
 
 
 def test_tagged_quoted_scalar_diagnostic_does_not_claim_it_was_unquoted(tmp_path):
-    root = write_hauptprozess(tmp_path / 'video')
-    path = root / 'produktion/start/CONTEXT.md'
+    root = write_hauptprozess(tmp_path / "video")
+    path = root / "start/CONTEXT.md"
     metadata = read_context(path)
-    metadata['pruefung'] = 'tagged-value-marker'
+    metadata["check"] = "tagged-value-marker"
     replace_context(path, metadata)
-    path.write_text(path.read_text().replace('tagged-value-marker', '!!int "42"'))
+    path.write_text(path.read_text().replace("tagged-value-marker", '!!int "42"'))
 
     issues = validate(root).issues
 
-    assert len(issues) == 1 and issues[0].code == 'schema.invalid'
+    assert len(issues) == 1 and issues[0].code == "schema.invalid"
     message = issues[0].message
-    assert '/pruefung:' in message and 'YAML read this value as int' in message
-    assert 'remove an explicit non-string tag if present' in message
-    assert 'unquoted' not in message
+    assert "/check:" in message and "YAML read this value as int" in message
+    assert "remove an explicit non-string tag if present" in message
+    assert "unquoted" not in message
 
 
 def test_unresolved_route_does_not_hide_an_independent_closed_cycle(tmp_path):
-    root = write_hauptprozess(tmp_path / 'video')
-    start = root / 'produktion/start/CONTEXT.md'
+    root = write_hauptprozess(tmp_path / "video")
+    start = root / "start/CONTEXT.md"
     metadata = read_context(start)
-    metadata['routen'] = {'weiter': 'arbeitsschritt:fehlt'}
+    metadata["routes"] = {"weiter": "step:missing"}
     replace_context(start, metadata)
-    write_workstep(root / 'produktion', 'cycle-a', routes={'weiter': 'arbeitsschritt:cycle-b'})
-    write_workstep(root / 'produktion', 'cycle-b', routes={'weiter': 'arbeitsschritt:cycle-a'})
+    write_workstep(root, "cycle-a", routes={"weiter": "step:cycle-b"})
+    write_workstep(root, "cycle-b", routes={"weiter": "step:cycle-a"})
 
     issues = validate(root).issues
 
-    assert sorted(issue.code for issue in issues) == ['process.no_end', 'process.no_end', 'reference.unresolved']
-    assert {issue.path for issue in issues if issue.code == 'process.no_end'} == {
-        'produktion/cycle-a', 'produktion/cycle-b',
+    assert sorted(issue.code for issue in issues) == ["process.no_end", "process.no_end", "reference.unresolved"]
+    assert {issue.path for issue in issues if issue.code == "process.no_end"} == {
+        "cycle-a", "cycle-b",
     }
-    assert not any(issue.code == 'process.unreachable' for issue in issues)
+    assert not any(issue.code == "process.unreachable" for issue in issues)
 
 
-@pytest.mark.parametrize('routes', [None, {}, 'not a mapping', {'weiter': 42}, {'weiter': 'arbeitsschritt:fehlt'}])
+@pytest.mark.parametrize("routes", [None, {}, "not a mapping", {"weiter": 42}, {"weiter": "step:missing"}])
 def test_reaching_an_uncertain_route_does_not_prove_no_end(tmp_path, routes):
-    root = write_hauptprozess(tmp_path / 'video')
-    start = root / 'produktion/start/CONTEXT.md'
+    root = write_hauptprozess(tmp_path / "video")
+    start = root / "start/CONTEXT.md"
     metadata = read_context(start)
-    metadata['routen'] = {'weiter': 'arbeitsschritt:uncertain'}
+    metadata["routes"] = {"weiter": "step:uncertain"}
     replace_context(start, metadata)
-    uncertain = write_workstep(root / 'produktion', 'uncertain')
+    uncertain = write_workstep(root, "uncertain")
     metadata = read_context(uncertain)
     if routes is None:
-        metadata.pop('routen')
+        metadata.pop("routes")
     else:
-        metadata['routen'] = routes
+        metadata["routes"] = routes
     replace_context(uncertain, metadata)
 
     issues = validate(root).issues
 
     assert issues
-    assert not any(issue.code in {'process.no_end', 'process.unreachable'} for issue in issues)
+    assert not any(issue.code in {"process.no_end", "process.unreachable"} for issue in issues)
 
 
 @pytest.mark.parametrize("prefix", ["00-", "01-", "09-", "10-", "24-", "99-"])
 def test_display_prefix_keeps_step_ids_and_routes(tmp_path, prefix):
     root = write_hauptprozess(tmp_path / "video")
-    before = read_context(root / "produktion/start/CONTEXT.md")
-    (root / "produktion/start").rename(root / "produktion" / f"{prefix}start")
-    assert read_context(root / "produktion" / f"{prefix}start/CONTEXT.md") == before
+    before = read_context(root / "start/CONTEXT.md")
+    (root / "start").rename(root / f"{prefix}start")
+    assert read_context(root / f"{prefix}start/CONTEXT.md") == before
     assert validate(root).valid
-    # Inserting another prefixed step uses its stable ID, without renaming any route.
-    write_workstep(root / "produktion", f"{prefix}neu", step_id="arbeitsschritt:neu",
-                   routes={"weiter": "arbeitsschritt:pruefen"})
-    metadata = dict(before, routen={"weiter": "arbeitsschritt:neu"})
-    replace_context(root / "produktion" / f"{prefix}start/CONTEXT.md", metadata)
+    write_workstep(root, f"{prefix}new", step_id="step:new",
+                   routes={"weiter": "step:pruefen"})
+    metadata = dict(before, routes={"weiter": "step:new"})
+    replace_context(root / f"{prefix}start/CONTEXT.md", metadata)
     assert validate(root).valid
-    assert read_context(root / "produktion/pruefen/CONTEXT.md")["routen"]["abgelehnt"] == "arbeitsschritt:start"
+    assert read_context(root / "pruefen/CONTEXT.md")["routes"]["rejected"] == "step:start"
 
 
 @pytest.mark.parametrize("slug", ["2024-video", "3-video", "007-video"])
-@pytest.mark.parametrize("level", ["hauptprozess", "teilprozess", "arbeitsschritt"])
+@pytest.mark.parametrize("level", ["process", "step"])
 def test_numeric_first_segments_are_stable_slugs(tmp_path, slug, level):
     root = write_hauptprozess(tmp_path / "video")
-    target = {"hauptprozess": root, "teilprozess": root / "produktion",
-              "arbeitsschritt": root / "produktion/start"}[level]
+    target = {"process": root, "step": root / "start"}[level]
     old_id = read_context(target / "CONTEXT.md")["id"]
     target.rename(target.with_name(slug))
-    if level == "hauptprozess":
+    if level == "process":
         root = target.with_name(slug)
     for context in root.rglob("CONTEXT.md"):
         context.write_text(context.read_text().replace(old_id, f"{level}:{slug}"))
     assert validate(root).valid
 
 
-@pytest.mark.parametrize("level", ["hauptprozess", "teilprozess", "arbeitsschritt"])
+@pytest.mark.parametrize("level", ["process", "step"])
 def test_two_digit_segment_in_id_explains_display_prefix(tmp_path, level):
     root = write_hauptprozess(tmp_path / "video")
-    target = {"hauptprozess": root, "teilprozess": root / "produktion",
-              "arbeitsschritt": root / "produktion/start"}[level]
+    target = {"process": root, "step": root / "start"}[level]
     old_id = read_context(target / "CONTEXT.md")["id"]
     target.rename(target.with_name("24-x"))
-    if level == "hauptprozess":
+    if level == "process":
         root = target.with_name("24-x")
     for context in root.rglob("CONTEXT.md"):
         context.write_text(context.read_text().replace(old_id, f"{level}:24-x"))
@@ -684,22 +673,46 @@ def test_two_digit_segment_in_id_explains_display_prefix(tmp_path, level):
                for i in issues)
 
 
+@pytest.mark.parametrize("level", ["process", "step"])
+def test_two_digit_slug_after_display_prefix_is_rejected_with_structure_slug(tmp_path, level):
+    root = write_hauptprozess(tmp_path / "video")
+    target = {"process": root, "step": root / "start"}[level]
+    old_id = read_context(target / "CONTEXT.md")["id"]
+    target.rename(target.with_name("01-24-check"))
+    if level == "process":
+        root = target.with_name("01-24-check")
+    for context in root.rglob("CONTEXT.md"):
+        context.write_text(context.read_text().replace(old_id, f"{level}:24-check"))
+    issues = validate(root).issues
+    assert any(i.code == "structure.slug" for i in issues)
+
+    # Four-digit year after an optional NN- display prefix remains valid.
+    repaired = (root if level == "process" else root / "01-24-check")
+    new_folder = repaired.with_name("01-2024-check")
+    repaired.rename(new_folder)
+    if level == "process":
+        root = new_folder
+    for context in root.rglob("CONTEXT.md"):
+        context.write_text(context.read_text().replace(f"{level}:24-check", f"{level}:2024-check"))
+    assert validate(root).valid, validate(root).issues
+
+
 def test_equal_names_after_prefix_are_duplicate_ids(tmp_path):
     root = write_hauptprozess(tmp_path / "video")
-    shutil.copytree(root / "produktion/start", root / "produktion/02-start")
+    shutil.copytree(root / "start", root / "02-start")
     assert "structure.duplicate_id" in codes(root)
 
 
-def test_definition_level_prefixes_and_duplicate_part_ids(tmp_path):
+def test_definition_level_prefixes_and_duplicate_step_ids(tmp_path):
     root = write_hauptprozess(tmp_path / "01-video")
-    (root / "produktion").rename(root / "03-produktion")
+    (root / "start").rename(root / "03-start")
     assert validate(root).valid
-    shutil.copytree(root / "03-produktion", root / "04-produktion")
+    shutil.copytree(root / "03-start", root / "04-start")
     assert "structure.duplicate_id" in codes(root)
 
 
 def test_collection_rejects_equal_hauptprozess_ids_after_prefix(tmp_path):
     root = init_workspace(tmp_path / "workspace")
-    write_hauptprozess(root / "hauptprozesse/video")
-    write_hauptprozess(root / "hauptprozesse/02-video")
+    write_hauptprozess(root / "processes/video")
+    write_hauptprozess(root / "processes/02-video")
     assert "structure.duplicate_id" in codes(root)

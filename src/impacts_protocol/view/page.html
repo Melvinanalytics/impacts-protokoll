@@ -142,6 +142,11 @@ table.plan th:first-child{position:sticky;left:0;min-width:7rem;max-width:10rem}
 table.plan tbody th{border-top:1px solid var(--hair)}
 table.plan summary{cursor:pointer;font-weight:600}
 table.plan details+details{margin-top:8px}
+.matrix-sec{padding:10px 0 4px;border-bottom:0}
+.matrix-step{display:grid;gap:4px;padding:8px 10px;border:1px solid var(--hair);border-radius:8px;background:var(--soft)}
+.matrix-step+.matrix-step{margin-top:8px}
+.matrix-attempts{margin:2px 0 0;padding-left:18px;font-size:12.5px}
+.matrix-handoff{font-size:12px;margin:2px 0 0}
 tr.chosen td{background:var(--done-tint)}
 .tag{display:inline-flex;align-items:center;gap:4px;vertical-align:middle;font-size:12px;font-weight:600;border-radius:999px;padding:1px 8px;margin:2px 6px 2px 0;border:1px solid var(--hair);color:var(--muted)}
 .issues{color:var(--open)}
@@ -323,6 +328,21 @@ tr.why>td{background:var(--soft)}
 .box:has(.tablewrap) .expandable:not(.expanded) .collapse-body::after{background:linear-gradient(transparent,var(--bg))}
 .expandable.expanded>.collapse-body{max-height:none;overflow:visible}
 .collapse-toggle{margin-top:4px;font-size:12px;color:var(--muted);border-color:var(--line);border-radius:999px}
+:root[lang="de"] #protocol-guide [lang="en"],:root:not([lang="de"]) #protocol-guide [lang="de"]{display:none}
+.guide-root{margin-top:18px;border-top:1px solid var(--hair);padding-top:14px}
+.guide-root>.guide-summary{color:var(--muted);font-size:14px;font-weight:600;padding:4px 0}
+.guide-root[open]>.guide-summary{color:var(--ink)}
+.guide-note{margin:8px 0 12px;color:var(--muted);font-size:13.5px}
+.guide-stage{border-top:1px solid var(--hair);padding:10px 0}
+.guide-stage>summary{font-size:15px;font-weight:600;padding:2px 0}
+.guide-list{list-style:none;margin:10px 0 2px;padding:0;display:grid;gap:10px}
+.guide-item{padding-top:10px;border-top:1px solid var(--hair);display:grid;gap:4px;font-size:14px}
+.guide-item:first-child{border-top:0;padding-top:2px}
+.guide-q{margin:0;font-weight:600;color:var(--ink)}
+.guide-route{margin:0;color:var(--muted)}
+.guide-cites{margin:2px 0 0;display:flex;flex-wrap:wrap;gap:6px 12px}
+#protocol-guide code{font-size:13px}
+.guide-cite{font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--ink);overflow-wrap:anywhere}
 @media print{
  .expandable>.collapse-body{max-height:none!important;overflow:visible!important}
  .collapse-body::after,.collapse-toggle{display:none!important}
@@ -339,7 +359,7 @@ tr.why>td{background:var(--soft)}
  <div class="wrap"><svg id="map" role="group"></svg></div>
  <aside id="panel"></aside>
 </div>
-<div id="sheet-view" class="sheet" hidden><div class="page" id="sheet"></div></div>
+<div id="sheet-view" class="sheet" hidden><div class="page" id="sheet"></div>__GUIDE__</div>
 <script>
 "use strict";
 /* The page only draws. Reading, validation, Markdown and every projection happen in Python.
@@ -390,7 +410,6 @@ const WORDS = {
     "freigabe": "Freigabe",
     "kundenkontakt": "Kundenkontakt",
     "hauptprozess": "Hauptprozess",
-    "teilprozess": "Teilprozess",
     "arbeitsschritt": "Arbeitsschritt",
     "vorgang": "Vorgang",
     "workspace": "Workspace",
@@ -483,7 +502,7 @@ const WORDS = {
     "nicht_angegeben": "nicht angegeben",
     "ist_prozesse_aufnahmen_nicht_von_core": "Ist-Prozesse (Aufnahmen, nicht von Core geprüft)",
     "kontextkarten_quellmaterial": "Aufnahmen des heutigen Ablaufs aus den deklarierten Kontextkarten. Sie dienen als Quellmaterial.",
-    "keine_datei_mit_type_ist_prozess": "Keine Datei mit type: ist-prozess.",
+    "keine_datei_mit_type_ist_prozess": "Keine Datei mit type: as-is-process.",
     "nicht_gelesen": "Nicht gelesen: ",
     "leistungen": "Leistungen",
     "ist_prozesse": "Ist-Prozesse",
@@ -550,7 +569,6 @@ const WORDS = {
     "gewahlt_in_versuch": "gewählt in Versuch ",
     "definition_ohne_vorgang_aufgeklappt_zeigt_die": "Definition ohne Vorgang: Aufgeklappt zeigt die Karte jeden Schritt und jede Route, keinen Ausführungszustand.",
     "steht_bei": " steht bei ",
-    "versuch_2": "), Versuch ",
     "laut_verlauf_ist_dieser_versuch_begonnen": ". Laut Verlauf ist dieser Versuch begonnen und nicht abgeschlossen. ",
     "weiter_nur_uber_die_entscheidung_eines": " Weiter nur über die Entscheidung eines Menschen:",
     "ausgange_laut_definition": "Routen laut Definition:",
@@ -591,16 +609,15 @@ const WORDS = {
     "wer_entscheidet_steht_in_abschnitt": "Wer entscheidet, steht in Abschnitt ",
     "die_definition_nennt_dazu_keinen_eigenen": "Die Definition nennt dazu keinen eigenen Abschnitt.",
     "tragt_bei_zu": "Trägt bei zu",
-    "laufpfad_eintrag": "laufpfad-Eintrag ",
+    "laufpfad_eintrag": "Verlaufseintrag ",
     "der_schritt_sagt_uber_sich": "Der Schritt sagt über sich: „",
     "der_schritt_sagt_uber_sich_2": "Der Schritt sagt über sich:",
     "ob_jede_deklarierte_eingabe_vorliegt_pruft": "Ob jede deklarierte Eingabe vorliegt, prüft die Ansicht nicht.",
-    "ergebnis_dieses_teilprozesses": "Ergebnis dieses Teilprozesses: ",
     "wortlaut_der_definition": "Wortlaut der Definition: ",
     "kennzahl_2": "Kennzahl: ",
     "abnahme_2": "Abnahme:",
     "gebunden_an_fassung": "gebunden an Fassung ",
-    "laufpfad_eintrage": " laufpfad-Einträge",
+    "laufpfad_eintrage": " Verlaufseinträge",
     "ein_vorgang_lauft_nach_der_fassung": "Ein Vorgang läuft nach der Fassung, die er beim Start gebunden hat.",
     "in": " in ",
     "prufsummen": "Dateireferenzen",
@@ -608,7 +625,7 @@ const WORDS = {
     "versuch_4": "Versuch ",
     "route": ", Route ",
     "wartet_auf_2": ", wartet auf: ",
-    "routen_in": "routen in ",
+    "routen_in": "Routen in ",
     "ergibt_die_prufung": "Ergibt die Prüfung ",
     "endet_der_vorgang_mit": ", endet der Vorgang mit ",
     "geht_es_weiter_mit": ", geht es weiter mit ",
@@ -626,7 +643,7 @@ const WORDS = {
     "schlieen": "schließen",
     "rohdaten": "Rohdaten",
     "die_ansicht_rechnet_sie_nicht_nach": "Die Ansicht rechnet sie nicht nach.",
-    "verlauf_liste_laufpfad_im_dateikopf_des": "Verlauf = Liste laufpfad im Dateikopf des Vorgangs",
+    "verlauf_liste_laufpfad_im_dateikopf_des": "Verlauf = Liste attempts im Dateikopf des Vorgangs",
     "schleife_fuhrt_zum_selben_oder_einem": "Schleife: führt zum selben oder einem früher genannten Schritt zurück",
     "ende_2": "Ende",
     "legende": "Legende",
@@ -637,13 +654,11 @@ const WORDS = {
     "vorgangsblatt_mit_verlauf_offnen": "Vorgangsblatt mit Verlauf öffnen: ",
     "blatt_des_hauptprozesses_offnen": "Blatt des Hauptprozesses öffnen: ",
     "ablauf": "Ablauf: ",
-    "teilprozesse": "Teilprozesse",
-    "in_routenreihenfolge": "In Routenreihenfolge.",
+    "in_routenreihenfolge": "In Definitionsreihenfolge.",
     "versuch_6": "· Versuch ",
     "ergebnis_der_prufung": "Ergebnis",
-    "art": "Art",
     "weiter": "weiter",
-    "laufpfad_eintrag_2": " · laufpfad-Eintrag ",
+    "laufpfad_eintrag_2": " · Verlaufseintrag ",
     "verarbeitung": "Verarbeitung",
     "versuche": "Versuche",
     "jeder_eintrag_dieses_schritts_im_verlauf": "Jeder Eintrag dieses Schritts im Verlauf.",
@@ -666,7 +681,7 @@ const WORDS = {
     "due_list": "Fälligkeitsliste",
     "subject_funnel": "Stufen der Gegenstände",
     "step_queues": "Warteschlangen je Arbeitsschritt",
-    "plan_sub": "Plan nach Phase und Verantwortung. Schritte aufklappen, um Voraussetzungen und Prüfung zu lesen.",
+    "plan_sub": "Plan nach Phase und Ausführung. Schritte aufklappen, um Voraussetzungen und Prüfung zu lesen.",
     "requires_all": "Benötigt alle",
     "outcomes": "Entscheidungsausgänge",
     "exception": "Ausnahme",
@@ -718,10 +733,6 @@ const WORDS = {
     "system_view_badge_md": "Markdown-Ansicht",
     "legacy_banner": "Legacy-Lesung · nicht unter dieser Protokollversion geprüft",
     "legacy_sub": "Leseprojektion aus der Vorgangsdatei. Nichts auf dieser Seite gilt als durch diese Protokollversion geprüft.",
-    "legacy_subject": "Gegenstand und Stufe",
-    "legacy_revision": "Verzeichnete Fassung",
-    "legacy_laufpfad": "Verlauf (Legacy-Lesung)",
-    "legacy_sections": "Abschnitte der Vorgangsdatei",
     "output_draft": "Entwurf im offenen Versuch · noch nicht geprüft",
     "output_truncated": "Vorschau gekürzt (erste 12.000 Zeichen).",
     "output_binary": "Keine Textvorschau verfügbar.",
@@ -729,7 +740,31 @@ const WORDS = {
     "no_due_items": "Keine fälligen Wartepunkte",
     "no_stage_records": "Keine Stufen-Records gefunden",
     "export_svg": "SVG exportieren",
-    "bridge_chip": "Leistungsstücklisten-Brücke"
+    "bridge_chip": "Leistungsstücklisten-Brücke",
+    "ausfuehrung": "Ausführung",
+    "phase_label": "Phase",
+    "unassigned_role": "nicht angegeben",
+    "matrix_title": "Ausführung × Phase",
+    "matrix_sub": "Darstellung nach Phase (Spalten in stabiler Definitionsreihenfolge) und primärer Ausführung (Zeilen). Weder Phase noch Ausführung bestimmt Reihenfolge, Befugnis oder Übergabe.",
+    "matrix_corner": "Ausführung ↓ · Phase →",
+    "declared_handoff": "Deklarierte Ausgabe-zu-Eingabe-Abhängigkeit: ",
+    "declared_handoff_out": "Deklarierte Ausgabe-Übergabe an ",
+    "bound_input_ref": "Gebundene Eingabe aus ",
+    "external_ref_unverified": "Externe Ablagereferenz (Bytes nicht von Core geprüft): ",
+    "ab_und_fuhrt_zum_nachsten_ungeoffneten_versuch": " ab, und diese Route führt hierher. Nächster Versuch noch nicht geöffnet.",
+    "nachster_versuch_noch_nicht_geoffnet": "Nächster Versuch noch nicht geöffnet; die Route ",
+    "mark_process": "HP",
+    "mark_step": "AS",
+    "mark_case": "V",
+    "mark_as_is": "IST",
+    "route_neutral": "Übergang",
+    "minimize_unrecognized": "Vorschlagsverb nicht erkannt",
+    "unknown_due_suffix": " (Datum unbekannt)",
+    "incomplete_inventory_banner": "Bestandsaufnahme unvollständig: diesen Vorgang mit dem gebundenen Leser prüfen",
+    "incomplete_inventory_due_note": "Unvollständige Bestandsaufnahme (offene Wartepunkte in diesen Vorgängen nicht ausschließbar):",
+    "case_not_judged_heading": "Vorgang nicht beurteilt",
+    "case_not_judged_title": "Vorgang nicht beurteilt: ",
+    "unresolved_process_badge": "Fassung mehrdeutig"
   },
   "en": {
     "prozessansicht": "Process view",
@@ -739,8 +774,8 @@ const WORDS = {
     "als_nachstes_abgeleitet": "next (derived)",
     "wartend": "waiting",
     "erledigt": "done",
-    "lauf_ging_danach_zuruck": "Vorgang went back after it",
-    "danach_ging_der_lauf_zuruck": " The Vorgang then went back to an earlier step, so this result is not shown as done.",
+    "lauf_ging_danach_zuruck": "case went back after it",
+    "danach_ging_der_lauf_zuruck": " The case then went back to an earlier step, so this result is not shown as done.",
     "status_seit": "Status since: ",
     "status_seit_unbekannt": "Status since: unknown",
     "status_seit_label": "Status since",
@@ -774,10 +809,9 @@ const WORDS = {
     "fortsetzung_in": "Continue in",
     "freigabe": "Approval",
     "kundenkontakt": "Customer contact",
-    "hauptprozess": "Hauptprozess",
-    "teilprozess": "Teilprozess",
-    "arbeitsschritt": "Arbeitsschritt",
-    "vorgang": "Vorgang",
+    "hauptprozess": "Process",
+    "arbeitsschritt": "Step",
+    "vorgang": "Case",
     "workspace": "Workspace",
     "ist_prozess": "As-is process",
     "nur_ansicht_mageblich_sind_die_dateien": "Read-only view. The files are authoritative. Generate again after changes. This overview does not display connections between process results.",
@@ -822,7 +856,7 @@ const WORDS = {
     "keine": "none",
     "ende_ziel": "End",
     "record_stand": "Record state",
-    "hauptprozess_fassung": "Hauptprozess revision (Git tree)",
+    "hauptprozess_fassung": "Process revision (Git tree)",
     "uber": "via ",
     "aus": " from",
     "mensch_entscheidet_2": "Human decides: ",
@@ -836,23 +870,23 @@ const WORDS = {
     "nicht_angezeigt_2": "not shown",
     "verlauf": "History",
     "lauft_nach_fassung": "Uses version",
-    "keine_vorgange": "No Vorgänge.",
+    "keine_vorgange": "No cases.",
     "leistung_nicht_angezeigt": "Process result not shown.",
     "definition_ansehen": "View definition",
-    "arbeitsschritte": "Arbeitsschritte",
+    "arbeitsschritte": "Steps",
     "definition_im_arbeitsstand": " · Definition in working files",
     "nicht_committet": ", not committed",
     "gleich_der_committeten_fassung": ", matches committed version ",
     "weicht_von_der_committeten_fassung": ", differs from committed version ",
     "ab": "",
-    "nur_aus_vorgangen_bekannt_leistung_aus": "Known only from Vorgänge: process result from the bound version",
-    "leistung_und_ihre_vorgange": "Process result and its Vorgänge.",
-    "leistung_nur_aus_vorgangen_bekannt": "Process result known only from Vorgänge.",
+    "nur_aus_vorgangen_bekannt_leistung_aus": "Known only from cases: process result from the bound version",
+    "leistung_und_ihre_vorgange": "Process result and its cases.",
+    "leistung_nur_aus_vorgangen_bekannt": "Process result known only from cases.",
     "context_md_wortlaut_der_definition": "/CONTEXT.md · Definition as written",
     "gebundene_fassung": "bound version ",
     "ergebnis": "Result",
-    "vorgange": "Vorgänge",
-    "andere_fassung_der_vorgang_lauft_nach": "Different version: the Vorgang uses the version bound at its start; the committed version is ",
+    "vorgange": "Cases",
+    "andere_fassung_der_vorgang_lauft_nach": "Different version: the case uses the version bound at its start; the committed version is ",
     "ein_klick_auf_die_fassung_zeigt": ". Click the version to see that exact definition. This view does not show which files differ.",
     "kennzahl_und_abnahme": "Metric and acceptance",
     "kennzahl": "Metric",
@@ -866,14 +900,14 @@ const WORDS = {
     "tabelle_in_anderer_form_wortlich_gezeigt": "Table has a different layout, shown as written",
     "beleglabel_der_datei": "File evidence label",
     "nicht_angegeben": "not stated",
-    "ist_prozesse_aufnahmen_nicht_von_core": "Ist-Prozesse (captures, not checked by Core)",
+    "ist_prozesse_aufnahmen_nicht_von_core": "As-is processes (captures, not checked by Core)",
     "kontextkarten_quellmaterial": "Declared Context Maps supply these captures of the current process as source material.",
-    "keine_datei_mit_type_ist_prozess": "No file with type: ist-prozess.",
+    "keine_datei_mit_type_ist_prozess": "No file with type: as-is-process.",
     "nicht_gelesen": "Not read: ",
     "leistungen": "Process results",
-    "ist_prozesse": "Ist-Prozesse",
+    "ist_prozesse": "As-is processes",
     "nicht_angezeigt_3": "Not shown: ",
-    "nur_aus_vorgangen_bekannt": " known only from Vorgänge",
+    "nur_aus_vorgangen_bekannt": " known only from cases",
     "workspace_meldungen": "Workspace messages",
     "workspace_nicht_gepruft": "Workspace not judged under this protocol release",
     "workspace_nicht_gepruft_sub": "The workspace protocol pin does not match this validator release; plans, topology, and release rules were not evaluated.",
@@ -882,7 +916,7 @@ const WORDS = {
     "validator_hinweise_blockieren_nicht": "Validator notes on navigation in this definition; they do not block this view.",
     "meldungen_des_validators_die_keiner_angezeigten": "Validator messages that do not belong to any selection shown.",
     "nicht_zugeordnet": "Unassigned",
-    "vorgange_ohne_lesbare_gebundene_leistung": "Vorgänge without a readable bound process result.",
+    "vorgange_ohne_lesbare_gebundene_leistung": "Cases without a readable bound process result.",
     "workspace_2": "Workspace: ",
     "ergebnisarbeit": "Result work?",
     "koordination": "Coordination?",
@@ -926,16 +960,15 @@ const WORDS = {
     "diese_nummer_bezeichnet_mehrere_tatigkeiten_zuordnung": "This number refers to several activities; assignment unresolved.",
     "zeile_3": " · Line ",
     "zielzuordnung_offen": "Target assignment open",
-    "nennt_zielschritt_und_entfallvorschlag_zugleich_klarung": "Lists both a target Arbeitsschritt and a proposed removal; needs clarification.",
+    "nennt_zielschritt_und_entfallvorschlag_zugleich_klarung": "Lists both a target step and a proposed removal; needs clarification.",
     "aufnahme_nicht_von_core_gepruft": "Record, not checked by Core",
     "keine_analyse_tabelle_erfasst_diese_datei": "No analysis table recorded. This file has no Analysis section with the template's columns; the view makes no claim about necessity. The sections are shown as written below.",
     "alle_angaben_aus_dem_dateikopf": "All file header fields",
     "ist_prozess_2": "As-is process: ",
     "schleife": "Loop",
     "gewahlt_in_versuch": "chosen in attempt ",
-    "definition_ohne_vorgang_aufgeklappt_zeigt_die": "Definition without a Vorgang: the expanded map shows every step and route, with no execution state.",
+    "definition_ohne_vorgang_aufgeklappt_zeigt_die": "Definition without a case: the expanded map shows every step and route, with no execution state.",
     "steht_bei": " is at ",
-    "versuch_2": "), attempt ",
     "laut_verlauf_ist_dieser_versuch_begonnen": ". According to history, this attempt has started and is not complete. ",
     "weiter_nur_uber_die_entscheidung_eines": " Continue only through a human decision:",
     "ausgange_laut_definition": "Routes in the definition:",
@@ -958,7 +991,7 @@ const WORDS = {
     "fassung": "Version ",
     "leistung_laut_gebundener_fassung": "Process result in bound version ",
     "leistung_2": "Process result: ",
-    "schritt_der_definition_ohne_vorgang_kein": "Step in the definition; no execution state without a Vorgang.",
+    "schritt_der_definition_ohne_vorgang_kein": "Step in the definition; no execution state without a case.",
     "noch_kein_eintrag_die_route": "No entry yet; route ",
     "fuhrt_hierher": " leads here.",
     "laut_verlauf_ist_ein_versuch_begonnen": "According to history, an attempt has started and is not complete. The files do not say whether anyone is working on it right now.",
@@ -976,29 +1009,28 @@ const WORDS = {
     "wer_entscheidet_steht_in_abschnitt": "The decision holder is named in section ",
     "die_definition_nennt_dazu_keinen_eigenen": "The definition has no separate section for this.",
     "tragt_bei_zu": "Contributes to",
-    "laufpfad_eintrag": "laufpfad entry ",
+    "laufpfad_eintrag": "attempts entry ",
     "der_schritt_sagt_uber_sich": "The step says about itself: “",
     "der_schritt_sagt_uber_sich_2": "The step says about itself:",
     "ob_jede_deklarierte_eingabe_vorliegt_pruft": "The view does not check whether every declared input is present.",
-    "ergebnis_dieses_teilprozesses": "Result of this Teilprozess: ",
     "wortlaut_der_definition": "Definition as written: ",
     "kennzahl_2": "Metric: ",
     "abnahme_2": "Acceptance:",
     "gebunden_an_fassung": "bound to version ",
-    "laufpfad_eintrage": " laufpfad entries",
-    "ein_vorgang_lauft_nach_der_fassung": "A Vorgang uses the version bound at its start.",
+    "laufpfad_eintrage": " attempts entries",
+    "ein_vorgang_lauft_nach_der_fassung": "A case uses the version bound at its start.",
     "in": " in ",
     "prufsummen": "File references",
     "fingerabdruck_der_gebundenen_eingaben_beim_offnen": "File references with their SHA-256 digests. The view does not recalculate them.",
     "versuch_4": "Attempt ",
     "route": ", route ",
     "wartet_auf_2": ", waiting for: ",
-    "routen_in": "routen in ",
+    "routen_in": "routes in ",
     "ergibt_die_prufung": "If the check gives ",
-    "endet_der_vorgang_mit": ", the Vorgang ends with ",
+    "endet_der_vorgang_mit": ", the case ends with ",
     "geht_es_weiter_mit": ", continue with ",
     "gewahlt_in_versuch_2": "Chosen in attempt ",
-    "hier_endet_der_vorgang_die_definition": "The Vorgang ends here. The definition describes this end only by name. An end is a fact, not a success.",
+    "hier_endet_der_vorgang_die_definition": "The case ends here. The definition describes this end only by name. An end is a fact, not a success.",
     "welche_route_gilt_entscheidet_die_prufung": "The check determines which route applies: ",
     "freigabe_durch_einen_menschen": "Approval by a human.",
     "die_definition_erklart_die_routen_in": "The definition explains the routes in section ",
@@ -1011,30 +1043,28 @@ const WORDS = {
     "schlieen": "close",
     "rohdaten": "Raw data",
     "die_ansicht_rechnet_sie_nicht_nach": "The view does not recalculate them.",
-    "verlauf_liste_laufpfad_im_dateikopf_des": "History = laufpfad list in the Vorgang file header",
+    "verlauf_liste_laufpfad_im_dateikopf_des": "History = attempts list in the case file header",
     "schleife_fuhrt_zum_selben_oder_einem": "Loop: returns to the same step or one listed earlier",
     "ende_2": "End",
     "legende": "Legend",
     "alles_aufklappen": "expand all",
     "zuklappen": "collapse",
-    "vorgangsblatt_mit_verlauf": "Vorgang sheet with history",
-    "blatt_des_hauptprozesses": "Hauptprozess sheet",
-    "vorgangsblatt_mit_verlauf_offnen": "Open Vorgang sheet with history: ",
-    "blatt_des_hauptprozesses_offnen": "Open Hauptprozess sheet: ",
+    "vorgangsblatt_mit_verlauf": "Case sheet with history",
+    "blatt_des_hauptprozesses": "Process sheet",
+    "vorgangsblatt_mit_verlauf_offnen": "Open case sheet with history: ",
+    "blatt_des_hauptprozesses_offnen": "Open process sheet: ",
     "ablauf": "Process: ",
-    "teilprozesse": "Teilprozesse",
-    "in_routenreihenfolge": "In route order.",
+    "in_routenreihenfolge": "In definition order.",
     "versuch_6": "· Attempt ",
     "ergebnis_der_prufung": "Check result",
-    "art": "Kind",
     "weiter": "forward",
-    "laufpfad_eintrag_2": " · laufpfad entry ",
+    "laufpfad_eintrag_2": " · attempts entry ",
     "verarbeitung": "Processing",
     "versuche": "Attempts",
     "jeder_eintrag_dieses_schritts_im_verlauf": "Every history entry for this step.",
     "laut_routen_moglich_3": "Possible under routes",
     "jeder_eintrag_in_reihenfolge_der_datei": "Every entry in file order.",
-    "vorgang_2": "Vorgang: ",
+    "vorgang_2": "Case: ",
     "karte_2": ": Map",
     "karte_3": "Map: ",
     "verknupfung": "Link",
@@ -1050,16 +1080,16 @@ const WORDS = {
     "schicht": "Layer",
     "due_list": "Due list",
     "subject_funnel": "Subject stages",
-    "step_queues": "Queues per Arbeitsschritt",
+    "step_queues": "Queues per step",
     "plan_sub": "Design by phase and owner. Expand a step to see its prerequisites and check.",
     "requires_all": "Requires all",
     "outcomes": "Decision exits",
     "exception": "Exception",
     "plans": "Plans",
     "funnel_scope": "Stage records under records/ and linked records; each address counted once. No universal stage order.",
-    "due_scope": "Next check times of waiting Vorgänge; record deadlines without a declared reading convention remain open. A drafted, unsent request stays aktiv and appears only in its Arbeitsschritt queue; an empty list does not mean nothing is waiting.",
+    "due_scope": "Next check times of waiting cases; record deadlines without a declared reading convention remain open. A drafted, unsent request stays active and appears only in its step queue; an empty list does not mean nothing is waiting.",
     "definition_chip": "Definition, no execution state",
-    "vorgang_chip": "Vorgang, bound definition",
+    "vorgang_chip": "Case, bound definition",
     "ist_chip": "As-is capture",
     "aus_der_datei": "unmarked: stated in the file",
     "abgeleitet": "derived",
@@ -1102,11 +1132,7 @@ const WORDS = {
     "system_view_badge_html": "Domain HTML",
     "system_view_badge_md": "Markdown view",
     "legacy_banner": "Legacy reading · not judged under this protocol release",
-    "legacy_sub": "Read projection from the Vorgang file. Nothing shown on this page counts as checked by this release.",
-    "legacy_subject": "Subject and stage",
-    "legacy_revision": "Recorded revision",
-    "legacy_laufpfad": "History (legacy reading)",
-    "legacy_sections": "Vorgang file sections",
+    "legacy_sub": "Read projection from the case file. Nothing shown on this page counts as checked by this release.",
     "output_draft": "Draft in open attempt · not yet checked",
     "output_truncated": "Preview truncated (first 12,000 characters).",
     "output_binary": "No text preview available.",
@@ -1114,7 +1140,31 @@ const WORDS = {
     "no_due_items": "No waiting due items",
     "no_stage_records": "No stage records found",
     "export_svg": "Export SVG",
-    "bridge_chip": "Leistungsstückliste bridge"
+    "bridge_chip": "Service blueprint bridge",
+    "ausfuehrung": "Executing role",
+    "phase_label": "Phase",
+    "unassigned_role": "unassigned",
+    "matrix_title": "Executing role × Phase",
+    "matrix_sub": "Display grouping by phase (columns in stable definition order) and primary executing role (rows). Neither phase nor executing role determines sequence, authority or handoff.",
+    "matrix_corner": "Executing role ↓ · Phase →",
+    "declared_handoff": "Declared output-to-input dependency: ",
+    "declared_handoff_out": "Declared output handoff to ",
+    "bound_input_ref": "Bound input from ",
+    "external_ref_unverified": "External store reference (bytes not checked by Core): ",
+    "ab_und_fuhrt_zum_nachsten_ungeoffneten_versuch": ", and that route leads here. Next attempt not opened yet.",
+    "nachster_versuch_noch_nicht_geoffnet": "Next attempt not opened yet; route ",
+    "mark_process": "P",
+    "mark_step": "S",
+    "mark_case": "C",
+    "mark_as_is": "AS-IS",
+    "route_neutral": "transition",
+    "minimize_unrecognized": "Proposal verb not recognized",
+    "unknown_due_suffix": " (date unknown)",
+    "incomplete_inventory_banner": "Inventory incomplete: inspect this case with its pinned reader",
+    "incomplete_inventory_due_note": "Incomplete inventory (open waits cannot be ruled out in these cases):",
+    "case_not_judged_heading": "Case not judged",
+    "case_not_judged_title": "Case not judged: ",
+    "unresolved_process_badge": "Ambiguous process ID"
   }
 };
 const W = Object.hasOwn(WORDS, MODEL.language) ? WORDS[MODEL.language] : null;
@@ -1193,7 +1243,16 @@ const ICON = {
 const icon = (name, size = 16, extra) => s("svg", {class: "ic", viewBox: "0 0 20 20", width: size, height: size, fill: "none",
   stroke: "currentColor", color: name === "user" ? "var(--gate)" : null, "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", ...extra},
   ICON[name].map(([tag, attrs]) => s(tag, attrs)));
-const DIR_ICON = {forward: "arrow", back: "back", end: "stop"};
+const DIR_ICON = {forward: "arrow", neutral: "arrow", back: "back", end: "stop"};
+const isStepKind = k => k === "step";
+const isProcessKind = k => k === "process";
+const isCaseKind = k => k === "case";
+const stStage = st => st.stage;
+const stAchieved = st => st.achieves_result;
+const stDue = st => st.due;
+const stTrigger = st => st.trigger;
+const stNumber = st => st.number;
+const dueText = (due, unknown) => due ? String(due) + (unknown ? W.unknown_due_suffix : "") : null;
 
 /* ---------- one vocabulary each ---------- */
 /* Bold green only for the current position; waiting never gets it; a reached end is a fact, not success. */
@@ -1223,11 +1282,16 @@ const afterLabel = spans => {
   });
 };
 const execChip = kind => h("span", {class: "xk", title: EXEC[kind][1] + W.laut_verarbeitung}, icon(EXEC[kind][0], 12), EXEC[kind][1]);
-/* Status start and next check of an open entry, verbatim from the laufpfad; the page has no clock, so it never judges lateness. */
-const timeLines = st => st.kind === "current" || st.kind === "waiting"
-  ? [st.status_seit ? W.status_seit + st.status_seit : W.status_seit_unbekannt,
-     st.kind === "waiting" ? (st.faellig ? W.nachste_prufung + st.faellig : W.nachste_prufung_nicht_angegeben) : null].filter(Boolean)
-  : [];
+/* Status start and next check of an open entry, verbatim from the history; the page has no clock, so it never judges lateness. */
+const timeLines = st => {
+  if (st.kind !== "current" && st.kind !== "waiting") return [];
+  const since = st.status_since;
+  const due = dueText(stDue(st), st.unknown_due);
+  return [
+    since ? W.status_seit + since : W.status_seit_unbekannt,
+    st.kind === "waiting" ? (due ? W.nachste_prufung + due : W.nachste_prufung_nicht_angegeben) : null,
+  ].filter(Boolean);
+};
 const PHASE_COLOR = {done: "c-done", current: "c-now", waiting: "c-wait"};
 const LABEL = {
   verified: [W.gepruft, "check", W.durch_eine_prufbare_kontrolle_oder_bestatigte],
@@ -1235,22 +1299,39 @@ const LABEL = {
   hypothesis: [W.hypothese, null, W.deutung_oder_vorschlag_noch_nicht_bestatigt],
   open: [W.offen, "q", W.unbeantwortete_frage_oder_fehlende_eingabe],
 };
-const KEY_LABEL = {gelesen: W.prufsumme_der_eingaben, geschrieben: W.prufsumme_der_ausgaben, gewaehlte_route: W.gewahlte_route,
-  arbeitsschritt_ref: W.arbeitsschritt, nummer: W.versuch, wiedereinstieg: W.fortsetzung, ausloeser: W.weiter_wenn,
-  continuation_ref: W.fortsetzung_in, status_seit: W.status_seit_label, faellig: W.faellig_label, gate: W.freigabe, customer_touchpoint: W.kundenkontakt};
-const KIND = {hauptprozess: ["HP", W.hauptprozess], teilprozess: ["TP", W.teilprozess], arbeitsschritt: ["AS", W.arbeitsschritt], vorgang: ["V", W.vorgang]};
-const MARK_WORD = {WS: W.workspace, HP: W.hauptprozess, TP: W.teilprozess, AS: W.arbeitsschritt, V: W.vorgang, IST: W.ist_prozess};
+const KEY_LABEL = {
+  read: W.prufsumme_der_eingaben, written: W.prufsumme_der_ausgaben, selected_route: W.gewahlte_route,
+  step_ref: W.arbeitsschritt, number: W.versuch, resume: W.fortsetzung, trigger: W.weiter_wenn,
+  continuation_ref: W.fortsetzung_in, status_since: W.status_seit_label, due: W.faellig_label,
+  gate: W.freigabe, customer_touchpoint: W.kundenkontakt,
+};
+const KIND = {
+  process: [W.mark_process, W.hauptprozess],
+  step: [W.mark_step, W.arbeitsschritt],
+  case: [W.mark_case, W.vorgang],
+};
+const MAP_CHIP = {hp: W.mark_process, as: W.mark_step};
+const MARK_WORD = {
+  WS: W.workspace, SYS: W.system_views,
+  [W.mark_process]: W.hauptprozess, HP: W.hauptprozess, P: W.hauptprozess,
+  [W.mark_step]: W.arbeitsschritt, AS: W.arbeitsschritt, S: W.arbeitsschritt,
+  [W.mark_case]: W.vorgang, V: W.vorgang, C: W.vorgang,
+  [W.mark_as_is]: W.ist_prozess, IST: W.ist_prozess, "AS-IS": W.ist_prozess,
+};
 const FOOT = W.nur_ansicht_mageblich_sind_die_dateien;
 
 /* ---------- shared parts ---------- */
 const badge = key => { const [word, name, cls] = PHASE[key]; return h("span", {class: "badge b-" + cls}, name && icon(name, 14), word); };
-// The Hauptprozess's stage of the current step or reached end; absent when it assigns no stages.
-const stagePill = st => st.stufe == null ? null : h("span", {class: "badge" + (st.stufe === "open" ? " b-open" : ""), text: W.stufe + (st.stufe === "open" ? W.offen : st.stufe)});
-// At a reached end: whether it achieves the Leistung, as the Hauptprozess lists it in leistung.erreicht.
-const leistungPill = st => st.kind === "superseded" && st.erreicht == null
-  ? h("span", {class: "badge b-past"}, icon("dash", 14), W.leistung_abgeloest)
-  : st.erreicht == null ? null : st.erreicht === "open" ? h("span", {class: "badge b-open"}, icon("q", 14), W.leistung_offen)
-  : h("span", {class: "badge"}, icon(st.erreicht ? "check" : "dash", 14), st.erreicht ? W.leistung_erreicht : W.leistung_nicht_erreicht);
+// The process's stage of the current step or reached end; absent when it assigns no stages.
+const stagePill = st => { const stage = stStage(st); return stage == null ? null : h("span", {class: "badge" + (stage === "open" ? " b-open" : ""), text: W.stufe + (stage === "open" ? W.offen : stage)}); };
+// At a reached end: whether it achieves the process result, as listed in result.achieved.
+const leistungPill = st => {
+  const ach = stAchieved(st);
+  return st.kind === "superseded" && ach == null
+    ? h("span", {class: "badge b-past"}, icon("dash", 14), W.leistung_abgeloest)
+    : ach == null ? null : ach === "open" ? h("span", {class: "badge b-open"}, icon("q", 14), W.leistung_offen)
+    : h("span", {class: "badge"}, icon(ach ? "check" : "dash", 14), ach ? W.leistung_erreicht : W.leistung_nicht_erreicht);
+};
 const phaseIcon = (key, size = 16) => PHASE[key] && PHASE[key][1] ? icon(PHASE[key][1], size, {class: "ic " + (own(PHASE_COLOR, key) || "")}) : null;
 function showSource(title, content) {
   const dialog = h("dialog", {class: "source-dialog", "aria-labelledby": "source-title"},
@@ -1447,46 +1528,37 @@ const crumb = (mark, label, act) => {
 const notJudgedText = item => MODEL.language === "de"
   ? `Nicht beurteilt unter ${item.validator_protocol}: ${item.path} (verzeichnet ${item.protocol ?? "keine Version"})`
   : item.message;
+const incompleteBanner = inc => !inc ? null : h("div", {class: "box"},
+  h("p", {class: "warnline"}, icon("warn", 16), " ", h("strong", {text: W.incomplete_inventory_banner})),
+  h("div", {class: "pills"},
+    inc.path ? h("code", {text: inc.path}) : null,
+    inc.protocol ? h("span", {class: "tag", text: W.protokoll_pin + inc.protocol}) : null,
+    inc.superseded ? badge("superseded") : null),
+  inc.reason ? h("p", {class: "muted", text: String(inc.reason)}) : null);
 function notJudgedPage() {
   show("sheet-view");
-  const leg = MODEL.legacy;
-  const heading = (leg && (leg.title || short(leg.id || ""))) || (MODEL.language === "de" ? "Vorgang nicht beurteilt" : "Vorgang not judged");
+  const inc = MODEL.incomplete_inventory;
+  const selId = MODEL.selection && MODEL.selection.case;
+  const heading = (inc && short(inc.id || inc.path || ""))
+    || (selId && short(selId))
+    || W.case_not_judged_heading;
+  const isSuperseded = Boolean(inc && inc.superseded);
   const parts = [
     crumbs([]),
-    h("header", {class: "head"}, markHead("V", W.vorgang),
+    h("header", {class: "head"}, markHead(W.mark_case, W.vorgang),
       h("div", {class: "headmain"},
         h("h1", {text: heading}),
         h("div", {class: "pills"},
           h("span", {class: "badge b-open"}, icon("q", 14), W.legacy_banner),
-          leg && leg.subject ? h("span", {class: "tag", text: leg.subject.record + " · " + leg.subject.stage}) : null),
+          isSuperseded ? badge("superseded") : null),
         h("p", {class: "warnline", text: notJudgedText(MODEL.not_judged)}),
         h("p", {class: "muted", text: W.legacy_sub}))),
   ];
-  if (leg) {
-    const metaItems = [];
-    if (leg.subject) metaItems.push(kv(W.legacy_subject, leg.subject.record + " · " + leg.subject.stage));
-    if (leg.hauptprozess_revision) metaItems.push(kv(W.legacy_revision, h("code", {text: String(leg.hauptprozess_revision)})));
-    if (metaItems.length) parts.push(card(null, W.stand, null, leg.path, metaItems, true));
-    if (leg.laufpfad && leg.laufpfad.length) {
-      const legacyRows = leg.laufpfad.map((e, idx) => h("tr", null,
-        h("td", {text: String(idx + 1)}),
-        h("td", {text: e.arbeitsschritt_ref ? short(String(e.arbeitsschritt_ref)) : "—"}),
-        h("td", {text: e.nummer != null ? String(e.nummer) : "—"}),
-        h("td", {text: e.status != null ? String(e.status) : "—"}),
-        h("td", {text: e.gewaehlte_route != null ? String(e.gewaehlte_route) : (e.wiedereinstieg && e.wiedereinstieg.ausloeser ? e.wiedereinstieg.ausloeser : "—")})));
-      parts.push(card(null, W.legacy_laufpfad, W.jeder_eintrag_in_reihenfolge_der_datei, leg.path + " · laufpfad",
-        h("div", {class: "tablewrap"}, h("table", {class: "t rt"},
-          h("thead", null, h("tr", null, ["#", W.arbeitsschritt, W.versuch, W.stand, W.ergebnis_der_prufung].map(t => h("th", {text: t})))),
-          h("tbody", null, legacyRows))), true));
-    }
-    if (leg.sections && leg.sections.length) {
-      parts.push(card(null, W.legacy_sections, null, leg.path,
-        leg.sections.map(part => h("div", null, part.heading ? h("h4", {text: part.heading}) : null, part.blocks.map(b => block(b)))), true));
-    }
-  }
+  if (inc) parts.push(incompleteBanner(inc));
+  if (MODEL.issues && MODEL.issues.length) parts.push(issuesBlock(MODEL.issues));
   parts.push(footer());
   put(...parts);
-  document.title = (MODEL.language === "de" ? "Vorgang nicht beurteilt: " : "Vorgang not judged: ") + heading;
+  document.title = W.case_not_judged_title + heading;
 }
 function systemViewPage() {
   show("sheet-view"); sheetMode(false);
@@ -1506,10 +1578,13 @@ function systemViewPage() {
 }
 function refusedPage() {
   show("sheet-view");
-  const what = {hauptprozess: W.leistung, vorgang: W.vorgang, "ist-prozess": W.ist_prozess}[MODEL.kind] || W.auswahl;
-  const lead = MODEL.kind === "ist-prozess" ? W.der_leser_meldet_fehler : W.der_validator_oder_der_leser_meldet;
+  const isAsIs = MODEL.kind === "as-is-process";
+  const what = {process: W.leistung, case: W.vorgang,
+    "as-is-process": W.ist_prozess}[MODEL.kind] || W.auswahl;
+  const lead = isAsIs ? W.der_leser_meldet_fehler : W.der_validator_oder_der_leser_meldet;
   put(crumbs([]), h("h1", {text: what + W.nicht_angezeigt}),
     h("p", {text: lead + W.die_ansicht_zeigt_nur_eine_gultige}),
+    MODEL.incomplete_inventory ? incompleteBanner(MODEL.incomplete_inventory) : null,
     issuesBlock(MODEL.issues),
     MODEL.notes && MODEL.notes.length ? [h("p", {class: "muted", text: W.validator_hinweise_blockieren_nicht}), issuesBlock(MODEL.notes)] : null,
     footer());
@@ -1535,10 +1610,16 @@ const skippedReason = entry => entry.reason === "wrong-type" ? "type: " + entry.
   : {link: W.verknupfung, dir: W.ordner, special: W.keine_regulare_datei,
      "not-markdown": W.keine_md_datei, "missing-type": W.type_fehlt}[entry.reason];
 
-/* ---------- overview: each Leistung with its Vorgänge, then the Ist-Prozess files ---------- */
+/* ---------- overview: each process result with its cases, then the as-is process files ---------- */
 function overviewPage() {
   show("sheet-view");
   const p = MODEL.population;
+  const pProc = p.processes;
+  const pProcRef = p.processes_refused;
+  const pCases = p.cases;
+  const pCasesRef = p.cases_refused;
+  const pAsIs = p.as_is;
+  const processes = MODEL.processes || [];
   const count = (n, one, many) => n + " " + (n === 1 ? one : many);
   const fassung = r => r.matches_head === null ? W.kein_vergleich_moglich : r.matches_head ? W.aktuelle_definition : W.andere_fassung;
   const standCell = r => {
@@ -1548,9 +1629,11 @@ function overviewPage() {
     const parts = [h("div", {class: "line"}, badge(st.kind), stagePill(st), st.step ? deep(r.page, st.step, st.step_title) : null)];
     if ((st.kind === "current" || st.kind === "waiting") && st.gate === "human")
       parts.push(line(icon("user", 14), W.mensch_entscheidet_2 + st.routes.map(x => x[0]).join(" · ")));
-    if (st.kind === "waiting")
-      parts.push(st.ausloeser ? line(icon("hourglass", 14), W.wartet_auf + st.ausloeser) : line(icon("hourglass", 14), W.ausloser_im_verlauf_nicht_angegeben),
+    if (st.kind === "waiting") {
+      const trig = stTrigger(st);
+      parts.push(trig ? line(icon("hourglass", 14), W.wartet_auf + trig) : line(icon("hourglass", 14), W.ausloser_im_verlauf_nicht_angegeben),
         st.continuation_ref ? h("small", {text: W.fortsetzung_2 + st.continuation_ref}) : null);
+    }
     parts.push(...timeLines(st).map(text => line(h("small", {text}))));
     return parts;
   };
@@ -1559,13 +1642,24 @@ function overviewPage() {
     return [h("span", {class: "trail", role: "img", "aria-label": count(r.statuses.length, W.eintrag, W.eintrage) + ": " + words.join(", ")},
       r.attempt_phases.map(x => icon(PHASE[x][1], 12, {class: "ic " + PHASE_COLOR[x]}))), h("small", {text: count(r.statuses.length, W.eintrag, W.eintrage)})];
   };
+  const incRowNote = r => r.incomplete_inventory
+    ? h("div", {class: "warnline"}, W.incomplete_inventory_banner,
+        r.incomplete_inventory.superseded ? [" · ", badge("superseded")] : null)
+    : null;
   const vorgangRow = (r, a) => {
     if (r.not_judged) return h("tr", null,
       h("td", {"data-label": W.vorgang}, link(r.page, short(r.id))),
-      h("td", {colspan: "3", "data-label": W.fortschritt, text: notJudgedText(r.not_judged)}));
+      h("td", {colspan: "3", "data-label": W.fortschritt},
+        h("div", {text: notJudgedText(r.not_judged)}),
+        incRowNote(r),
+        r.issues && r.issues.length ? issuesBlock(r.issues) : null));
     if (r.issues.length) return h("tr", null, h("td", {"data-label": W.vorgang}, link(r.page, short(r.id))),
-      h("td", {colspan: "3", "data-label": W.fortschritt}, h("span", {class: "badge b-open"}, icon("q", 14), W.nicht_angezeigt_2), issuesBlock(r.issues)));
-    return h("tr", null, h("td", {"data-label": W.vorgang}, link(r.page, r.title || short(r.id))),
+      h("td", {colspan: "3", "data-label": W.fortschritt},
+        incRowNote(r),
+        h("span", {class: "badge b-open"}, icon("q", 14), W.nicht_angezeigt_2),
+        issuesBlock(r.issues)));
+    return h("tr", null, h("td", {"data-label": W.vorgang}, link(r.page, r.title || short(r.id)),
+        r.unresolved ? [" ", h("span", {class: "badge b-open", text: W.unresolved_process_badge})] : null),
       h("td", {"data-label": W.fortschritt}, standCell(r)), h("td", {"data-label": W.verlauf}, trail(r)),
       h("td", {"data-label": W.lauft_nach_fassung}, deep(r.page, a ? a.id : null, h("code", {text: rev8(r.revision), title: r.revision})), " " + fassung(r)));
   };
@@ -1575,25 +1669,30 @@ function overviewPage() {
   let no = 0;
   const hauptprozess = a => {
     no++;
-    if (a.issues.length) return card(pad(no), a.folder, W.leistung_nicht_angezeigt, "hauptprozesse/" + a.folder, [issuesBlock(a.issues), vorgaengeTable(a.vorgaenge, null)], true);
-    const l = a.leistung || {};
-    const other = a.vorgaenge.some(r => !r.issues.length && r.matches_head === false);
+    const col = a.collection || "processes";
+    const cases = a.cases || [];
+    if (a.issues.length) return card(pad(no), a.folder, W.leistung_nicht_angezeigt, col + "/" + a.folder, [issuesBlock(a.issues), vorgaengeTable(cases, null)], true);
+    const l = a.result || {};
+    const summary = l.summary;
+    const metric = l.metric;
+    const acceptance = l.acceptance;
+    const other = cases.some(r => !r.issues.length && r.matches_head === false);
     const definition = a.current
       ? h("div", {class: "line"}, link(a.page, W.definition_ansehen), count(a.steps, W.arbeitsschritt, W.arbeitsschritte) + W.definition_im_arbeitsstand
         + (a.head === null ? W.nicht_committet : a.same_as_head === true ? W.gleich_der_committeten_fassung + a.head.slice(0, 8)
           : a.same_as_head === false ? W.weicht_von_der_committeten_fassung + a.head.slice(0, 8) + W.ab : ""))
       : h("p", {text: W.nur_aus_vorgangen_bekannt_leistung_aus});
     return card(pad(no), a.title || short(a.id), a.current ? W.leistung_und_ihre_vorgange : W.leistung_nur_aus_vorgangen_bekannt,
-      a.current ? "hauptprozesse/" + a.folder + W.context_md_wortlaut_der_definition : W.gebundene_fassung + rev8(a.revision),
-      [kv(W.ergebnis, l.ergebnis == null ? missing() : String(l.ergebnis)), h("h4", {text: W.vorgange}), vorgaengeTable(a.vorgaenge, a),
+      a.current ? col + "/" + a.folder + W.context_md_wortlaut_der_definition : W.gebundene_fassung + rev8(a.revision),
+      [kv(W.ergebnis, summary == null ? missing() : String(summary)), h("h4", {text: W.vorgange}), vorgaengeTable(cases, a),
        other && a.head ? h("p", {class: "note", text: W.andere_fassung_der_vorgang_lauft_nach
          + a.head.slice(0, 8) + W.ein_klick_auf_die_fassung_zeigt}) : null,
        definition,
        h("details", null, h("summary", {text: W.kennzahl_und_abnahme}),
-         kv(W.kennzahl, l.kennzahl == null ? missing() : String(l.kennzahl)),
-         kv(W.abnahme, Array.isArray(l.abnahme) ? h("ul", null, l.abnahme.map(x => h("li", {text: String(x)}))) : value(l.abnahme)))], true);
+         kv(W.kennzahl, metric == null ? missing() : String(metric)),
+         kv(W.abnahme, Array.isArray(acceptance) ? h("ul", null, acceptance.map(x => h("li", {text: String(x)}))) : value(acceptance)))], true);
   };
-  const ist = MODEL.ist;
+  const ist = MODEL.as_is;
   const istCard = () => {
     no++;
     const rows = ist.pages.map(x => {
@@ -1613,8 +1712,10 @@ function overviewPage() {
        ist.skipped.map(x => h("p", {class: "note", text: W.nicht_gelesen + x.file + " (" + skippedReason(x) + ")"}))], true);
   };
   // The packaged schemas as rows: what each file kind must and may hold, and what it points to.
-  const KIND_WORD = {hauptprozess: W.hauptprozess, leistung: W.leistung, teilprozess: W.teilprozess, arbeitsschritt: W.arbeitsschritt,
-    vorgang: W.vorgang, versuch: W.versuch, end: W.ende_ziel, stand: W.record_stand, "git-tree": W.hauptprozess_fassung};
+  const KIND_WORD = {
+    process: W.hauptprozess, result: W.leistung, step: W.arbeitsschritt, case: W.vorgang, attempt: W.versuch, stage: W.record_stand,
+    end: W.ende_ziel, stand: W.record_stand, "git-tree": W.hauptprozess_fassung,
+  };
   const fieldList = names => names.length ? names.flatMap((f, i) => i ? [", ", h("code", {text: f})] : [h("code", {text: f})]) : h("small", {text: W.keine});
   const refersList = refers => {
     const by = new Map();
@@ -1663,15 +1764,33 @@ function overviewPage() {
     return card(pad(++no), plan.title, W.plan_sub, plan.path + "/CONTEXT.md",
       h("div", {class: "tablewrap", tabindex: "0", role: "region", "aria-label": plan.title},
         h("table", {class: "t plan rt", "aria-label": plan.title},
-          h("thead", null, h("tr", null, [W.verantwortlich, ...phases].map(text => h("th", {scope: "col", text})))),
+          h("thead", null, h("tr", null, [W.ausfuehrung, ...phases].map(text => h("th", {scope: "col", text})))),
           h("tbody", null, [...owners].map(([owner, row]) => h("tr", null,
             h("th", {scope: "row", text: owner}), phases.map(phase => h("td", {"data-label": phase}, row.get(phase)))))))), true);
   };
-  const onlyPlans = plans.length && !MODEL.hauptprozesse.length && !MODEL.unassigned.length && !p.ist && !MODEL.funnel.length;
-  const dueBlock = () => MODEL.due_list.length
-    ? card(null, W.due_list, W.due_scope, null,
-        h("ul", {class: "plain"}, MODEL.due_list.map(r => h("li", {class: r.missing_due ? "warnline" : "line"},
-          link(r.page, short(r.id)), " · ", r.faellig || W.nicht_angegeben, " · ", r.ausloeser || W.offen))), true)
+  const onlyPlans = plans.length && !processes.length && !MODEL.unassigned.length && !pAsIs && !MODEL.funnel.length;
+  const incompleteInv = MODEL.incomplete_inventory || [];
+  const hasAnyDue = MODEL.due_list.length > 0 || incompleteInv.length > 0;
+  const incompleteInvItems = () => incompleteInv.length ? [
+    h("p", {class: "warnline", text: W.incomplete_inventory_due_note}),
+    h("ul", {class: "plain"}, incompleteInv.map(r => h("li", {class: "warnline"},
+      link(r.page, short(r.id || r.path || r.page)), " ",
+      h("span", {class: "badge b-open", text: W.incomplete_inventory_banner}),
+      r.protocol ? " · " + W.protokoll_pin + r.protocol : "",
+      r.superseded ? [" · ", badge("superseded")] : null,
+      r.path ? [" · ", h("code", {text: r.path})] : null,
+      r.reason ? [" · ", h("span", {class: "muted", text: String(r.reason)})] : null))),
+  ] : null;
+  const dueBlock = () => hasAnyDue
+    ? card(null, W.due_list, W.due_scope, null, [
+        MODEL.due_list.length ? h("ul", {class: "plain"}, MODEL.due_list.map(r => {
+          const dueVal = dueText(r.due, r.unknown_due);
+          const trigVal = r.trigger;
+          return h("li", {class: r.missing_due || r.unknown_due ? "warnline" : "line"},
+            link(r.page, short(r.id)), " · ", dueVal || W.nicht_angegeben, " · ", trigVal || W.offen);
+        })) : (incompleteInv.length ? null : h("p", {class: "muted", text: "0 · " + W.no_due_items})),
+        incompleteInvItems(),
+      ], true)
     : h("details", {class: "rawdata"},
         h("summary", {text: W.due_list + " (0 · " + W.no_due_items + ")"}),
         h("p", {class: "muted", text: W.due_scope}));
@@ -1684,11 +1803,13 @@ function overviewPage() {
         h("summary", {text: W.subject_funnel + " (0 · " + W.no_stage_records + ")"}),
         h("p", {class: "muted", text: W.funnel_scope}));
   const stepQueuesBlock = () => {
-    const active = MODEL.step_queues.filter(q => q.vorgaenge.length > 0);
-    const empty = MODEL.step_queues.filter(q => q.vorgaenge.length === 0);
+    const qCases = q => q.cases || [];
+    const qProc = q => q.process;
+    const active = MODEL.step_queues.filter(q => qCases(q).length > 0);
+    const empty = MODEL.step_queues.filter(q => qCases(q).length === 0);
     const renderQueue = q => h("div", null,
-      h("h4", {text: short(q.hauptprozess) + " · " + q.title + " · " + rev8(q.revision)}),
-      h("ul", {class: "plain"}, q.vorgaenge.map(r => h("li", null, deep(r.page, q.step, short(r.id)), " · ", r.status))));
+      h("h4", {text: short(qProc(q)) + " · " + q.title + " · " + rev8(q.revision)}),
+      h("ul", {class: "plain"}, qCases(q).map(r => h("li", null, deep(r.page, q.step, short(r.id)), " · ", r.status))));
     if (!active.length) {
       return h("details", {class: "rawdata"},
         h("summary", {text: W.step_queues + " (0 / " + MODEL.step_queues.length + ")"}),
@@ -1701,13 +1822,15 @@ function overviewPage() {
         empty.map(renderQueue)) : null,
     ], true);
   };
-  const refused = p.hauptprozesse_refused + p.vorgaenge_refused;
+  const refused = pProcRef + pCasesRef;
   const unjudged = MODEL.workspace_judged === false;
+  const guideEl = document.getElementById("protocol-guide");
+  const unassignedOrigin = "cases/";
   put(h("header", {class: "head"}, markHead("WS", W.workspace),
       h("div", {class: "headmain"}, h("h1", {text: MODEL.selection.workspace}),
-        h("p", {text: onlyPlans ? W.plans + " · " + plans.length : count(p.hauptprozesse, W.leistung, W.leistungen) + " · " + count(p.vorgaenge, W.vorgang, W.vorgange) + (p.ist ? " · " + count(p.ist, W.ist_prozess, W.ist_prozesse) : "")}),
+        h("p", {text: onlyPlans ? W.plans + " · " + plans.length : count(pProc, W.leistung, W.leistungen) + " · " + count(pCases, W.vorgang, W.vorgange) + (pAsIs ? " · " + count(pAsIs, W.ist_prozess, W.ist_prozesse) : "")}),
         unjudged ? h("p", {class: "warnline", text: W.workspace_nicht_gepruft}) : null,
-        refused ? h("p", {class: "warnline", text: W.nicht_angezeigt_3 + count(p.hauptprozesse_refused, W.leistung, W.leistungen) + " · " + count(p.vorgaenge_refused, W.vorgang, W.vorgange)}) : null,
+        refused ? h("p", {class: "warnline", text: W.nicht_angezeigt_3 + count(pProcRef, W.leistung, W.leistungen) + " · " + count(pCasesRef, W.vorgang, W.vorgange)}) : null,
         p.historic ? h("p", {class: "muted", text: count(p.historic, W.leistung, W.leistungen) + W.nur_aus_vorgangen_bekannt}) : null)),
     unjudged ? card("!!", W.workspace_nicht_gepruft, W.workspace_nicht_gepruft_sub, null,
       h("div", {class: "box"},
@@ -1718,12 +1841,13 @@ function overviewPage() {
     h("div", {class: "stack"},
       systemViewsCard(),
       plans.map(planCard),
-      MODEL.due_list.length ? dueBlock() : null,
-      MODEL.hauptprozesse.map(hauptprozess),
-      MODEL.unassigned.length ? (no++, card(pad(no), W.nicht_zugeordnet, W.vorgange_ohne_lesbare_gebundene_leistung, "vorgaenge/", vorgaengeTable(MODEL.unassigned, null), true)) : null,
+      hasAnyDue ? dueBlock() : null,
+      processes.map(hauptprozess),
+      MODEL.unassigned.length ? (no++, card(pad(no), W.nicht_zugeordnet, W.vorgange_ohne_lesbare_gebundene_leistung, unassignedOrigin, vorgaengeTable(MODEL.unassigned, null), true)) : null,
       ist && (onlyPlans && !ist.pages.length ? h("details", {class: "rawdata"},
         h("summary", {text: W.nicht_gelesen + "Context Map (" + ist.skipped.length + ")"}), istCard()) : istCard()),
-      !onlyPlans && [funnelBlock(), stepQueuesBlock(), !MODEL.due_list.length && dueBlock(), dataModelCard()]),
+      !onlyPlans && [funnelBlock(), stepQueuesBlock(), !hasAnyDue && dueBlock(), dataModelCard()],
+      guideEl),
     footer());
   document.title = W.workspace_2 + MODEL.selection.workspace;
 }
@@ -1758,17 +1882,51 @@ const headingText = heading => String(heading).split(" › ").map(part => {
   const names = Object.fromEntries(Object.entries(VOCABULARY.headings).map(([key, word]) => [key, W[word]]));
   return own(names, part.toLowerCase()) || part;
 }).join(" › ");
+const originMeta = new WeakMap();
 const originOf = (n, heading, number, level) => {
   const at = Number.parseInt(number, 10);
   const section = n.sections.find((part, i) => part.line <= at && (!n.sections[i + 1] || n.sections[i + 1].line > at));
   const content = n.path + W.zeile_3 + number + "\nSHA-256: " + n.sha256 + "\n\n"
     + (section ? section.text : W.source_metadata + "\n" + JSON.stringify(n.meta, null, 2));
-  return sourceControl(n.path + " · " + heading + W.zeile_3 + number,
-    (level || (KIND[n.kind] || ["", W.ist_prozess])[1]) + " · " + headingText(heading) + W.zeile_3 + number,
+  const levelLabel = level || (KIND[n.kind] || ["", W.ist_prozess])[1];
+  const rest = headingText(heading) + W.zeile_3 + number;
+  const btn = sourceControl(n.path + " · " + heading + W.zeile_3 + number,
+    levelLabel + " · " + rest,
     content, "source-ref");
+  originMeta.set(btn, {level: levelLabel, producer: n.title || short(n.id || ""), slug: short(n.id || ""), rest});
+  return btn;
 };
 const originsLine = origins => {
-  const sources = [origins].flat(Infinity).filter(Boolean);
+  const seen = new Set();
+  const sources = [origins].flat(Infinity).filter(el => {
+    if (!el) return false;
+    const key = (typeof el.getAttribute === "function" && el.getAttribute("title")) || (el.attrs && el.attrs.title) || "";
+    if (key && seen.has(key)) return false;
+    if (key) seen.add(key);
+    return true;
+  });
+  const labelCounts = new Map();
+  const prodCounts = new Map();
+  for (const el of sources) {
+    const txt = el.textContent || "";
+    labelCounts.set(txt, (labelCounts.get(txt) || 0) + 1);
+    const meta = originMeta.get(el);
+    if (meta && meta.producer) {
+      const pKey = txt + "\0" + meta.producer;
+      prodCounts.set(pKey, (prodCounts.get(pKey) || 0) + 1);
+    }
+  }
+  for (const el of sources) {
+    const txt = el.textContent || "";
+    const meta = originMeta.get(el);
+    if (meta && meta.producer && labelCounts.get(txt) > 1) {
+      const pKey = txt + "\0" + meta.producer;
+      const who = prodCounts.get(pKey) > 1 && meta.slug && meta.slug !== meta.producer
+        ? meta.producer + " (" + meta.slug + ")"
+        : meta.producer;
+      el.textContent = meta.level + " " + quote(who) + " · " + meta.rest;
+    }
+  }
   return sources.length ? h("span", {class: "origin"}, W.quelle, sources[0],
     sources.length > 1 ? h("details", {class: "more-sources"}, h("summary", {text: "+" + (sources.length - 1)}),
       h("span", null, sources.slice(1).flatMap(source => [" · ", source]))) : null) : null;
@@ -1819,15 +1977,20 @@ function necessityTable(rows, options = {}) {
             icon(a.mark === "yes" ? (a.labels.includes("open") ? "q" : a.labels.includes("hypothesis") ? "checkWeak" : "check") : markIcon(a), 20)),
           h("div", {class: "answer-text"}, rawInline(a.spans))))),
         h("td", {title: plain(r.move.spans)}, h("div", {class: "move-prose"}, inline(moveProse(r.move))),
-          r.minimize ? h("div", {class: r.minimize.mismatch || !r.minimize.row ? "warnline" : "note",
-            text: r.minimize.row ? W.minimize_row + r.minimize.row + (r.minimize.mismatch ? " · " + W.minimize_mismatch : "") : W.minimize_unknown + r.minimize.reason}) : null,
+          r.minimize ? h("div", {
+            class: r.minimize.mismatch || r.minimize.unrecognized || !r.minimize.row ? "warnline" : "note",
+            text: (r.minimize.row
+              ? W.minimize_row + r.minimize.row + (r.minimize.mismatch ? " · " + W.minimize_mismatch : "")
+              : W.minimize_unknown + r.minimize.reason)
+              + (r.minimize.unrecognized ? " · " + W.minimize_unrecognized : ""),
+          }) : null,
           options.target ? options.target(r) : r.move.removed ? h("div", {class: "tag", text: W.entfallt_vorschlag_2}) : null));
     })))));
 }
 
 function istPage() {
   show("sheet-view"); sheetMode(true);
-  const n = MODEL.nodes[0], nec = MODEL.necessity, file = MODEL.selection.ist_prozess;
+  const n = MODEL.nodes[0], nec = MODEL.necessity, file = MODEL.selection.as_is_process;
   const meta = n.meta && typeof n.meta === "object" && !Array.isArray(n.meta) ? n.meta : {};
   const stem = file.split("/").pop().replace(/\.md$/, "");
   const name = typeof meta.name === "string" && meta.name.trim() ? meta.name : n.title || stem;
@@ -1836,8 +1999,8 @@ function istPage() {
   const targetLine = r => {
     const targets = r.move.resolved || [];
     return h("div", null,
-      targets.map(t => t.status === "found" ? deep(t.page, t.ref, "→ AS " + t.title, false)
-        : h("span", {class: "badge b-open"}, icon("q", 12), "AS " + short(t.ref) + (t.status === "missing" ? W.in_keiner_leistung_dieser_ansicht : W.in_mehreren_leistungen))),
+      targets.map(t => t.status === "found" ? deep(t.page, t.ref, "→ " + W.mark_step + " " + t.title, false)
+        : h("span", {class: "badge b-open"}, icon("q", 12), W.mark_step + " " + short(t.ref) + (t.status === "missing" ? W.in_keiner_leistung_dieser_ansicht : W.in_mehreren_leistungen))),
       r.move.removed ? h("span", {class: "tag", text: W.entfallt_vorschlag_2}) : null,
       r.move.removed && r.move.targets.length ? h("small", {class: "warnline", text: W.nennt_zielschritt_und_entfallvorschlag_zugleich_klarung}) : null,
       (!r.move.removed && !targets.length) || r.mapping !== "found" ? h("span", {class: "badge b-open", text: W.zielzuordnung_offen}) : null);
@@ -1898,8 +2061,8 @@ function istPage() {
   const shown = fields.filter(([k]) => Object.hasOwn(meta, k)).map(([k, label]) => sourced(n, own(n.meta_field_lines || {}, k) || (n.meta_lines ? n.meta_lines.join("–") : 1),
     kv(label, k === "evidence_status" ? evidence(meta[k]) : k === "touchpoint" && meta[k] === "sacred" ? h("span", {class: "badge", title: meta[k]}, icon("shield", 14), W.geschutzt)
       : k === "touchpoint" && meta[k] === "standard" ? h("span", {title: meta[k], text: W.menschlich_standard}) : value(meta[k]))));
-  put(sheetNav(crumbs([crumb("IST", name)])),
-    sheetHead("IST", W.ist_prozess, [meta.name || n.title ? kv(W.name, h("h1", {text: name, title: file + W.zeile_3 + (meta.name ? own(n.meta_field_lines || {}, "name") || n.meta_lines.join("–") : n.title_line || 1)})) : null, shown.slice(0, 4)],
+  put(sheetNav(crumbs([crumb(W.mark_as_is, name)])),
+    sheetHead(W.mark_as_is, W.ist_prozess, [meta.name || n.title ? kv(W.name, h("h1", {text: name, title: file + W.zeile_3 + (meta.name ? own(n.meta_field_lines || {}, "name") || n.meta_lines.join("–") : n.title_line || 1)})) : null, shown.slice(0, 4)],
       [shown.slice(4), kv(W.stand, fileStand(n)), kv(W.schicht, [W.ist_chip, " ", h("span", {class: "tag", text: W.aufnahme_nicht_von_core_gepruft})])]),
     nec.status === "table" ? h("div", {class: "row"}, sheetSection(null, W.notwendigkeit, W.von_der_leistung_ruckwarts_vom_prozess,
       originOf(n, n.sections[nec.at[0]].heading + " › " + plain(n.sections[nec.at[0]].blocks.find(b => b.line === nec.heading_line).spans), nec.heading_line),
@@ -1917,15 +2080,19 @@ function istPage() {
 }
 
 
-/* ---------- map and sheets of one Hauptprozess or Vorgang ---------- */
+/* ---------- map and sheets of one Process or Case ---------- */
 function selectionPage() {
   const nodes = new Map(MODEL.nodes.map(n => [n.id, n]));
-  const vorgang = MODEL.vorgang;
+  const vorgang = MODEL.case;
   if (vorgang) nodes.set(vorgang.id, vorgang);
-  const view = MODEL.view || {phase: {}, current: null, ended: null};
-  const entries = vorgang ? vorgang.meta.laufpfad : [];
+  const view = MODEL.view || {phase: {}, step: null, end: null};
+  const viewCurrent = view.step;
+  const viewEnded = view.end;
+  const entries = vorgang ? (vorgang.meta.attempts || []) : [];
+  const historyField = "attempts";
   const stand = MODEL.stand;
   const hp = MODEL.nodes[0];
+  const procCollection = (MODEL.selection && MODEL.selection.collection) || "processes";
   const title = n => n.title || short(n.id);
   const titleOf = id => nodes.has(id) ? title(nodes.get(id)) : short(id);
   const vorgangTitle = vorgang ? vorgang.title || short(vorgang.id) : "";
@@ -1933,13 +2100,26 @@ function selectionPage() {
   const tree = MODEL.map;
   const panel = document.getElementById("panel");
   panel.inert = true;
+  const entryStep = e => e.step_ref;
+  const entryNum = e => e.number;
+  const entryRoute = e => e.selected_route;
+  const entryResume = e => {
+    const r = e.resume || {};
+    return {
+      trigger: r.trigger,
+      continuation_ref: r.continuation_ref,
+      due: r.due,
+      unknown_due: Boolean(r.unknown_due),
+    };
+  };
+  const stepCheck = n => n.meta.check;
   const stepButton = (id, label) => { const b = h("button", {class: "plain", type: "button", text: label || titleOf(id)}); b.addEventListener("click", () => open(id)); return b; };
   const ref = text => nodes.has(text) && text !== vorgang?.id ? stepButton(text) : null;
-  const entriesOf = id => entries.map((e, i) => [e, i + 1]).filter(([e]) => e.arbeitsschritt_ref === id);
+  const entriesOf = id => entries.map((e, i) => [e, i + 1]).filter(([e]) => entryStep(e) === id);
   const phaseOf = id => vorgang ? view.phase[id] || "future" : "";
 
   function routeChip(stepId, [route, target, targetTitle, dir]) {
-    const chosen = entriesOf(stepId).filter(([e]) => e.gewaehlte_route === route).map(([e]) => e.nummer);
+    const chosen = entriesOf(stepId).filter(([e]) => entryRoute(e) === route).map(([e]) => entryNum(e));
     const to = dir === "end" ? h("span", {text: W.ende + targetTitle}) : nodes.has(target) ? stepButton(target, targetTitle) : h("span", {text: targetTitle});
     return h("span", {class: "rchip" + (chosen.length ? " chosen" : "")}, h("b", {text: route}), icon(DIR_ICON[dir], 14),
       dir === "back" ? W.schleife : null, to, chosen.length ? h("small", {text: W.gewahlt_in_versuch + chosen.join(", ")}) : null);
@@ -1951,30 +2131,41 @@ function selectionPage() {
     const step = () => [QO, stepButton(st.step, st.step_title), QC];
     if (st.kind === "stopped" || st.kind === "superseded") return [h("p", null, vorgangName + ": " + PHASE[st.kind][0])];
     if (st.kind === "definition") return [h("p", {text: W.definition_ohne_vorgang_aufgeklappt_zeigt_die})];
-    if (st.kind === "current") return [h("p", null, vorgangName + W.steht_bei, step(), " (" + st.part_title + W.versuch_2 + st.nummer
+    if (st.kind === "current") return [h("p", null, vorgangName + W.steht_bei, step(), W.versuch_3 + stNumber(st)
         + W.laut_verlauf_ist_dieser_versuch_begonnen),
       ...timeLines(st).map(text => h("p", {class: "muted", text})),
       h("div", {class: "line"}, h("span", null, st.gate === "human" ? [icon("user", 14), W.weiter_nur_uber_die_entscheidung_eines] : W.ausgange_laut_definition),
         st.routes.map(row => routeChip(st.step, row)))];
     if (st.kind === "next") return [h("p", null, vorgangName + W.steht_bei, step(), W.abgeleitet_eintrag + st.entry + W.schloss,
-      quote(st.from_title) + W.mit_der_route + quote(st.route) + W.ab_und_diese_route_fuhrt_hierher)];
-    if (st.kind === "waiting") return [
-      h("p", null, vorgangName + W.wartet_bei, step(), W.versuch_3 + st.nummer + ". "
-        + (st.ausloeser ? W.weiter_wenn_2 + st.ausloeser + "." : W.der_verlauf_nennt_keinen_ausloser_fur)),
-      st.continuation_ref ? h("p", {class: "muted", text: W.fortsetzung_in_2 + st.continuation_ref}) : null,
-      ...timeLines(st).map(text => h("p", {class: "muted", text}))];
+      quote(st.from_title) + W.mit_der_route + quote(st.route)
+      + (entriesOf(st.step).length ? W.ab_und_fuhrt_zum_nachsten_ungeoffneten_versuch : W.ab_und_diese_route_fuhrt_hierher))];
+    if (st.kind === "waiting") {
+      const trig = stTrigger(st);
+      return [
+        h("p", null, vorgangName + W.wartet_bei, step(), W.versuch_3 + stNumber(st) + ". "
+          + (trig ? W.weiter_wenn_2 + trig + "." : W.der_verlauf_nennt_keinen_ausloser_fur)),
+        st.continuation_ref ? h("p", {class: "muted", text: W.fortsetzung_in_2 + st.continuation_ref}) : null,
+        ...timeLines(st).map(text => h("p", {class: "muted", text}))];
+    }
     return [h("p", null, vorgangName + W.ist_beendet_ende + quote(st.end) + W.erreicht_uber_die_route + quote(st.route) + W.aus_2,
       QO, stepButton(st.from_step, st.from_title), W.eintrag_2 + st.entry + W.von + st.entries + W.ein_ende_ist_ein_fakt_kein)];
   }
   const standBadge = st => st.kind === "ended" ? h("span", {class: "badge b-reached"}, icon("stop", 14), W.ende + quote(st.end)) : Object.hasOwn(PHASE, st.kind) ? badge(st.kind) : null;
 
   /* ----- triad per element: only what the files state; a missing part says so ----- */
-  const filePath = n => vorgang ? n.path_in_revision + W.in_fassung + rev8(revision) : site ? "hauptprozesse/" + n.path_in_revision : n.path_in_revision;
+  const filePath = n => vorgang ? n.path_in_revision + W.in_fassung + rev8(revision) : site ? procCollection + "/" + n.path_in_revision : n.path_in_revision;
   const where = n => [src(filePath(n), n.path), vorgang ? null : src(W.fassung + rev8(revision), revision), src(W.prufsumme + n.sha256.slice(0, 8), n.sha256),
     n.meta_lines ? src(W.dateikopf_zeilen + n.meta_lines[0] + "–" + n.meta_lines[1]) : null];
-  const leistung = () => hp.meta.leistung || {};
-  const toHp = () => stepButton(hp.id, String(leistung().ergebnis ?? title(hp)));
-  /* On a Vorgang the Leistung comes from the bound revision, which may differ from the current definition. */
+  const leistung = () => {
+    const raw = hp.meta.result || {};
+    return {
+      summary: raw.summary,
+      metric: raw.metric,
+      acceptance: raw.acceptance,
+    };
+  };
+  const toHp = () => stepButton(hp.id, String(leistung().summary ?? title(hp)));
+  /* On a Case the result comes from the bound revision, which may differ from the current definition. */
   const leistungRef = () => vorgang ? [W.leistung_laut_gebundener_fassung, src(rev8(revision), revision), ": ", toHp()] : [W.leistung_2, toHp()];
   let currentSheet = null;
   const sectionButton = (id, place) => {
@@ -1987,27 +2178,28 @@ function selectionPage() {
     const phase = phaseOf(id);
     if (!vorgang) return W.schritt_der_definition_ohne_vorgang_kein;
     /* The full Stand sentence already stands in the page head; here only what this step adds. */
-    if (phase === "next") return W.noch_kein_eintrag_die_route + quote(stand.route) + W.aus_2 + quote(stand.from_title) + W.fuhrt_hierher;
+    if (phase === "next") return (entriesOf(id).length ? W.nachster_versuch_noch_nicht_geoffnet : W.noch_kein_eintrag_die_route)
+      + quote(stand.route) + W.aus_2 + quote(stand.from_title) + W.fuhrt_hierher;
     if (phase === "current") return W.laut_verlauf_ist_ein_versuch_begonnen;
-    if (phase === "done") { const mine = entriesOf(id); return W.letzter_versuch_abgeschlossen_mit_der_route + quote(mine[mine.length - 1][0].gewaehlte_route) + "."; }
-    if (phase === "looped") { const mine = entriesOf(id); return W.letzter_versuch_abgeschlossen_mit_der_route + quote(mine[mine.length - 1][0].gewaehlte_route) + "." + W.danach_ging_der_lauf_zuruck; }
-    if (phase === "possible") return W.die_routen_von + quote(titleOf(view.current)) + W.erlauben_diesen_schritt_es_gibt_keinen;
+    if (phase === "done") { const mine = entriesOf(id); return W.letzter_versuch_abgeschlossen_mit_der_route + quote(entryRoute(mine[mine.length - 1][0])) + "."; }
+    if (phase === "looped") { const mine = entriesOf(id); return W.letzter_versuch_abgeschlossen_mit_der_route + quote(entryRoute(mine[mine.length - 1][0])) + "." + W.danach_ging_der_lauf_zuruck; }
+    if (phase === "possible") return W.die_routen_von + quote(titleOf(viewCurrent)) + W.erlauben_diesen_schritt_es_gibt_keinen;
     if (phase === "waiting") {
-      const [e] = entriesOf(id).pop(), resume = e.wiedereinstieg || {};
-      return [h("p", {text: W.wartet_versuch + e.nummer + ". " + (resume.ausloeser ? W.weiter_wenn_2 + resume.ausloeser + "." : W.der_verlauf_nennt_keinen_ausloser_fur)}),
+      const [e] = entriesOf(id).pop(), resume = entryResume(e);
+      return [h("p", {text: W.wartet_versuch + entryNum(e) + ". " + (resume.trigger ? W.weiter_wenn_2 + resume.trigger + "." : W.der_verlauf_nennt_keinen_ausloser_fur)}),
         resume.continuation_ref ? h("p", {class: "muted", text: W.fortsetzung_in_2 + resume.continuation_ref}) : null];
     }
     return W.fur_diesen_schritt_gibt_es_keinen;
   }
   function stepWhy(id) {
-    const n = nodes.get(id), part = nodes.get(n.parent), gate = n.meta.gate === "human";
+    const n = nodes.get(id), gate = n.meta.gate === "human", chk = stepCheck(n);
     return [line(n.routes.map(row => routeChip(id, row))),
-      n.meta.pruefung == null ? line(W.prufung, missing()) : h("p", null, W.prufung_2, value(n.meta.pruefung)),
+      chk == null ? line(W.prufung, missing()) : h("p", null, W.prufung_2, value(chk)),
       gate ? h("p", {text: W.bis_ein_mensch_entscheidet_bleiben + listWords(n.routes.map(row => quote(row[2]))) + W.offen_4}) : null,
       phaseOf(id) === "waiting" ? h("p", {text: W.bis_dahin_bleiben + listWords(n.routes.map(row => row[3] === "end" ? W.ende + quote(row[2]) : quote(row[2]))) + W.laut_routen_moglich_2}) : null,
       gate && n.authority ? h("p", null, W.wer_entscheidet_steht_in_abschnitt, sectionButton(id, n.authority), n.authority.spans ? [": " + QO, inline(n.authority.spans), QC] : ".") : null,
       gate && !n.authority ? h("p", {text: W.die_definition_nennt_dazu_keinen_eigenen}) : null,
-      h("p", null, W.tragt_bei_zu, part.meta.ergebnis == null ? missing() : String(part.meta.ergebnis), " → ", leistungRef())];
+      h("p", null, W.tragt_bei_zu, " ", leistungRef())];
   }
   function stepTriad(id) {
     const n = nodes.get(id), phase = phaseOf(id);
@@ -2018,44 +2210,42 @@ function selectionPage() {
   }
   function nodeTriad(id) {
     const n = nodes.get(id);
-    if (n.kind === "arbeitsschritt") return stepTriad(id);
-    if (n.kind === "teilprozess") return triad(line(where(n)),
-      n.meta.ergebnis == null ? null : h("p", {text: W.ergebnis_dieses_teilprozesses + quote(n.meta.ergebnis)}),
-      leistung().ergebnis == null ? null : h("p", null, leistungRef()));
-    if (n.kind === "hauptprozess") return triad(line(where(n)),
-      leistung().ergebnis == null ? null : h("p", {text: W.wortlaut_der_definition + quote(leistung().ergebnis)}),
-      [leistung().kennzahl == null ? null : h("p", {text: W.kennzahl_2 + leistung().kennzahl}),
-       Array.isArray(leistung().abnahme) && leistung().abnahme.length ? [h("p", {text: W.abnahme_2}), h("ul", {class: "plain"}, leistung().abnahme.map(x => h("li", {text: String(x)})))] : null]);
-    return triad(line(src(vorgang.path), src(W.prufsumme + vorgang.sha256.slice(0, 8), vorgang.sha256), src(W.gebunden_an_fassung + rev8(vorgang.meta.hauptprozess_revision), String(vorgang.meta.hauptprozess_revision)),
+    if (isStepKind(n.kind)) return stepTriad(id);
+    if (isProcessKind(n.kind)) return triad(line(where(n)),
+      leistung().summary == null ? null : h("p", {text: W.wortlaut_der_definition + quote(leistung().summary)}),
+      [leistung().metric == null ? null : h("p", {text: W.kennzahl_2 + leistung().metric}),
+       Array.isArray(leistung().acceptance) && leistung().acceptance.length ? [h("p", {text: W.abnahme_2}), h("ul", {class: "plain"}, leistung().acceptance.map(x => h("li", {text: String(x)})))] : null]);
+    const boundRev = vorgang.meta.process_revision;
+    return triad(line(src(vorgang.path), src(W.prufsumme + vorgang.sha256.slice(0, 8), vorgang.sha256), src(W.gebunden_an_fassung + rev8(boundRev), String(boundRev)),
         src(entries.length + W.laufpfad_eintrage)),
       h("p", {text: W.ein_vorgang_lauft_nach_der_fassung}),
-      leistung().ergebnis == null ? null : h("p", null, leistungRef()));
+      leistung().summary == null ? null : h("p", null, leistungRef()));
   }
   function attemptTriad(index, closed) {
-    const e = entries[index - 1], id = e.arbeitsschritt_ref, key = MODEL.attempt_phases[index - 1];
-    const resume = e.wiedereinstieg || {};
-    const sums = [["gelesen", W.prufsumme_der_eingaben], ["geschrieben", W.prufsumme_der_ausgaben]].filter(([k]) => e[k] != null);
+    const e = entries[index - 1], id = entryStep(e), key = MODEL.attempt_phases[index - 1];
+    const resume = entryResume(e), route = entryRoute(e);
+    const sums = [["read", W.prufsumme_der_eingaben], ["written", W.prufsumme_der_ausgaben]].filter(([k]) => e[k] != null);
     return triad([h("p", {text: W.laufpfad_eintrag + index + W.von + entries.length + W.in + vorgang.path}),
         sums.length ? h("details", null, h("summary", {text: W.prufsummen}), sums.map(([k, label]) => h("p", null, label + ": ", e[k].map(ref => h("code", {text: JSON.stringify(ref)})))),
           h("p", {class: "note", text: W.fingerabdruck_der_gebundenen_eingaben_beim_offnen})) : null],
-      h("p", {text: W.versuch_4 + e.nummer + ": " + PHASE[key][0] + (e.gewaehlte_route ? W.route + quote(e.gewaehlte_route) : "")
-        + (resume.ausloeser ? W.wartet_auf_2 + resume.ausloeser : "") + "."}),
+      h("p", {text: W.versuch_4 + entryNum(e) + ": " + PHASE[key][0] + (route ? W.route + quote(route) : "")
+        + (resume.trigger ? W.wartet_auf_2 + resume.trigger : "") + "."}),
       stepWhy(id), closed);
   }
   function routeTriad(stepId, [route, target, targetTitle, dir]) {
-    const n = nodes.get(stepId);
-    const chosen = entriesOf(stepId).filter(([e]) => e.gewaehlte_route === route).map(([e]) => e.nummer);
+    const n = nodes.get(stepId), chk = stepCheck(n);
+    const chosen = entriesOf(stepId).filter(([e]) => entryRoute(e) === route).map(([e]) => entryNum(e));
     return triad(line(src(W.routen_in + filePath(n), n.path)),
       [h("p", {text: dir === "end" ? W.ergibt_die_prufung + quote(route) + W.endet_der_vorgang_mit + quote(targetTitle) + "."
         : W.ergibt_die_prufung + quote(route) + W.geht_es_weiter_mit + quote(targetTitle) + "."}),
        chosen.length ? h("p", {text: W.gewahlt_in_versuch_2 + chosen.join(", ") + "."}) : null,
        dir === "end" ? h("p", {text: W.hier_endet_der_vorgang_die_definition}) : null],
-      [n.meta.pruefung == null ? null : h("p", null, W.welche_route_gilt_entscheidet_die_prufung, value(n.meta.pruefung)),
+      [chk == null ? null : h("p", null, W.welche_route_gilt_entscheidet_die_prufung, value(chk)),
        n.meta.gate === "human" ? line(icon("user", 14), W.freigabe_durch_einen_menschen) : null,
        n.flow ? h("p", {text: W.die_definition_erklart_die_routen_in + quote(n.flow.heading) + W.zeile_2 + n.flow.line + ")."}) : null]);
   }
 
-  /* ----- the map: HP | TP | AS | attempts and routes ----- */
+  /* ----- the map: Process | Step | attempts and routes ----- */
   const GAP = 30, H = 30, ROW = 40, FONT = '12.5px -apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Helvetica,Arial,sans-serif';
   const pen = document.createElement("canvas").getContext("2d");
   const measure = (text, bold) => { pen.font = (bold ? "700 " : "") + FONT; return pen.measureText(text).width; };
@@ -2066,13 +2256,13 @@ function selectionPage() {
     boxes.push(n);
     n.children.forEach(c => index(c, depth + 1, n));
   })(tree, 0, null);
-  const initial = n => !vorgang ? n.depth < 2 : n.kind === "hp" || (n.kind === "tp" ? n.children.some(c => c.phase !== "future") : n.kind === "as" && n.phase !== "future");
+  const initial = n => !vorgang ? n.kind === "hp" : n.kind === "hp" || (n.kind === "as" && n.phase !== "future");
   boxes.forEach(n => { n.open = initial(n); });
-  const position = boxes.find(n => n.kind === "as" && n.ref === view.current) || boxes.find(n => n.kind === "route" && n.target === view.ended && n.phase === "reached") || null;
+  const position = boxes.find(n => n.kind === "as" && n.ref === viewCurrent) || boxes.find(n => n.kind === "route" && n.target === viewEnded && n.phase === "reached") || null;
   let selected = null, expanded = false;
 
   function look(n) {
-    const container = n.kind === "hp" || n.kind === "tp", step = n.kind === "as", leaf = n.kind === "attempt" || n.kind === "route";
+    const container = n.kind === "hp", step = n.kind === "as", leaf = n.kind === "attempt" || n.kind === "route";
     const out = {fill: leaf ? "transparent" : "var(--panel)", stroke: leaf ? "var(--line)" : "var(--strong)", ink: n.kind === "attempt" ? "var(--muted)" : "var(--ink)",
       width: 1, dash: null, opacity: 1, rx: n.kind === "route" ? 12 : 3};
     const set = values => Object.assign(out, values);
@@ -2096,13 +2286,13 @@ function selectionPage() {
     while (cut > 1 && measure(text.slice(0, cut) + "…", bold) > px) cut--;
     return text.slice(0, cut) + "…";
   };
-  const word = n => n.kind === "hp" || n.kind === "tp" ? (n.phase === "reached" ? PHASE.reached[0] : "") : n.phase ? PHASE[n.phase][0] : W.schritt_der_definition;
+  const word = n => n.kind === "hp" ? (n.phase === "reached" ? PHASE.reached[0] : "") : n.phase ? PHASE[n.phase][0] : W.schritt_der_definition;
   const boxTitle = n => n.kind === "attempt" ? W.versuch_4 + n.attempt + " · " + n.up.label
     : n.kind === "route" ? n.route + " → " + (n.dir === "end" ? W.ende + n.target_title : n.target_title) : n.label;
 
   /* Box text, measured in the page font; a column is as wide as its longest box, within limits. */
-  const attemptText = n => { const resume = entries[n.entry - 1].wiedereinstieg || {};
-    return W.versuch_4 + n.attempt + (n.phase === "waiting" && resume.ausloeser ? W.wartet_auf_3 + resume.ausloeser : ""); };
+  const attemptText = n => { const resume = entryResume(entries[n.entry - 1]);
+    return W.versuch_4 + n.attempt + (n.phase === "waiting" && resume.trigger ? W.wartet_auf_3 + resume.trigger : ""); };
   const routeTarget = n => (n.dir === "end" ? W.ende + n.target_title : n.target_title)
     + (n.attempt && !n.up.children.some(c => c.kind === "attempt") ? W.versuch_5 + n.attempt : "");
   const need = n => n.kind === "attempt" ? 36 + measure(attemptText(n))
@@ -2127,8 +2317,8 @@ function selectionPage() {
   }
 
   function edgeClass(c) {
-    if ((c.kind === "as" && (c.phase === "current" || c.phase === "next")) || ((c.kind === "tp") && c.phase === "current")) return "edge on";
-    if ((c.kind === "as" || c.kind === "tp") && c.phase === "waiting") return "edge wait";
+    if (c.kind === "as" && (c.phase === "current" || c.phase === "next")) return "edge on";
+    if (c.kind === "as" && c.phase === "waiting") return "edge wait";
     if (c.phase === "done") return "edge ok";
     return "edge";
   }
@@ -2140,9 +2330,9 @@ function selectionPage() {
     let x = n.x + 8, right = n.x + n.w - 6;
     const addIcon = (name, color) => { parts.push(s("svg", {x, y: n.y - 8, width: 16, height: 16, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", color,
       "stroke-width": "1.6", "stroke-linecap": "round", "stroke-linejoin": "round"}, ICON[name].map(([tag, attrs]) => s(tag, attrs)))); x += 20; };
-    if (n.kind === "hp" || n.kind === "tp" || n.kind === "as") {
+    if (n.kind === "hp" || n.kind === "as") {
       parts.push(s("rect", {x, y: n.y - 9, width: 22, height: 18, rx: 3, fill: "none", stroke: st.ink, "stroke-width": 1, opacity: .7}),
-        s("text", {class: "kc", x: x + 11, y: n.y + 3.5, "text-anchor": "middle", fill: st.ink, text: n.kind.toUpperCase()}));
+        s("text", {class: "kc", x: x + 11, y: n.y + 3.5, "text-anchor": "middle", fill: st.ink, text: MAP_CHIP[n.kind]}));
       x += 28;
       for (const flag of (n.flags || []).slice().reverse()) {
         right -= 18;
@@ -2154,7 +2344,7 @@ function selectionPage() {
       parts.push(s("text", {x, y: n.y + 4, fill: st.ink, text: fit(label, right - x - 2)}));
     } else if (n.kind === "attempt") {
       /* The icon and the stroke carry the phase; the word stays in the aria-label and the panel. */
-      const waits = n.phase === "waiting" && (entries[n.entry - 1].wiedereinstieg || {}).ausloeser;
+      const waits = n.phase === "waiting" && entryResume(entries[n.entry - 1]).trigger;
       addIcon(waits ? "hourglass" : PHASE[n.phase][1], n.phase === "done" ? "var(--done)" : st.ink);
       parts.push(s("text", {x, y: n.y + 4, fill: st.ink, text: fit(attemptText(n), right - x)}));
     } else {
@@ -2165,7 +2355,8 @@ function selectionPage() {
       parts.push(s("text", {x, y: n.y + 4, fill: st.ink, text: fit(routeTarget(n), right - x)}));
     }
     const flagWords = (n.flags || []).map(f => f === "gate" ? W.mensch_entscheidet : W.geschutzter_kundenkontakt);
-    parts.push(s("title", {text: [boxTitle(n), ...flagWords].join(", ") + (n.ref ? " (" + n.ref + ")" : "") + (n.kind === "attempt" && entries[n.entry - 1].wiedereinstieg ? W.wartet_auf_3 + (entries[n.entry - 1].wiedereinstieg.ausloeser || "") : "")}));
+    const attResume = n.kind === "attempt" ? entryResume(entries[n.entry - 1]) : null;
+    parts.push(s("title", {text: [boxTitle(n), ...flagWords].join(", ") + (n.ref ? " (" + n.ref + ")" : "") + (attResume && attResume.trigger ? W.wartet_auf_3 + attResume.trigger : "")}));
     const label = [boxTitle(n), word(n), ...flagWords].filter(Boolean).join(", ") + (n.children.length && !n.open ? W.zugeklappt + n.children.length + W.eintrage_2 : "");
     const g = s("g", {class: "node" + (n === selected ? " sel" : ""), tabindex: "0", role: "button", "aria-label": label, "data-key": n.key,
       "aria-expanded": n.children.length ? String(n.open) : null, "aria-current": n === position ? "step" : null, opacity: st.opacity === 1 ? null : st.opacity}, parts);
@@ -2213,10 +2404,10 @@ function selectionPage() {
     const flags = n.flags || [];
     const row = n.kind === "route" ? nodes.get(stepId).routes.find(r => r[0] === n.route) : null;
     const entry = n.kind === "attempt" ? entries[n.entry - 1] : null;
-    const raw = n.kind === "attempt" ? rawDetails(W.rohdaten, entry, ref, entry.gelesen || entry.geschrieben ? W.die_ansicht_rechnet_sie_nicht_nach : null)
+    const raw = n.kind === "attempt" ? rawDetails(W.rohdaten, entry, ref, entry.read || entry.written ? W.die_ansicht_rechnet_sie_nicht_nach : null)
       : n.kind === "route" ? rawDetails(W.rohdaten, {[n.route]: n.target}) : rawDetails(W.rohdaten, nodes.get(n.ref).meta, ref);
     fill(panel, h("div", {class: "phead"}, heading, close),
-      h("div", {class: "pills"}, n.phase && n.kind !== "hp" && n.kind !== "tp" ? badge(n.phase) : null, flags.includes("gate") ? gatePill() : null, flags.includes("sacred") ? sacredPill() : null),
+      h("div", {class: "pills"}, n.phase && n.kind !== "hp" ? badge(n.phase) : null, flags.includes("gate") ? gatePill() : null, flags.includes("sacred") ? sacredPill() : null),
       h("div", {class: "actions"}, openButton),
       n.kind === "attempt" ? attemptTriad(n.entry) : n.kind === "route" ? routeTriad(stepId, row) : nodeTriad(n.ref),
       raw);
@@ -2238,7 +2429,7 @@ function selectionPage() {
     const swatch = key => { const st = look({kind: ["option", "past", "possible", "reached"].includes(key) ? "route" : "as", phase: key});
       return s("svg", {width: 26, height: 16, "aria-hidden": "true"}, s("rect", {x: 1.5, y: 1.5, width: 23, height: 13, rx: Math.min(st.rx, 6), fill: st.fill, stroke: st.stroke,
         "stroke-width": Math.min(st.width, 2), "stroke-dasharray": st.dash, opacity: st.opacity})); };
-    const kinds = ["hp", "tp", "as"].filter(k => boxes.some(n => n.kind === k)).map(k => h("span", {class: "li"}, h("span", {class: "kchip", text: k.toUpperCase()}), MARK_WORD[k.toUpperCase()]));
+    const kinds = ["hp", "as"].filter(k => boxes.some(n => n.kind === k)).map(k => h("span", {class: "li"}, h("span", {class: "kchip", text: MAP_CHIP[k]}), MARK_WORD[MAP_CHIP[k]]));
     const items = [...kinds, ...Object.keys(PHASE).filter(k => keys.has(k)).map(k => h("span", {class: "li"}, swatch(k), phaseIcon(k, 14), PHASE[k][0]))];
     if (vorgang) items.push(h("span", {class: "li"}, icon("doc", 14), W.verlauf_liste_laufpfad_im_dateikopf_des));
     if (dirs.has("back")) items.push(h("span", {class: "li"}, icon("back", 14), W.schleife_fuhrt_zum_selben_oder_einem));
@@ -2248,6 +2439,58 @@ function selectionPage() {
     const details = h("details", {class: "legend"}, h("summary", {text: W.legende}), h("div", {class: "items"}, items));
     details.open = !matchMedia("(max-width: 640px)").matches;
     return details;
+  }
+
+  function matrixBlock(matrix) {
+    if (!matrix || !Array.isArray(matrix.rows) || !matrix.rows.length) return null;
+    const labelOf = val => val == null ? W.unassigned_role : String(val);
+    const currentVorgangSlug = vorgang && typeof vorgang.path === "string" ? vorgang.path.split("/")[1] : null;
+    const attemptBoundNotes = a => (a.bound_inputs || []).flatMap(bi => {
+      if (bi.kind === "attempt_output") {
+        const prodCase = bi.producer_case;
+        const prefix = prodCase && currentVorgangSlug && prodCase !== currentVorgangSlug
+          ? prodCase + "/" : "";
+        const mapping = bi.producer_output && bi.input
+          ? bi.producer_output + " → " + bi.input
+          : (bi.input || bi.producer_output || bi.path);
+        return [h("div", null, h("small", {class: "muted", text: W.bound_input_ref + prefix + short(bi.producer_step) + " #" + bi.producer_number
+          + " (" + mapping + ", " + hash12(bi.sha256 || "") + ")"}))];
+      }
+      if (bi.kind === "versioned_source") {
+        const revShort = String(bi.revision || "").startsWith("git-commit:")
+          ? "git-commit:" + String(bi.revision).slice(11, 19)
+          : String(bi.revision || "");
+        const mapping = bi.input && bi.input !== bi.path ? bi.path + " → " + bi.input : bi.path;
+        const detail = [revShort, bi.sha256 ? hash12(bi.sha256) : null].filter(Boolean).join(", ");
+        return [h("div", null, h("small", {class: "muted", text: W.bound_input_ref + mapping
+          + (detail ? " (" + detail + ")" : "")}))];
+      }
+      if (bi.kind === "external_store") {
+        return [h("div", null, h("small", {class: "muted", text: W.external_ref_unverified + bi.store + ":" + bi.key}))];
+      }
+      return [];
+    });
+    const stepCard = item => {
+      return h("div", {class: "matrix-step", "data-step": item.id},
+        h("div", {class: "line"}, stepButton(item.id, item.title),
+          vorgang && item.execution_phase ? badge(item.execution_phase) : null,
+          item.gate === "human" ? gatePill() : null,
+          item.customer_touchpoint === "sacred" ? sacredPill() : null),
+        item.attempts && item.attempts.length ? h("ol", {class: "plain matrix-attempts"}, item.attempts.map(a =>
+          h("li", null, "#" + a.entry + " · " + W.versuch_4 + a.number + " · " + PHASE[a.phase][0]
+            + (a.route ? W.route + quote(a.route) : ""), attemptBoundNotes(a)))) : null,
+        (item.incoming_handoffs || []).map(ho => h("p", {class: "note matrix-handoff",
+          text: W.declared_handoff + short(ho.from_step) + " (" + ho.route + ": " + ho.output + " → " + ho.input + ")"})));
+    };
+    return h("section", {class: "sec wide matrix-sec", "aria-label": W.matrix_title},
+      h("div", {class: "stitle"}, h("h2", {text: W.matrix_title})),
+      h("p", {class: "note", text: W.matrix_sub}),
+      h("div", {class: "tablewrap", tabindex: "0", role: "region", "aria-label": W.matrix_title},
+        h("table", {class: "t plan rt matrix-table", "aria-label": W.matrix_title},
+          h("thead", null, h("tr", null, [W.matrix_corner, ...matrix.phases.map(labelOf)].map(text => h("th", {scope: "col", text})))),
+          h("tbody", null, matrix.rows.map(row => h("tr", null,
+            h("th", {scope: "row", text: labelOf(row.owner)}),
+            row.cells.map(cell => h("td", {"data-label": labelOf(cell.phase)}, cell.steps.map(stepCard)))))))));
   }
 
   function mapHead() {
@@ -2301,7 +2544,7 @@ function selectionPage() {
       a.click();
     });
     /* The h1 names the selection; this crumb says where it leads, and keeps its words on narrow screens. */
-    const up = vorgang ? crumb("V", W.vorgangsblatt_mit_verlauf, () => open(vorgang.id)) : crumb("HP", W.blatt_des_hauptprozesses, () => open(hp.id));
+    const up = vorgang ? crumb(W.mark_case, W.vorgangsblatt_mit_verlauf, () => open(vorgang.id)) : crumb(W.mark_process, W.blatt_des_hauptprozesses, () => open(hp.id));
     up.append(icon("arrow", 14));
     up.classList.add("keep");
     up.setAttribute("aria-label", vorgang ? W.vorgangsblatt_mit_verlauf_offnen + vorgangTitle : W.blatt_des_hauptprozesses_offnen + title(hp));
@@ -2311,7 +2554,8 @@ function selectionPage() {
       h("div", {class: "lede"}, vorgang ? h("div", {class: "pills"}, standBadge(stand), stagePill(stand), leistungPill(stand)) : null, standSentence(stand)),
       MODEL.notes && MODEL.notes.length ? h("div", {class: "lede"}, h("p", {class: "muted", text: W.validator_hinweise_blockieren_nicht}), issuesBlock(MODEL.notes)) : null,
       h("div", {class: "bar"}, toggle, exportSvg),
-      legend());
+      legend(),
+      matrixBlock(MODEL.matrix));
   }
 
   function open(id) {
@@ -2323,9 +2567,9 @@ function selectionPage() {
 
   function children(n) {
     if (!n.children.length) return null;
-    return card(null, n.kind === "hauptprozess" ? W.teilprozesse : W.arbeitsschritte, W.in_routenreihenfolge, null,
-      h("ul", {class: "plain"}, n.children.map(c => h("li", {class: "line"}, nodes.get(c).kind === "arbeitsschritt" ? phaseIcon(phaseOf(c)) : null, stepButton(c),
-        nodes.get(c).kind === "arbeitsschritt" && vorgang ? h("small", {text: PHASE[phaseOf(c)][0]}) : null))), false);
+    return card(null, W.arbeitsschritte, W.in_routenreihenfolge, null,
+      h("ul", {class: "plain"}, n.children.map(c => h("li", {class: "line"}, isStepKind(nodes.get(c).kind) ? phaseIcon(phaseOf(c)) : null, stepButton(c),
+        isStepKind(nodes.get(c).kind) && vorgang ? h("small", {text: PHASE[phaseOf(c)][0]}) : null))), false);
   }
 
   function outputPreviews(index) {
@@ -2333,7 +2577,7 @@ function selectionPage() {
     if (!list.length) return null;
     return h("div", {class: "stack"}, list.map(item => h("details", {class: "rawdata"},
       h("summary", null,
-        h("code", {text: item.pfad}),
+        h("code", {text: item.path}),
         item.draft ? [" ", h("span", {class: "badge b-open", text: W.output_draft})] : null,
         item.sha256 ? [" ", h("small", {text: item.sha256.slice(0, 15)})] : null),
       item.preview != null
@@ -2343,12 +2587,12 @@ function selectionPage() {
 
   function timeline(list) {
     return h("ol", {class: "timeline"}, list.map(([e, i]) => {
-      const key = MODEL.attempt_phases[i - 1], resume = e.wiedereinstieg || {};
-      const row = e.gewaehlte_route != null ? nodes.get(e.arbeitsschritt_ref).routes.find(r => r[0] === e.gewaehlte_route) : null;
+      const key = MODEL.attempt_phases[i - 1], resume = entryResume(e), stepId = entryStep(e), route = entryRoute(e);
+      const row = route != null && nodes.has(stepId) ? nodes.get(stepId).routes.find(r => r[0] === route) : null;
       return h("li", null, icon(PHASE[key][1], 16, {class: "ic " + PHASE_COLOR[key]}),
-        h("div", {class: "line"}, h("b", {text: String(i)}), "·", stepButton(e.arbeitsschritt_ref), W.versuch_6 + e.nummer + " ·", h("span", {text: PHASE[key][0]})),
-        key === "done" && row ? h("div", null, routeChip(e.arbeitsschritt_ref, row)) : null,
-        key === "waiting" ? [line(icon("hourglass", 14), resume.ausloeser ? W.weiter_wenn_2 + resume.ausloeser : W.der_verlauf_nennt_keinen_ausloser_fur),
+        h("div", {class: "line"}, h("b", {text: String(i)}), "·", stepButton(stepId), W.versuch_6 + entryNum(e) + " ·", h("span", {text: PHASE[key][0]})),
+        key === "done" && row ? h("div", null, routeChip(stepId, row)) : null,
+        key === "waiting" ? [line(icon("hourglass", 14), resume.trigger ? W.weiter_wenn_2 + resume.trigger : W.der_verlauf_nennt_keinen_ausloser_fur),
           resume.continuation_ref ? h("small", {text: W.fortsetzung_in_2 + resume.continuation_ref}) : null] : null,
         outputPreviews(i),
         attemptTriad(i, true));
@@ -2357,7 +2601,7 @@ function selectionPage() {
 
   function chain(id) {
     const list = [];
-    for (let c = id; c && nodes.has(c) && nodes.get(c).kind !== "vorgang"; c = nodes.get(c).parent) list.unshift(c);
+    for (let c = id; c && nodes.has(c) && !isCaseKind(nodes.get(c).kind); c = nodes.get(c).parent) list.unshift(c);
     return list;
   }
 
@@ -2397,14 +2641,28 @@ function selectionPage() {
     }
     const fieldLine = key => own(n.meta_field_lines || {}, key) || (n.meta_lines ? n.meta_lines.join("–") : 1);
     const fieldOrigin = key => originOf(n, W.dateikopf + " · " + key, fieldLine(key));
+    const handoffOrigin = ho => {
+      const producer = nodes.get(ho.from_step);
+      const lineNo = ho.source_line || 1;
+      if (producer) {
+        const sec = producer.sections.find((part, i) => part.line <= lineNo && (!producer.sections[i + 1] || producer.sections[i + 1].line > lineNo));
+        return originOf(producer, (sec && sec.heading) || W.ausgaben_und_wirkungen, lineNo);
+      }
+      const p = ho.source_path || short(ho.from_step);
+      return sourceControl(p + W.zeile_3 + lineNo, W.arbeitsschritt + " · " + p + W.zeile_3 + lineNo,
+        p + W.zeile_3 + lineNo + (ho.source_revision ? "\nRevision: " + ho.source_revision : ""), "source-ref");
+    };
     // Declared Core fields remain readable even when their matching body section is absent.
-    for (const [key, area] of [["eingaben", "inputs"], ["ausgaben", "outputs"], ["pruefung", "check"]]) {
+    for (const [key, area] of [["inputs", "inputs"], ["outputs", "outputs"], ["check", "check"]]) {
       if (n.meta[key] != null) add(area, sourced(n, fieldLine(key), value(n.meta[key], ref)), fieldOrigin(key));
     }
-    const parent = nodes.get(n.parent);
-    if (parent && parent.meta.ergebnis != null) add("job", [h("h4", {text: W.tragt_bei_zu}), h("p", null, value(parent.meta.ergebnis))],
-      originOf(parent, W.dateikopf + " · ergebnis", own(parent.meta_field_lines || {}, "ergebnis") || (parent.meta_lines ? parent.meta_lines[0] : 1)));
-    if (leistung().ergebnis != null) add("job", h("p", null, leistungRef()), originOf(hp, W.dateikopf + " · leistung", own(hp.meta_field_lines || {}, "leistung") || (hp.meta_lines ? hp.meta_lines[0] : 1)));
+    if (Array.isArray(n.incoming_handoffs) && n.incoming_handoffs.length) {
+      add("inputs", h("ul", {class: "plain"}, n.incoming_handoffs.map(ho => h("li", {class: "note"},
+        W.declared_handoff, nodes.has(ho.from_step) ? stepButton(ho.from_step) : short(ho.from_step),
+        " (" + ho.route + ": " + ho.output + " → " + ho.input + ")"))),
+        n.incoming_handoffs.map(handoffOrigin));
+    }
+    if (leistung().summary != null) add("job", h("p", null, leistungRef()), originOf(hp, W.dateikopf + " · result", own(hp.meta_field_lines || {}, "result") || (hp.meta_lines ? hp.meta_lines[0] : 1)));
     if (n.meta.customer_touchpoint === "sacred") add("authority", sacredPill(), fieldOrigin("customer_touchpoint"));
     if (n.meta.gate != null) {
       if (!groups.has("authority")) groups.set("authority", []);
@@ -2416,9 +2674,14 @@ function selectionPage() {
       h("tbody", null, n.routes.map(([route, target, targetTitle, dir]) => h("tr", null,
         h("td", null, h("b", {text: route})),
         h("td", null, dir === "end" ? W.ende + targetTitle : nodes.has(target) ? stepButton(target, targetTitle) : targetTitle),
-        h("td", null, h("span", {class: "tag"}, icon(DIR_ICON[dir], 14), {forward: W.weiter, back: W.schleife, end: W.ende_2}[dir]),
-          entriesOf(id).filter(([e]) => e.gewaehlte_route === route).map(([e, i]) => h("small", {text: W.gewahlt_in_versuch + e.nummer + W.laufpfad_eintrag_2 + i}))))))));
-    add("flow", routes, fieldOrigin("routen"));
+        h("td", null, h("span", {class: "tag"}, icon(DIR_ICON[dir], 14), {forward: W.weiter, neutral: W.route_neutral, back: W.schleife, end: W.ende_2}[dir]),
+          entriesOf(id).filter(([e]) => entryRoute(e) === route).map(([e, i]) => h("small", {text: W.gewahlt_in_versuch + entryNum(e) + W.laufpfad_eintrag_2 + i}))))))));
+    const outgoingHandoffs = Array.isArray(n.handoffs) && n.handoffs.length
+      ? h("ul", {class: "plain"}, n.handoffs.map(ho => h("li", {class: "note"},
+          W.declared_handoff_out, nodes.has(ho.to_step) ? stepButton(ho.to_step) : short(ho.to_step),
+          " (" + ho.route + ": " + ho.output + " → " + ho.input + ")")))
+      : null;
+    add("flow", [routes, outgoingHandoffs], [fieldOrigin("routes"), ...(n.handoffs || []).map(handoffOrigin)]);
     const section = (area, cls = "") => {
       const items = areaContent(area);
       if (!items.length) return null;
@@ -2436,8 +2699,8 @@ function selectionPage() {
         identity: (r, k) => ({id: "ist-row-" + k, title: linked[k].file + W.zeile_3 + r.line}),
         activity: (r, k) => deep(linked[k].page, "n-" + r.nr, r.activity.name, false),
         target: r => h("div", null, (r.move.resolved || []).filter(t => t.ref !== id).map(t =>
-          t.status === "found" ? deep(t.page, t.ref, "→ AS " + t.title, false)
-            : h("span", {class: "badge b-open", text: "AS " + short(t.ref) + (t.status === "missing" ? W.in_keiner_leistung_dieser_ansicht : W.in_mehreren_leistungen)})),
+          t.status === "found" ? deep(t.page, t.ref, "→ " + W.mark_step + " " + t.title, false)
+            : h("span", {class: "badge b-open", text: W.mark_step + " " + short(t.ref) + (t.status === "missing" ? W.in_keiner_leistung_dieser_ansicht : W.in_mehreren_leistungen)})),
           r.move.removed ? h("span", {class: "tag", text: W.entfallt_vorschlag_2}) : null),
       }), necessityLegend()], "wide", "s-necessity") : null;
     for (const [k, x] of linked.entries()) {
@@ -2449,23 +2712,25 @@ function selectionPage() {
       opens.map(x => h("span", {class: "source-ref", text: x.heading + W.zeile_3 + x.line})),
       h("ul", {class: "execution-list"}, opens.map(x => h("li", null, icon("q", 20), h("div", null,
         jumpButton(x.anchor, x.content, "plain"), h("small", {text: x.heading + W.zeile_3 + x.line}))))), "", "s-open") : null;
-    const ownerKeys = VOCABULARY.owners.filter(k => n.meta[k] != null && n.meta[k] !== "");
-    const owners = [...ownerKeys.map(k => sourced(n, fieldLine(k), value(n.meta[k]))),
-      ...(n.owners || []).map(x => sourced(n, x.line, inline(x.spans)))];
+    const metaOwner = n.meta.owner != null && String(n.meta.owner).trim() !== ""
+      ? kv(W.ausfuehrung, sourced(n, fieldLine("owner"), value(n.meta.owner))) : null;
+    const metaPhase = n.meta.phase != null && String(n.meta.phase).trim() !== ""
+      ? kv(W.phase_label, sourced(n, fieldLine("phase"), value(n.meta.phase))) : null;
+    const owners = (n.owners || []).map(x => sourced(n, x.line, inline(x.spans)));
     const owner = owners.length ? kv(W.verantwortlich, owners) : null;
     const contact = n.meta.customer_touchpoint;
     const touchpoint = contact ? kv(W.kundenkontakt, sourced(n, fieldLine("customer_touchpoint"),
       contact === "sacred" ? sacredPill() : h("span", {title: contact, text: W.menschlich_standard}))) : null;
-    const part = nodes.get(n.parent);
     const jobPart = parts.find(p => p.area === "job");
-    put(sheetNav(crumbs([vorgang ? crumb("V", vorgangTitle, () => open(vorgang.id)) : null,
+    const standNum = stNumber(stand);
+    put(sheetNav(crumbs([vorgang ? crumb(W.mark_case, vorgangTitle, () => open(vorgang.id)) : null,
       ...chain(id).map(c => crumb(KIND[nodes.get(c).kind][0], titleOf(c), c === id ? null : () => open(c)))], toMap)),
-      sheetHead("AS", W.arbeitsschritt,
+      sheetHead(W.mark_step, W.arbeitsschritt,
         [n.title ? kv(W.name, h("h1", {text: n.title, title: n.path + W.zeile_3 + n.title_line})) : null,
           n.job_summary ? kv(W.auftrag, sourced(n, jobPart ? (jobPart.blocks.find(b => b.type === "para") || jobPart).line : metaLine, inline(n.job_summary))) : null,
-          part ? kv(W.gehort_zu, [stepButton(part.id), " · ", stepButton(hp.id)]) : null],
-        [owner, touchpoint, kv(vorgang ? W.fortschritt : W.stand, [vorgang ? sourced(vorgang, vorgang.meta_lines ? vorgang.meta_lines[0] : 1, [standBadge(stand), stagePill(stand), leistungPill(stand),
-          stand.step ? stepButton(stand.step, stand.step_title) : null, stand.nummer ? h("small", {text: W.versuch_2 + stand.nummer}) : null]) : h("small", {text: rev8(revision), title: String(revision)}), fileStand(n)]),
+          nodes.has(n.parent) ? kv(W.gehort_zu, stepButton(hp.id)) : null],
+        [metaOwner, metaPhase, owner, touchpoint, kv(vorgang ? W.fortschritt : W.stand, [vorgang ? sourced(vorgang, vorgang.meta_lines ? vorgang.meta_lines[0] : 1, [standBadge(stand), stagePill(stand), leistungPill(stand),
+          stand.step ? stepButton(stand.step, stand.step_title) : null, standNum ? h("small", {text: W.versuch_3 + standNum}) : null]) : h("small", {text: rev8(revision), title: String(revision)}), fileStand(n)]),
           kv(W.schicht, [vorgang ? W.vorgang : W.definition, " ", h("span", {class: "tag", text: vorgang ? W.vorgang_chip : W.definition_chip})])]),
         row(section("job"), section("inputs"), section("processing")),
       areaContent("handgrips").length ? row(section("handgrips", "wide"), h("div", {class: "stack"}, section("outputs"), section("check")))
@@ -2474,27 +2739,28 @@ function selectionPage() {
       extras.length ? row(extras) : null,
       row(nec, openSection),
       vorgang && entriesOf(id).length ? row(sheetSection(null, W.versuche, W.jeder_eintrag_dieses_schritts_im_verlauf,
-        originOf(vorgang, "laufpfad", vorgang.meta_lines ? vorgang.meta_lines[0] : 1), timeline(entriesOf(id)), "full")) : null,
-      h("div", {id: "sheet-meta"}, rawDetails(W.alle_angaben_aus_dem_dateikopf, withoutKeys(n.meta, ["type", "id", "laufpfad", "hauptprozess_revision"]), ref)), footer());
+        originOf(vorgang, historyField, vorgang.meta_lines ? vorgang.meta_lines[0] : 1), timeline(entriesOf(id)), "full")) : null,
+      h("div", {id: "sheet-meta"}, rawDetails(W.alle_angaben_aus_dem_dateikopf, withoutKeys(n.meta, ["type", "id", "attempts", "process_revision"]), ref)), footer());
     document.title = W.arbeitsschritt + ": " + title(n);
   }
 
   function sheet(id) {
     const n = nodes.get(id);
-    if (n.kind === "vorgang") return vorgangSheet();
-    if (n.kind === "arbeitsschritt") return workstepSheet(n);
+    if (isCaseKind(n.kind)) return vorgangSheet();
+    if (isStepKind(n.kind)) return workstepSheet(n);
     sheetMode(false);
     const [mark, level] = KIND[n.kind], phase = "";
     const gate = n.meta.gate === "human", sacred = n.meta.customer_touchpoint === "sacred";
     const cards = [];
-    put(crumbs([vorgang ? crumb("V", vorgangTitle, () => open(vorgang.id)) : null, ...chain(id).map(c => crumb(KIND[nodes.get(c).kind][0], titleOf(c), c === id ? null : () => open(c)))], toMap),
+    put(crumbs([vorgang ? crumb(W.mark_case, vorgangTitle, () => open(vorgang.id)) : null, ...chain(id).map(c => crumb(KIND[nodes.get(c).kind][0], titleOf(c), c === id ? null : () => open(c)))], toMap),
       h("header", {class: "head"}, markHead(mark, level),
         h("div", {class: "headmain"}, h("h1", {text: title(n)}),
           h("div", {class: "pills"}, phase ? badge(phase) : null, gate ? gatePill() : null, sacred ? sacredPill() : null),
           vorgang ? h("div", null, standSentence(stand)) : null)),
       nodeTriad(id),
+      matrixBlock(MODEL.matrix),
       h("div", {class: "grid"}, cards, sectionCards(n), children(n)),
-      rawDetails(W.alle_angaben_aus_dem_dateikopf, withoutKeys(n.meta, ["type", "id", "laufpfad", "hauptprozess_revision"]), ref),
+      rawDetails(W.alle_angaben_aus_dem_dateikopf, withoutKeys(n.meta, ["type", "id", "attempts", "process_revision"]), ref),
       footer());
     document.title = level + ": " + title(n);
   }
@@ -2503,14 +2769,15 @@ function selectionPage() {
     sheetMode(false);
     const st = stand;
     const possible = st.kind === "waiting" ? st.routes.filter(r => r[3] !== "end" && view.phase[r[1]] === "possible") : [];
-    put(crumbs([crumb("V", vorgangTitle)], toMap),
-      h("header", {class: "head"}, markHead("V", W.vorgang),
+    put(crumbs([crumb(W.mark_case, vorgangTitle)], toMap),
+      h("header", {class: "head"}, markHead(W.mark_case, W.vorgang),
         h("div", {class: "headmain"}, h("h1", {text: vorgangTitle}), h("div", {class: "pills"}, standBadge(st), stagePill(st), leistungPill(st)), h("div", null, standSentence(st)),
           possible.length ? kv(W.laut_routen_moglich_3, [possible.map(r => h("span", {class: "tag", text: r[2]})), W.aus_2 + quote(st.step_title)]) : null)),
       nodeTriad(vorgang.id),
-      h("div", {class: "grid"}, card(null, W.verlauf, W.jeder_eintrag_in_reihenfolge_der_datei, vorgang.path + " · laufpfad", timeline(entries.map((e, i) => [e, i + 1])), true),
+      matrixBlock(MODEL.matrix),
+      h("div", {class: "grid"}, card(null, W.verlauf, W.jeder_eintrag_in_reihenfolge_der_datei, vorgang.path + " · " + historyField, timeline(entries.map((e, i) => [e, i + 1])), true),
         sectionCards(vorgang)),
-      rawDetails(W.alle_angaben_aus_dem_dateikopf, withoutKeys(vorgang.meta, ["type", "id", "laufpfad"]), ref),
+      rawDetails(W.alle_angaben_aus_dem_dateikopf, withoutKeys(vorgang.meta, ["type", "id", "attempts"]), ref),
       footer());
     document.title = W.vorgang_2 + vorgangTitle;
   }
@@ -2533,12 +2800,14 @@ function selectionPage() {
   window.addEventListener("hashchange", render);
   if (render() && vorgang && position) {
     const box = boxElement(position.key);
-    /* Scroll by arithmetic: scrollIntoView would move the browser's sequential focus start past the page head. */
+    /* Scroll only the map container; scrolling window moves the initial viewport past the page head (S8). */
     const wrap = document.querySelector("#map-view .wrap");
     if (box && wrap) {
       const r = box.getBoundingClientRect(), w = wrap.getBoundingClientRect();
       wrap.scrollLeft += r.left + r.width / 2 - (w.left + w.width / 2);
-      if (r.top < 0 || r.bottom > window.innerHeight) window.scrollBy(0, r.top + r.height / 2 - window.innerHeight / 2);
+      if (wrap.scrollHeight > wrap.clientHeight) {
+        wrap.scrollTop += r.top + r.height / 2 - (w.top + w.height / 2);
+      }
     }
   }
 }
@@ -2547,7 +2816,7 @@ if (MODEL.kind === "overview") overviewPage();
 else if (MODEL.not_judged) notJudgedPage();
 else if (MODEL.issues.length) refusedPage();
 else if (MODEL.kind === "system-view") systemViewPage();
-else if (MODEL.kind === "ist-prozess") istPage();
+else if (MODEL.kind === "as-is-process") istPage();
 else selectionPage();
 }
 </script>

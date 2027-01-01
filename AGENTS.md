@@ -11,10 +11,10 @@ Keep claims in definitions, records, reviews and completion reports with their s
 1. **Folders and Markdown are the architecture.** Extend an existing home before creating a system. (ICM folder-directed work; OKF directory bundles.)
 2. **Keep Core minimal.** OKF requires `type`; justify each additional required Core field in its commit.
 3. **Keep the interface fixed.** Apply the [Core boundary](02_protocol/ontology.md#enforcement-and-completion) when assigning validation, execution or business judgement; Git owns transport.
-4. **Separate Hauptprozess and Vorgang.** A Vorgang binds a Hauptprozess revision and never changes it; its work and evidence live in that Vorgang. Continuing records change only through permitted [writeback](02_protocol/binding.md#record-writeback).
+4. **Separate process and case.** A case binds a process revision and never changes it; its work and evidence live in that case. Continuing records change only through permitted [writeback](02_protocol/binding.md#record-writeback).
 5. **Load declared context.** Bound-input or completed-result changes create traceable revisions. Declared gates and permissions, not readability, govern human stops.
 6. **Keep review and authentication separate.** A `human:<id>` string proves neither identity nor approval. Agents do not produce human decisions.
-7. **Bind calculations.** Models may supply declared parameters; the sanctioned rule and deterministic check execute in the Arbeitsschritt or an earned [Capability](02_protocol/capabilities.md#when-to-extract).
+7. **Bind calculations.** Models may supply declared parameters; the sanctioned rule and deterministic check execute in the step or an earned [Capability](02_protocol/capabilities.md#when-to-extract).
 8. **Retrieve locally first.** Repair routing to an existing fact. Research only for an evidenced gap, requested freshness or explicit request.
 
 Put each rule at one authoritative home and delete superseded wording instead of appending a patch elsewhere. Every component must earn its place: name the reader that consumes it and what is lost without it, or delete it in the change that finds it. Apply [Necessity](02_protocol/impacts-method.md#necessity) to everything you add or touch. Keep one name per meaning under [Author or change](02_protocol/ontology.md#author-or-change).

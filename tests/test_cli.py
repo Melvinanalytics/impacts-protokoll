@@ -51,9 +51,9 @@ def test_large_quoted_and_plain_lists_keep_every_item_in_order(tmp_path):
     from tests.support import write_hauptprozess
 
     root = init_workspace(tmp_path / "workspace")
-    path = write_hauptprozess(root / "hauptprozesse" / "video") / "CONTEXT.md"
+    path = write_hauptprozess(root / "processes" / "video") / "CONTEXT.md"
     lines = path.read_text(encoding="utf-8").splitlines()
-    start = lines.index("  abnahme:") + 1
+    start = lines.index("  acceptance:") + 1
     end = start
     while end < len(lines) and lines[end].startswith("  - "):
         end += 1
@@ -61,9 +61,9 @@ def test_large_quoted_and_plain_lists_keep_every_item_in_order(tmp_path):
     for quote in ("", "'"):
         entries = [f"  - {quote}{item}{quote}" for item in expected]
         path.write_text("\n".join(lines[:start] + entries + lines[end:]) + "\n", encoding="utf-8")
-        assert load_frontmatter(path)["leistung"]["abnahme"] == expected
+        assert load_frontmatter(path)["result"]["acceptance"] == expected
         report = validate(root)
-        assert report.valid and report.judged["hauptprozess"] == 1
+        assert report.valid and report.judged["process"] == 1
 
 
 class CliTests(unittest.TestCase):
@@ -123,8 +123,8 @@ class CliTests(unittest.TestCase):
                 self.assertEqual(0, main(["validate", str(target)]))
 
         self.assertEqual(
-            f"impacts validate {PIN} against pin {PIN}: 0 Hauptprozesse, 0 Teilprozesse, "
-            "0 Arbeitsschritte, 0 Vorgänge, 0 Versuche judged; 0 Vorgänge not judged; 0 definition trees outside hauptprozesse/\n",
+            f"impacts validate {PIN} against pin {PIN}: 1 workspaces, 0 processes, "
+            "0 steps, 0 cases judged; 0 cases not judged\n",
             default_stdout.getvalue(),
         )
         self.assertEqual("", default_stderr.getvalue())
@@ -133,7 +133,7 @@ class CliTests(unittest.TestCase):
         output = StringIO()
         with patch("importlib.metadata.distribution", side_effect=AssertionError("unexpected lookup")):
             with redirect_stdout(output):
-                self.assertEqual(0, main(["template", "arbeitsschritt"]))
+                self.assertEqual(0, main(["template", "step"]))
 
         self.assertNotEqual("", output.getvalue())
 
@@ -150,7 +150,7 @@ class CliTests(unittest.TestCase):
                 ["--help"],
                 ["--version"],
                 ["init", str(base / "new")],
-                ["template", "arbeitsschritt"],
+                ["template", "step"],
                 ["hash", str(attempt), "input.txt"],
                 ["not-a-command"],
             ]
@@ -227,7 +227,7 @@ class CliTests(unittest.TestCase):
             before = {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()}
             rejected = run("validate", str(target))
             self.assertEqual(1, rejected.returncode)
-            self.assertIn("routing.type: CONTEXT.md: Root type must be workspace or hauptprozess", rejected.stdout)
+            self.assertIn("routing.type: CONTEXT.md: Root type must be workspace or process", rejected.stdout)
             self.assertEqual("", rejected.stderr)
             self.assertEqual(before, {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()})
 
@@ -247,7 +247,7 @@ def test_validate_json_subprocess_reports_valid_and_invalid_without_text_leaks(t
     assert valid_report["plans"] == []
     assert valid_report["top_level_forms"] == {}
     assert valid_report["preview_pin"] is False
-    assert valid_report["report_version"] == 3
+    assert valid_report["report_version"] == 4
     assert valid_report["command"] == "validate"
     _assert_tool_metadata(valid_report["tool"])
     assert valid_report["issues"] == []
@@ -282,7 +282,7 @@ def test_hash_json_subprocess_reports_digest_and_expected_failure(tmp_path):
     assert set(report) == {
         "report_version", "command", "tool", "issues", "references", "attempt", "surfaces"
     }
-    assert report["report_version"] == 3
+    assert report["report_version"] == 4
     assert report["command"] == "hash"
     _assert_tool_metadata(report["tool"])
     assert report["issues"] == []
@@ -318,8 +318,8 @@ def test_validate_json_subprocess_reports_tampered_attempt_hash(tmp_path):
     assert report["valid"] is False
     assert any(
         issue["code"] == "binding.reference_digest"
-        and issue["path"] == "vorgaenge/video-001/CONTEXT.md"
-        and "vorgaenge/video-001/start/001/output/ergebnis.md" in issue["message"]
+        and issue["path"] == "cases/video-001/CONTEXT.md"
+        and "cases/video-001/start/001/output/ergebnis.md" in issue["message"]
         for issue in report["issues"]
     )
 
@@ -328,7 +328,7 @@ def test_validate_json_subprocess_escapes_unicode_root_and_issue_paths(tmp_path)
     from impacts_protocol import init_workspace
 
     root = init_workspace(tmp_path / "workspace-ü")
-    (root / "hauptprozesse" / "café").mkdir()
+    (root / "processes" / "café").mkdir()
 
     result = _run_cli(tmp_path, "validate", root, "--json")
 

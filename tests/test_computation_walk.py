@@ -248,12 +248,12 @@ def test_record_cannot_open_an_attempt_or_choose_code(retained, fault):
     path = retained / "closed-attempt.json"
     record = json.loads(path.read_text())
     if fault == "open":
-        record["status"] = "aktiv"
+        record["status"] = "active"
     if fault == "redirect":
         record["rule"]["path"] = "other.py"
         shutil.copyfile(retained / "run.py", retained / "other.py")
         record["rule"]["sha256"] = "sha256:" + hashlib.sha256((retained / "other.py").read_bytes()).hexdigest()
     text = json.dumps(record)
-    path.write_text('{"status":"aktiv",' + text[1:] if fault == "duplicate" else text)
+    path.write_text('{"status":"active",' + text[1:] if fault == "duplicate" else text)
     process = replay(retained)
     assert process.returncode == 1 and process.stderr and not process.stdout

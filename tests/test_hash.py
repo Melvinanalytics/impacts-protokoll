@@ -16,7 +16,7 @@ from impacts_protocol.cli import main
 
 
 def _canonical(attempt: Path, files: dict[str, str]) -> list[dict]:
-    return [{"pfad": path, "sha256": "sha256:" + hashlib.sha256((attempt / path).read_bytes()).hexdigest()}
+    return [{"path": path, "sha256": "sha256:" + hashlib.sha256((attempt / path).read_bytes()).hexdigest()}
             for path in sorted(files, key=lambda name: name.encode("utf-8"))]
 
 
@@ -52,8 +52,8 @@ def test_directory_surface_collects_files_recursively_in_path_byte_order():
 def test_file_references_match_frozen_raw_byte_vector(tmp_path):
     attempt = _attempt(tmp_path, {"input/a.md": "abc", "input/empty": ""})
     assert file_references(attempt, ["input"]) == [
-        {"pfad": "input/a.md", "sha256": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
-        {"pfad": "input/empty", "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+        {"path": "input/a.md", "sha256": "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+        {"path": "input/empty", "sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
     ]
 
 

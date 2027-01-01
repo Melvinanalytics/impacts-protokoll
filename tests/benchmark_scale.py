@@ -38,23 +38,24 @@ def source_identity() -> dict[str, str]:
 
 def measure(base: Path, count: int, repetitions: int) -> dict:
     root, _ = committed_workspace(base)
-    step = root / "hauptprozesse/video/produktion/start/CONTEXT.md"
+    step = root / "processes/video/start/CONTEXT.md"
     definition = read_context(step)
-    definition["eingaben"] = ["input/items"]
+    definition["inputs"] = ["input/items"]
     replace_context(step, definition)
-    git(root, "add", "hauptprozesse")
+    git(root, "add", "processes")
     git(root, "commit", "-qm", "declare source files")
-    revision = git(root, "rev-parse", "HEAD:hauptprozesse/video")
-    vorgang = root / "vorgaenge/video-001"
-    attempt = make_attempt(vorgang, "start", 1)
+    revision = git(root, "rev-parse", "HEAD:processes/video")
+    case = root / "cases/video-001"
+    attempt = make_attempt(case, "start", 1)
     (fixture_path(attempt, "input/items")).mkdir()
     payload = b"synthetic scale input\n"
     for index in range(count):
         (fixture_path(attempt, "input/items") / f"item-{index:06}.txt").write_bytes(payload)
     references = fixture_references(attempt, ["input/items"])
     write_vorgang(root, "video-001", revision, [{
-        "arbeitsschritt_ref": "arbeitsschritt:start", "nummer": 1,
-        "status": "aktiv", "gelesen": references,
+        "step_ref": "step:start", "number": 1,
+        "status": "active", "status_since": "2026-08-30T09:00:00+02:00",
+        "read": references,
     }])
     environment = {**os.environ, "PYTHONPATH": str(ROOT / "src"),
                    "PYTHONDONTWRITEBYTECODE": "1"}
@@ -66,11 +67,11 @@ def measure(base: Path, count: int, repetitions: int) -> dict:
             env=environment, capture_output=True, text=True, timeout=300,
         )
         elapsed = time.perf_counter() - start
-        if result.returncode or result.stdout or result.stderr:
+        if result.returncode or result.stderr or "1 cases judged" not in result.stdout:
             raise RuntimeError(f"Validation changed: {result.returncode}: {result.stdout} {result.stderr}")
         observations.append(elapsed)
     return {"input_files": count, "input_bytes": count * len(payload),
-            "hauptprozess_files": 4, "runs": 1, "attempts": 1,
+            "process_files": 4, "cases": 1, "attempts": 1,
             "references": references, "seconds": observations,
             "median_seconds": statistics.median(observations)}
 

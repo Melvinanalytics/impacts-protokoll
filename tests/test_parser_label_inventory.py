@@ -43,17 +43,18 @@ def inventory():
         for shape in shapes:
             add(shape, PROJECT, '_shaped')
     add(project.OWNER_LABELS, PROJECT, 'step_owners')
-    add([project.REMOVED], PROJECT, 'necessity')
+    removed = [project.REMOVED] if isinstance(project.REMOVED, str) else project.REMOVED
+    add(removed, PROJECT, 'necessity')
     add(literal(COLD, 'recognized', '_fields'), COLD, '_fields')
     # Literal labels in regexes or small loops; test below checks their owning code.
     groups = [
-        ("src/impacts_protocol/validator.py", "_declared_stores", ["Ablage:"]),
+        ("src/impacts_protocol/validator.py", "_declared_stores", ["Store:"]),
         ("src/impacts_protocol/topology.py", "_read_level", ["Form:"]),
         ("src/impacts_protocol/topology.py", "_declares_itself", ["Form:"]),
-        (PROJECT, 'source_kinds', ['Quell-Eingabe', 'Datenart']),
+        (PROJECT, 'source_kinds', ['Source input', 'Data kind']),
         ('src/impacts_protocol/view/selection.py', 'record_stages', ['Stage', 'Stufe']),
-        (COLD, '_hauptprozess_call', ['Aufruf-ID', 'Capability-Pfad', 'Capability-Revision', 'Operation']),
-        (COLD, '_hauptprozess_source', ['Quell-Eingabe', 'Herkunft', 'Ursprung', 'Stand', 'Erforderliche Kontrolle']),
+        (COLD, '_process_call', ['Call ID', 'Capability path', 'Capability revision', 'Operation']),
+        (COLD, '_process_source', ['Source input', 'Data kind', 'Source identity', 'Origin', 'Source state', 'Required control']),
         (COLD, '_check_loop_bounds', ['Loop bound']),
         (COLD, '_execute_capability', ['Operation']),
         (COLD, 'walk', ['Befund: fehlt']),
@@ -71,10 +72,14 @@ def inventory():
     import sys
     sys.path.insert(0, str(ROOT / '06_evaluations'))
     from reference_files import HandoffMapping, parse_handoff_mappings
-    parsed = parse_handoff_mappings('Bei Route `bestanden`: `output/a.md -> arbeitsschritt:b:material/a.md`.')
+    parsed = parse_handoff_mappings('On route `bestanden`: `output/a.md -> step:b:material/a.md`.')
     assert parsed == [HandoffMapping('bestanden', 'output/a.md', 'b', 'material/a.md')]
-    add(['Bei Route'], COLD, '_hauptprozess_handoff')
-    add(['Bei Route'], '06_evaluations/offer-walk/run.py', 'bound_inputs')
+    from impacts_protocol import reference_files as core_ref_files
+    assert 'On route' in core_ref_files.HANDOFF_MAPPING_RE.pattern
+    add(['On route'], COLD, '_process_handoff')
+    add(['On route'], '06_evaluations/offer-walk/run.py', 'bound_inputs')
+    add(['On route'], 'src/impacts_protocol/reference_files.py', 'parse_handoff_mappings_with_lines')
+    add(['On route'], PROJECT, 'parse_declared_handoffs')
     # Router sections and the table-contract marker are module-level constants of topology.py.
     from impacts_protocol import topology
     assert topology.SECTIONS == (("Overview", "Übersicht"), ("What to load", "Was laden"))
@@ -88,10 +93,9 @@ def inventory():
     page = (ROOT / page_path).read_text()
     add(project.SUBJECT_HEADINGS, 'src/impacts_protocol/view/selection.py', 'subject_record')
     assert 'SUBJECT_HEADINGS' in (ROOT / 'src/impacts_protocol/view/selection.py').read_text()
-    assert 'VOCABULARY.headings' in page and 'VOCABULARY.execution' in page and 'VOCABULARY.owners' in page
+    assert 'VOCABULARY.headings' in page and 'VOCABULARY.execution' in page
     add(project.PAGE_HEADINGS, page_path, 'headingText')
     add(project.EXECUTION, page_path, 'workstepSheet')
-    add(project.OWNER_LABELS, page_path, 'workstepSheet')
     # Fixed placeholders in the offer blank are Markdown labels, not field inference.
     renderer = (ROOT / '06_evaluations/offer-walk/run.py').read_text().split('def fill_offer(', 1)[1].split('def open_offer(', 1)[0]
     for key in ('offer_id', 'version', 'customer_id', 'request_ref', 'positions', 'total'):
@@ -100,16 +104,22 @@ def inventory():
     return dict(found)
 
 
-
 def spellings():
     """Preserve exact spelling for case-sensitive interfaces, including data-kind values."""
-    names = ['Ablage:', 'Form:', 'Working language:', 'View:', 'Quell-Eingabe', 'Datenart', 'Subject', 'Gegenstand', 'Stage', 'Stufe', 'Aufruf-ID',
-             'Capability-Pfad', 'Capability-Revision', 'Operation', 'Herkunft', 'Ursprung',
-             'Stand', 'Erforderliche Kontrolle', 'Loop bound', 'Bei Route', 'Befund: fehlt',
-             'Pflichtfelder', 'Overview', 'Übersicht', 'What to load', 'Was laden', 'impacts:table-contract']
+    names = [
+        'Store:', 'Form:', 'Working language:', 'View:',
+        'Source input', 'Data kind',
+        'Subject', 'Gegenstand', 'Stage', 'Stufe',
+        'Call ID', 'Capability path', 'Capability revision', 'Operation',
+        'Source identity', 'Origin', 'Source state', 'Required control',
+        'Loop bound', 'On route', 'Befund: fehlt',
+        'Pflichtfelder', 'Overview', 'Übersicht', 'What to load', 'Was laden',
+        'impacts:table-contract',
+    ]
     names += list(project.DATA_KINDS)
     names += list(literal(COLD, 'recognized', '_fields'))
     return {name.casefold(): name for name in names}
+
 
 def test_workspace_labels_drive_their_readers_only_outside_examples(tmp_path):
     from impacts_protocol.view import working_language
@@ -134,21 +144,21 @@ def test_handoff_label_drives_both_walk_readers_only_outside_comments_and_code()
     from reference_files import HandoffMapping, parse_handoff_mappings
 
     sample = (
-        'Bei Route `fehlerhaft` endet der Vorgang ohne Übergabe.\n'
-        'Hinweis zu Route `bestanden` in Prosa.\n'
-        '<!--\nBei Route `fehlerhaft`: `output/x.md -> arbeitsschritt:y:material/x.md`.\n-->\n'
-        '```markdown\nBei Route `fehlerhaft`: `output/x.md -> arbeitsschritt:y:material/x.md`.\n```\n'
-        '    Bei Route `fehlerhaft`: `output/x.md -> arbeitsschritt:y:material/x.md`.\n'
-        'Bei Route `bestanden`: `output/angebot.md -> arbeitsschritt:freigeben:material/angebot.md`.\n'
+        'On route `fehlerhaft` the case ends without handoff.\n'
+        'Note on route `bestanden` in prose.\n'
+        '<!--\nOn route `fehlerhaft`: `output/x.md -> step:y:material/x.md`.\n-->\n'
+        '```markdown\nOn route `fehlerhaft`: `output/x.md -> step:y:material/x.md`.\n```\n'
+        '    On route `fehlerhaft`: `output/x.md -> step:y:material/x.md`.\n'
+        'On route `bestanden`: `output/angebot.md -> step:freigeben:material/angebot.md`.\n'
     )
     assert parse_handoff_mappings(sample) == [
         HandoffMapping('bestanden', 'output/angebot.md', 'freigeben', 'material/angebot.md')
     ]
     for malformed in (
-        'Route `bestanden`: `output/a.md -> arbeitsschritt:b:material/a.md`.',
-        'Example: Bei Route `bestanden`: `output/a.md -> arbeitsschritt:b:material/a.md`.',
-        'Bei Route `bestanden`: `output/a.md -> arbeitsschritt:b:material/a.md`',
-        'Bei Route `bestanden`: `output/a.md -> arbeitsschritt:b/input/a.md`.',
+        'Route `bestanden`: `output/a.md -> step:b:material/a.md`.',
+        'Example: On route `bestanden`: `output/a.md -> step:b:material/a.md`.',
+        'On route `bestanden`: `output/a.md -> step:b:material/a.md`',
+        'On route `bestanden`: `output/a.md -> step:b/input/a.md`.',
     ):
         with pytest.raises(ValueError, match='malformed handoff mapping'):
             parse_handoff_mappings(malformed)

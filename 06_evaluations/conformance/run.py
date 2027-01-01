@@ -19,9 +19,10 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 MANIFEST_PATH = HERE / "cases.json"
-VORGANG_ASSETS = HERE / "fixtures" / "common-run-assets"
-REVISION_TOKEN = "@HAUPTPROZESS_REVISION@"
+CASE_ASSETS = HERE / "fixtures" / "common-run-assets"
+REVISION_TOKENS = ("@PROCESS_REVISION@", "@HAUPTPROZESS_REVISION@")
 HASH_PREFIX = "sha256:"
+CORPUS_PROTOCOL_LINE = ("v0", "14")
 FILESYSTEM_PROBES = {"case-sensitive", "path-component", "unicode-distinct"}
 
 
@@ -62,6 +63,12 @@ def _hex_bytes(value: Any, label: str) -> bytes:
         raise ConformanceError(f"{label} must be hexadecimal") from error
 
 
+def _manifest_process_path(manifest: dict[str, Any]) -> str:
+    raw = manifest.get("process_path", manifest.get("hauptprozess_path"))
+    _relative_path(raw, "process_path")
+    return str(raw)
+
+
 def _load_manifest(path: Path | None = None) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     manifest_path = path or MANIFEST_PATH
     try:
@@ -76,7 +83,7 @@ def _load_manifest(path: Path | None = None) -> tuple[dict[str, Any], list[dict[
         raise ConformanceError("cases.json needs integer corpus_version")
     if manifest["corpus_version"] != 1:
         raise ConformanceError("unsupported corpus_version")
-    _relative_path(manifest.get("hauptprozess_path"), "hauptprozess_path")
+    _manifest_process_path(manifest)
     base_fixture = _relative_path(manifest.get("base_fixture"), "base_fixture")
     if not (HERE / base_fixture).is_dir():
         raise ConformanceError(f"base fixture not found: {base_fixture.as_posix()}")
@@ -127,7 +134,9 @@ def _load_manifest(path: Path | None = None) -> tuple[dict[str, Any], list[dict[
         invalid_utf8_file = case.get("invalid_utf8_file")
         if invalid_utf8_file is not None:
             if not isinstance(invalid_utf8_file, dict) or set(invalid_utf8_file) != {
-                "parent", "name_hex", "content_hex"
+                "parent",
+                "name_hex",
+                "content_hex",
             }:
                 raise ConformanceError(f"{case_id}: invalid_utf8_file needs parent, name_hex, and content_hex")
             _relative_path(invalid_utf8_file["parent"], f"{case_id}.invalid_utf8_file.parent")
@@ -184,7 +193,7 @@ def _load_manifest(path: Path | None = None) -> tuple[dict[str, Any], list[dict[
         for field in ("expected_issue_paths", "expected_issue_messages"):
             if field in case:
                 values = case[field]
-                if command != "validate" or not _strings(values):
+                if not _strings(values):
                     raise ConformanceError(f"{case_id}: {field} must be non-empty strings")
                 if len(values) != len(case["expected"]["issue_codes"]):
                     raise ConformanceError(f"{case_id}: {field} must align with issue_codes")
@@ -252,24 +261,36 @@ def _validate_expected(case: dict[str, Any]) -> None:
     if codes != sorted(codes):
         raise ConformanceError(f"{case_id}: issue_codes must be sorted")
     if case["command"] == "validate":
-        if set(expected) - {"external_references_not_verified", "held", "plans"} != {"exit_code", "valid", "issue_codes", "not_judged"}:
+        if set(expected) - {"external_references_not_verified", "held", "plans", "superseded", "judged_cases"} != {
+            "exit_code",
+            "valid",
+            "issue_codes",
+            "not_judged",
+        }:
             raise ConformanceError(f"{case_id}: malformed validate expectation")
         if "plans" in expected:
             _checked_plans(expected["plans"])
+        if "superseded" in expected and not _strings(expected["superseded"]):
+            raise ConformanceError(f"{case_id}: superseded expectation must list non-empty case paths")
+        if "judged_cases" in expected and (type(expected["judged_cases"]) is not int or expected["judged_cases"] < 0):
+            raise ConformanceError(f"{case_id}: judged_cases expectation must be a nonnegative integer")
         count = expected.get("external_references_not_verified", 0)
         if type(count) is not int or count < 0:
             raise ConformanceError(f"{case_id}: external-store count must be a nonnegative integer")
         skipped = expected["not_judged"]
         if not isinstance(skipped, list) or any(
-            not isinstance(item, dict) or set(item) not in ({"path", "protocol"}, {"path", "protocol", "reason"})
+            not isinstance(item, dict)
+            or set(item) not in ({"path", "protocol"}, {"path", "protocol", "reason"})
             or ("reason" in item and (not isinstance(item["reason"], str) or not item["reason"]))
-            or not isinstance(item["path"], str) or not item["path"]
+            or not isinstance(item["path"], str)
+            or not item["path"]
             or (item["protocol"] is not None and not isinstance(item["protocol"], str))
             for item in skipped
         ):
             raise ConformanceError(f"{case_id}: malformed not_judged expectation")
         valid = expected["valid"]
-        if type(valid) is not bool or exit_code != (0 if valid else 1):
+        workspace_judged = not any(item["path"] == "CONTEXT.md" and "reason" not in item for item in skipped)
+        if type(valid) is not bool or exit_code != (0 if (valid and workspace_judged) else 1):
             raise ConformanceError(f"{case_id}: expected validity and exit code disagree")
         if valid != (not codes):
             raise ConformanceError(f"{case_id}: expected validity and issue codes disagree")
@@ -288,11 +309,16 @@ def _validate_references(references):
     if not isinstance(references, list):
         raise ConformanceError("references must be null or an array")
     for reference in references:
-        if not isinstance(reference, dict) or set(reference) != {"pfad", "sha256"}:
-            raise ConformanceError("reference needs pfad and sha256")
-        _relative_path(reference["pfad"], "reference.pfad")
+        if not isinstance(reference, dict) or set(reference) != {"path", "sha256"}:
+            raise ConformanceError("reference needs path and sha256")
+        _relative_path(reference["path"], "reference.path")
         digest = reference["sha256"]
-        if not isinstance(digest, str) or len(digest) != 71 or not digest.startswith(HASH_PREFIX) or any(c not in "0123456789abcdef" for c in digest[7:]):
+        if (
+            not isinstance(digest, str)
+            or len(digest) != 71
+            or not digest.startswith(HASH_PREFIX)
+            or any(c not in "0123456789abcdef" for c in digest[7:])
+        ):
             raise ConformanceError("reference digest must be lowercase SHA-256")
 
 
@@ -359,9 +385,7 @@ def _create_invalid_utf8_file(root: Path, specification: dict[str, Any]) -> None
         raise ConformanceError(f"cannot write invalid UTF-8 fixture file: {error}") from error
 
 
-def _open_probe_file(
-    path: Path, capability: str, unsupported_errnos: set[int]
-) -> None:
+def _open_probe_file(path: Path, capability: str, unsupported_errnos: set[int]) -> None:
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except OSError as error:
@@ -379,7 +403,6 @@ def _open_probe_file(
 def _path_component_probe_unsupported_errnos(platform: str) -> set[int]:
     unsupported = {errno.ENAMETOOLONG}
     if platform == "win32":
-        # Windows reports its over-limit component response as EINVAL.
         unsupported.add(errno.EINVAL)
     return unsupported
 
@@ -392,9 +415,7 @@ def _probe_filesystem_capability(root: Path, specification: dict[str, Any]) -> N
             probe_root = Path(directory)
             if kind == "case-sensitive":
                 _open_probe_file(probe_root / "CaseProbe", "case-sensitive paths", set())
-                _open_probe_file(
-                    probe_root / "caseprobe", "case-sensitive paths", {errno.EEXIST}
-                )
+                _open_probe_file(probe_root / "caseprobe", "case-sensitive paths", {errno.EEXIST})
             elif kind == "path-component":
                 length = specification["length"]
                 _open_probe_file(
@@ -432,40 +453,27 @@ def _add_bad_folders(root: Path, manifest: dict[str, Any], case: dict[str, Any])
         names.append("Bad_" + "x" * (length - len("Bad_")))
     if not names:
         return
-    hauptprozess = root / _relative_path(manifest["hauptprozess_path"], "hauptprozess_path")
-    context = (
+    process_dir = root / _relative_path(_manifest_process_path(manifest), "process_path")
+    step_context = (
         "---\n"
-        "type: teilprozess\n"
-        "id: teilprozess:filesystem-probe-{index}\n"
-        "ergebnis: Folder spelling is preserved for structural validation\n"
-        "---\n\n"
-        "# Synthetic folder probe\n"
-    )
-    workstep_context = (
-        "---\n"
-        "type: arbeitsschritt\n"
-        "id: arbeitsschritt:filesystem-probe-{index}\n"
-        "eingaben:\n"
+        "type: step\n"
+        "id: step:filesystem-probe-{index}\n"
+        "inputs:\n"
         "  - input/source.md\n"
-        "ausgaben:\n"
+        "outputs:\n"
         "  - output/result.md\n"
-        "pruefung: Synthetic fixture file is listed\n"
-        "routen:\n"
+        "check: Synthetic fixture file is listed\n"
+        "routes:\n"
         "  fertig: end:fertig\n"
         "---\n\n"
-        "# Synthetic folder workstep\n"
+        "# Synthetic folder step\n"
     )
     for index, name in enumerate(names, start=1):
-        folder = hauptprozess / name
+        folder = process_dir / name
         try:
             folder.mkdir()
-            (folder / "CONTEXT.md").write_text(context.format(index=index), encoding="utf-8")
-            step = folder / f"filesystem-probe-{index}"
-            step.mkdir()
-            (step / "CONTEXT.md").write_text(
-                workstep_context.format(index=index), encoding="utf-8"
-            )
-            actual_names = os.listdir(hauptprozess)
+            (folder / "CONTEXT.md").write_text(step_context.format(index=index), encoding="utf-8")
+            actual_names = os.listdir(process_dir)
         except OSError as error:
             raise ConformanceError(f"cannot create bad-folder fixture {name!r}: {error}") from error
         if name not in actual_names:
@@ -495,42 +503,71 @@ def _git(root: Path, *args: str) -> str:
 def _commit(root: Path, message: str) -> None:
     _git(
         root,
-        "-c", "user.name=Conformance Fixture",
-        "-c", "user.email=fixture@example.invalid",
-        "-c", "commit.gpgsign=false",
-        "-c", "maintenance.auto=false",
-        "commit", "--quiet", "-m", message,
+        "-c",
+        "user.name=Conformance Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "commit.gpgsign=false",
+        "-c",
+        "maintenance.auto=false",
+        "commit",
+        "--quiet",
+        "-m",
+        message,
     )
 
 
-def _bind_hauptprozess(root: Path, hauptprozess_path: str, *, orphan_source_commit: bool = False) -> None:
-    hauptprozess = _relative_path(hauptprozess_path, "hauptprozess_path")
+def _bind_process(root: Path, process_path: str, *, orphan_source_commit: bool = False) -> None:
+    process_dir = _relative_path(process_path, "process_path")
     _git(root, "init", "--quiet")
-    _git(root, "add", "--", hauptprozess.as_posix())
-    for capture in sorted((root / "vorgaenge").glob("*/_quellen")):
-        _git(root, "add", "--", capture.relative_to(root).as_posix())
-    for home in ("records", "grundlagen"):
+    _git(root, "add", "--", process_dir.as_posix())
+    for pattern in ("cases/*/_sources", "vorgaenge/*/_quellen"):
+        collection, rest = pattern.split("/", 1)
+        if (root / collection).is_dir():
+            for capture in sorted((root / collection).glob(rest)):
+                _git(root, "add", "--", capture.relative_to(root).as_posix())
+    for home in ("records", "foundations", "grundlagen"):
         if (root / home).is_dir():
             _git(root, "add", "--", home)
-    _commit(root, "conformance Hauptprozess fixture")
+    _commit(root, "conformance process fixture")
     source_commit = _git(root, "rev-parse", "HEAD")
     orphan_commit = ""
     if orphan_source_commit:
         tree = _git(root, "rev-parse", "HEAD^{tree}")
-        orphan_commit = _git(root, "-c", "user.name=Conformance Fixture",
-                             "-c", "user.email=fixture@example.invalid",
-                             "commit-tree", tree, "-m", "synthetic unreachable source")
-    revision = _git(root, "rev-parse", f"HEAD:{hauptprozess.as_posix()}")
-    vorgang_contexts = sorted((root / "vorgaenge").glob("*/CONTEXT.md"))
-    if not vorgang_contexts:
-        raise ConformanceError("Git-bound fixture has no Vorgang CONTEXT.md")
-    for path in vorgang_contexts:
+        orphan_commit = _git(
+            root,
+            "-c",
+            "user.name=Conformance Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit-tree",
+            tree,
+            "-m",
+            "synthetic unreachable source",
+        )
+    revision = _git(root, "rev-parse", f"HEAD:{process_dir.as_posix()}")
+    case_contexts = sorted((root / "cases").glob("*/CONTEXT.md")) + sorted(
+        (root / "vorgaenge").glob("*/CONTEXT.md")
+    )
+    if not case_contexts:
+        raise ConformanceError("Git-bound fixture has no case CONTEXT.md")
+    for path in case_contexts:
         text = path.read_text(encoding="utf-8")
-        if text.count(REVISION_TOKEN) != 1:
-            raise ConformanceError(f"Vorgang fixture needs one {REVISION_TOKEN} token: {path}")
-        path.write_text(text.replace(REVISION_TOKEN, revision).replace("@SOURCE_COMMIT@", source_commit).replace("@ORPHAN_COMMIT@", orphan_commit), encoding="utf-8")
+        token_count = sum(text.count(tok) for tok in REVISION_TOKENS)
+        if token_count != 1:
+            raise ConformanceError(f"Case fixture needs one revision token: {path}")
+        for tok in REVISION_TOKENS:
+            text = text.replace(tok, revision)
+        path.write_text(
+            text.replace("@SOURCE_COMMIT@", source_commit).replace("@ORPHAN_COMMIT@", orphan_commit),
+            encoding="utf-8",
+        )
     _git(root, "add", "--all")
-    _commit(root, "conformance Vorgang fixture")
+    _commit(root, "conformance case fixture")
+
+
+_bind_hauptprozess = _bind_process
 
 
 def _prepare_workspace(case: dict[str, Any], manifest: dict[str, Any], root: Path) -> None:
@@ -540,10 +577,27 @@ def _prepare_workspace(case: dict[str, Any], manifest: dict[str, Any], root: Pat
     base_fixture = HERE / _relative_path(manifest["base_fixture"], "base_fixture")
     _copy_tree(base_fixture, root)
     if case.get("git_binding"):
-        _copy_tree(VORGANG_ASSETS, root)
+        shutil.copyfile(CASE_ASSETS / "CONTEXT.md", root / "CONTEXT.md")
+        _copy_tree(CASE_ASSETS / "records", root / "records")
     fixture = case.get("fixture")
     if fixture is not None:
         _copy_tree(HERE / _relative_path(fixture, f"{case['id']}.fixture"), root)
+    if case.get("git_binding"):
+        asset_case = CASE_ASSETS / "cases" / "approval-001"
+        if (root / "cases" / "approval-001").is_dir():
+            for item in sorted(asset_case.rglob("*")):
+                if item.is_file():
+                    dest = root / "cases" / "approval-001" / item.relative_to(asset_case)
+                    if not dest.exists():
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(item, dest)
+        elif (root / "vorgaenge" / "approval-001").is_dir():
+            for item in sorted(asset_case.rglob("*")):
+                if item.is_file():
+                    dest = root / "vorgaenge" / "approval-001" / item.relative_to(asset_case)
+                    if not dest.exists():
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copyfile(item, dest)
     if "symlink" in case:
         link = case["symlink"]
         path = root / _relative_path(link["path"], "symlink.path")
@@ -562,13 +616,14 @@ def _prepare_workspace(case: dict[str, Any], manifest: dict[str, Any], root: Pat
     if invalid_utf8_file is not None:
         _create_invalid_utf8_file(root, invalid_utf8_file)
     if case.get("git_binding"):
-        _bind_hauptprozess(root, manifest["hauptprozess_path"], orphan_source_commit=case.get("orphan_source_commit", False))
+        process_rel = _manifest_process_path(manifest)
+        _bind_process(root, process_rel, orphan_source_commit=case.get("orphan_source_commit", False))
         history_fixture = case.get("history_fixture")
         if history_fixture is not None:
             _copy_tree(HERE / _relative_path(history_fixture, f"{case['id']}.history_fixture"), root)
-            hauptprozess = _relative_path(manifest["hauptprozess_path"], "hauptprozess_path")
-            _git(root, "add", "--", hauptprozess.as_posix())
-            _commit(root, "conformance current Hauptprozess update")
+            process_dir = _relative_path(process_rel, "process_path")
+            _git(root, "add", "--", process_dir.as_posix())
+            _commit(root, "conformance current process update")
         if _git(root, "status", "--porcelain"):
             raise ConformanceError(f"{case['id']}: fixture Git worktree is not clean")
 
@@ -601,20 +656,41 @@ def _parse_report(stdout: bytes) -> dict[str, Any]:
     return report
 
 
-def _check_diagnostics(issues, case):
+def _normalized_issue_path(raw_path: str, case: dict[str, Any], root: Path | None) -> str:
+    if case.get("command") != "hash" or root is None:
+        return raw_path
+    prefix = str(root) + os.sep
+    if raw_path == str(root):
+        return "."
+    if raw_path.startswith(prefix):
+        return Path(raw_path.removeprefix(prefix)).as_posix()
+    return raw_path
+
+
+def _check_diagnostics(
+    issues: list[dict[str, Any]],
+    case: dict[str, Any],
+    root: Path | None = None,
+    *,
+    check_messages: bool = True,
+) -> None:
     codes = case["expected"]["issue_codes"]
     paths = case.get("expected_issue_paths", [None] * len(codes))
-    messages = case.get("expected_issue_messages", [None] * len(codes))
+    messages = (
+        case.get("expected_issue_messages", [None] * len(codes))
+        if check_messages
+        else [None] * len(codes)
+    )
     records = list(zip(codes, paths, messages, strict=True))
-    matched = {}
+    matched: dict[int, int] = {}
 
-    def assign(index, seen):
-        # Overlapping substrings can require reassigning an earlier match.
+    def assign(index: int, seen: set[int]) -> bool:
         code, path, message = records[index]
         for i, issue in enumerate(issues):
             if i in seen or issue["code"] != code:
                 continue
-            if path is not None and issue["path"] != path:
+            issue_path = _normalized_issue_path(issue["path"], case, root)
+            if path is not None and issue_path != path:
                 continue
             if message is not None and message not in issue["message"]:
                 continue
@@ -631,17 +707,45 @@ def _check_diagnostics(issues, case):
         )
 
 
-def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, returncode: int) -> None:
+def _check_report(
+    report: dict[str, Any],
+    case: dict[str, Any],
+    root: Path,
+    returncode: int,
+    *,
+    check_messages: bool = True,
+) -> None:
     expected = case["expected"]
     command = case["command"]
     if command == "validate":
-        required = {"report_version", "command", "tool", "root", "valid", "issues", "not_judged", "external_references_not_verified", "release", "pin", "preview_pin", "judged", "not_judged_counts", "superseded", "external_references", "held", "top_level_forms", "workspace_judged", "protocol_citations_checked", "plans"}
+        required = {
+            "report_version",
+            "command",
+            "tool",
+            "root",
+            "valid",
+            "issues",
+            "not_judged",
+            "external_references_not_verified",
+            "release",
+            "pin",
+            "preview_pin",
+            "judged",
+            "not_judged_counts",
+            "superseded",
+            "external_references",
+            "held",
+            "top_level_forms",
+            "workspace_judged",
+            "protocol_citations_checked",
+            "plans",
+        }
     else:
         required = {"report_version", "command", "tool", "attempt", "surfaces", "references", "issues"}
     if set(report) != required:
         raise ConformanceError(f"report fields must be exactly {sorted(required)}")
-    if type(report["report_version"]) is not int or report["report_version"] != 3:
-        raise ConformanceError("report_version must be integer 3")
+    if type(report["report_version"]) is not int or report["report_version"] != 4:
+        raise ConformanceError("report_version must be integer 4")
     if report["command"] != command:
         raise ConformanceError("report command does not match invoked command")
     if command == "validate":
@@ -673,66 +777,173 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
             raise ConformanceError("each issue needs exactly code, path, message, and rule")
         if any(not isinstance(issue[field], str) or not issue[field] for field in ("code", "path", "message")):
             raise ConformanceError("issue code, path, and message must be non-empty strings")
-        if not isinstance(issue["rule"], str) or not issue["rule"].split("#")[0].endswith(".md") or "#" not in issue["rule"] or not issue["rule"].split("#", 1)[1]:
+        if (
+            not isinstance(issue["rule"], str)
+            or not issue["rule"].split("#")[0].endswith(".md")
+            or "#" not in issue["rule"]
+            or not issue["rule"].split("#", 1)[1]
+        ):
             raise ConformanceError("issue rule must be a non-empty Markdown anchor")
+        if command == "hash" and not issue["path"].startswith(str(root) + os.sep) and issue["path"] != str(root):
+            raise ConformanceError("hash issue path must stay inside the attempt workspace")
         issue_codes.append(issue["code"])
-    if "expected_issue_paths" in case or "expected_issue_messages" in case:
-        _check_diagnostics(issues, case)
     if sorted(issue_codes) != expected["issue_codes"]:
         raise ConformanceError(
             f"issue codes differ: expected {expected['issue_codes']}, got {sorted(issue_codes)}"
         )
+    if "expected_issue_paths" in case or (check_messages and "expected_issue_messages" in case):
+        _check_diagnostics(issues, case, root, check_messages=check_messages)
     if returncode != expected["exit_code"]:
         raise ConformanceError(f"process exit {returncode}; expected {expected['exit_code']}")
     if command == "validate":
+        if report["not_judged"] != expected["not_judged"]:
+            raise ConformanceError(
+                f"not_judged does not match expected records: got {report['not_judged']!r}, expected {expected['not_judged']!r}"
+            )
+        if report["workspace_judged"] is not (
+            not any(item["path"] == "CONTEXT.md" and not item.get("reason") for item in report["not_judged"])
+        ):
+            raise ConformanceError("workspace_judged must be false exactly when the root is not judged")
+        if type(report["preview_pin"]) is not bool or report["preview_pin"] is not False:
+            raise ConformanceError("preview_pin must be false without --preview-pin")
         if not isinstance(report["held"], list) or report["held"] != expected.get("held", []):
             raise ConformanceError("held rows differ from the frozen expectation")
         if not isinstance(report["release"], str) or not report["release"]:
             raise ConformanceError("release must be a non-empty string")
+        if re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", report["release"]) is None:
+            raise ConformanceError(f"release must be a vMAJOR.MINOR.PATCH tag, got {report['release']!r}")
+        if tuple(report["release"].split(".")[:2]) != CORPUS_PROTOCOL_LINE:
+            raise ConformanceError(
+                f"release {report['release']!r} is outside corpus protocol line {'.'.join(CORPUS_PROTOCOL_LINE)}"
+            )
+        if (
+            tool["name"] == "impacts-protocol"
+            and isinstance(tool["version"], str)
+            and report["release"] != f"v{tool['version']}"
+        ):
+            raise ConformanceError(
+                f"release {report['release']!r} disagrees with tool.version {tool['version']!r}"
+            )
         if report["pin"] is not None and not isinstance(report["pin"], str):
             raise ConformanceError("pin must be a string or null")
+        root_router = root / "CONTEXT.md"
+        if root_router.is_file() and not root_router.is_symlink():
+            try:
+                raw_root = root_router.read_text(encoding="utf-8-sig")
+            except OSError:
+                raw_root = ""
+            fm_match = re.match(r"\A---[ \t]*\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", raw_root, re.DOTALL)
+            if fm_match is not None and re.search(r"(?m)^type:[ \t]*['\"]?workspace['\"]?[ \t]*$", fm_match.group(1)):
+                pin_lines = re.findall(r"(?m)^protocol:[ \t]*(.*?)[ \t]*$", fm_match.group(1))
+                if not pin_lines and "protocol" not in fm_match.group(1):
+                    if report["pin"] is not None:
+                        raise ConformanceError(f"pin {report['pin']!r} disagrees with pinless workspace CONTEXT.md")
+                elif len(pin_lines) == 1:
+                    raw_pin = pin_lines[0].strip()
+                    if len(raw_pin) >= 2 and raw_pin[0] == raw_pin[-1] and raw_pin[0] in ("'", '"'):
+                        raw_pin = raw_pin[1:-1]
+                    if re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", raw_pin):
+                        if report["pin"] != raw_pin:
+                            raise ConformanceError(
+                                f"pin {report['pin']!r} disagrees with workspace CONTEXT.md protocol {raw_pin!r}"
+                            )
+        if (
+            report["workspace_judged"]
+            and not report["preview_pin"]
+            and isinstance(report["pin"], str)
+            and re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", report["pin"]) is not None
+            and report["release"].split(".")[:2] != report["pin"].split(".")[:2]
+        ):
+            raise ConformanceError(
+                f"judged non-preview report mixes release {report['release']!r} with incompatible pin {report['pin']!r}"
+            )
         judged = report["judged"]
-        if (not isinstance(judged, dict) or set(judged) != {"hauptprozess", "teilprozess", "arbeitsschritt", "vorgang", "versuch"}
-                or any(type(value) is not int or value < 0 for value in judged.values())):
-            raise ConformanceError("judged must contain nonnegative counts for all five kinds")
-        if not isinstance(report["superseded"], list) or any(not isinstance(path, str) or not path for path in report["superseded"]):
-            raise ConformanceError("superseded must list Vorgang paths")
+        if (
+            not isinstance(judged, dict)
+            or set(judged) != {"workspace", "process", "step", "case"}
+            or any(type(value) is not int or value < 0 for value in judged.values())
+        ):
+            raise ConformanceError("judged must contain nonnegative counts for all four kinds")
+        if "judged_cases" in expected and judged["case"] != expected["judged_cases"]:
+            raise ConformanceError(
+                f"judged['case']={judged['case']}; expected {expected['judged_cases']}"
+            )
+        cases_dir = root / "cases"
+        if (
+            report["workspace_judged"]
+            and expected["valid"]
+            and cases_dir.is_dir()
+            and not cases_dir.is_symlink()
+        ):
+            expected_case_dirs = sum(
+                1 for entry in cases_dir.iterdir() if entry.is_dir() and not entry.is_symlink()
+            )
+            if judged["case"] != expected_case_dirs:
+                raise ConformanceError(
+                    f"judged['case']={judged['case']}; expected {expected_case_dirs} active cases under cases/"
+                )
+        if not isinstance(report["superseded"], list) or any(
+            not isinstance(path, str) or not path for path in report["superseded"]
+        ):
+            raise ConformanceError("superseded must list case paths")
+        if not report["workspace_judged"]:
+            if report["superseded"] != [] or any(v != 0 for v in judged.values()):
+                raise ConformanceError("unjudged workspace must report zero judged counts and empty superseded")
+        elif report["superseded"] != expected.get("superseded", []):
+            raise ConformanceError(
+                f"superseded {report['superseded']!r}; expected {expected.get('superseded', [])!r}"
+            )
         external = report["external_references"]
         if not isinstance(external, list) or any(
-            not isinstance(item, dict) or set(item) != {"vorgang", "pointer"}
-            or not isinstance(item["vorgang"], str) or not item["vorgang"]
+            not isinstance(item, dict)
+            or set(item) != {"case", "pointer"}
+            or not isinstance(item["case"], str)
+            or not item["case"]
             or not isinstance(item["pointer"], str)
-            or not re.fullmatch(r"/laufpfad/(0|[1-9][0-9]*)/(gelesen|geschrieben)/(0|[1-9][0-9]*)", item["pointer"])
+            or not re.fullmatch(r"/attempts/(0|[1-9][0-9]*)/(read|written)/(0|[1-9][0-9]*)", item["pointer"])
             for item in external
         ):
-            raise ConformanceError("external_references must list Vorgang paths and external pointers")
+            raise ConformanceError("external_references must list case paths and external pointers")
         count = report["external_references_not_verified"]
         if len(external) != count:
             raise ConformanceError("external-store list and count disagree")
         if type(count) is not int or count < 0 or count != expected.get("external_references_not_verified", 0):
             raise ConformanceError("external-store count does not match expected count")
-        if report["not_judged"] != expected["not_judged"]:
-            raise ConformanceError("not_judged does not match expected records")
         counts = report["not_judged_counts"]
         expected_counts = {
-            "vorgang": sum(item["path"].startswith("vorgaenge/") and not item.get("reason") for item in report["not_judged"]),
-            "definition_tree": sum(item.get("reason") == "definition tree outside hauptprozesse/, not bindable" for item in report["not_judged"]),
+            "case": sum(
+                len(parts := item["path"].split("/")) == 3
+                and parts[0] in ("cases", "vorgaenge")
+                and parts[2] == "CONTEXT.md"
+                for item in report["not_judged"]
+            ),
         }
-        if (not isinstance(counts, dict) or counts != expected_counts
-                or any(type(value) is not int for value in counts.values())):
-            raise ConformanceError("not_judged_counts must match the skipped Vorgänge and definition trees")
-        if report["workspace_judged"] is not (not any(
-                item["path"] == "CONTEXT.md" and not item.get("reason") for item in report["not_judged"])):
-            raise ConformanceError("workspace_judged must be false exactly when the root is not judged")
-        if type(report["preview_pin"]) is not bool or report["preview_pin"] is not False:
-            raise ConformanceError("preview_pin must be false without --preview-pin")
+        if (
+            not isinstance(counts, dict)
+            or counts != expected_counts
+            or any(type(value) is not int for value in counts.values())
+        ):
+            raise ConformanceError("not_judged_counts must match the skipped cases")
         if report["protocol_citations_checked"] is not None:
             raise ConformanceError("protocol_citations_checked must be null without --protocol-source")
         forms = report["top_level_forms"]
-        valid_forms = {"Record Library", "Knowledge Bundle", "Context Map", "Pipeline", "Capability", "Tool", "Check", "none"}
-        if (not isinstance(forms, dict)
-                or any(not isinstance(folder, str) or not folder or not isinstance(form, str) or form not in valid_forms
-                       for folder, form in forms.items())):
+        valid_forms = {
+            "Record Library",
+            "Knowledge Bundle",
+            "Context Map",
+            "Pipeline",
+            "Capability",
+            "Tool",
+            "Check",
+            "none",
+        }
+        if not isinstance(forms, dict) or any(
+            not isinstance(folder, str)
+            or not folder
+            or not isinstance(form, str)
+            or form not in valid_forms
+            for folder, form in forms.items()
+        ):
             raise ConformanceError("top_level_forms must map folder names to declared form tokens")
         if not report["workspace_judged"] and forms:
             raise ConformanceError("top_level_forms must be empty when workspace_judged is false")
@@ -748,7 +959,7 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
             raise ConformanceError("validate valid field must be boolean")
         if valid is not expected["valid"]:
             raise ConformanceError(f"valid={valid}; expected {expected['valid']}")
-        if valid != (not issues) or returncode != (0 if valid else 1):
+        if valid != (not issues) or returncode != (0 if (valid and report["workspace_judged"]) else 1):
             raise ConformanceError("valid, issues, and process exit are inconsistent")
     else:
         references = report["references"]
@@ -759,7 +970,14 @@ def _check_report(report: dict[str, Any], case: dict[str, Any], root: Path, retu
             raise ConformanceError("references, issues, and process exit are inconsistent")
 
 
-def _invoke(candidate: list[str], case: dict[str, Any], root: Path, timeout: float) -> dict[str, Any]:
+def _invoke(
+    candidate: list[str],
+    case: dict[str, Any],
+    root: Path,
+    timeout: float,
+    *,
+    check_messages: bool = False,
+) -> dict[str, Any]:
     if case["command"] == "validate":
         arguments = ["validate", str(root), "--json"]
     else:
@@ -779,7 +997,7 @@ def _invoke(candidate: list[str], case: dict[str, Any], root: Path, timeout: flo
     except OSError as error:
         raise ConformanceError(f"candidate could not start: {error}") from error
     report = _parse_report(result.stdout)
-    _check_report(report, case, root, result.returncode)
+    _check_report(report, case, root, result.returncode, check_messages=check_messages)
     return report
 
 
@@ -790,7 +1008,14 @@ def _resolve_candidate(candidate: list[str]) -> list[str]:
     return candidate
 
 
-def run_cases(candidate: list[str], cases: list[dict[str, Any]], manifest: dict[str, Any], timeout: float) -> int:
+def run_cases(
+    candidate: list[str],
+    cases: list[dict[str, Any]],
+    manifest: dict[str, Any],
+    timeout: float,
+    *,
+    check_messages: bool = False,
+) -> int:
     candidate = _resolve_candidate(candidate)
     passed = 0
     applicable = 0
@@ -803,7 +1028,7 @@ def run_cases(candidate: list[str], cases: list[dict[str, Any]], manifest: dict[
                 root.mkdir()
                 _prepare_workspace(case, manifest, root)
                 reports = [
-                    _invoke(candidate, case, root, timeout)
+                    _invoke(candidate, case, root, timeout, check_messages=check_messages)
                     for _ in range(case.get("repeat", 1))
                 ]
                 if any(report != reports[0] for report in reports[1:]):
@@ -843,6 +1068,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--case", help="run one case ID")
     parser.add_argument("--timeout-seconds", type=float, default=10.0)
+    parser.add_argument(
+        "--check-reference-messages",
+        action="store_true",
+        help="also verify reference diagnostic message substrings where recorded",
+    )
     args = parser.parse_args(argv)
     if not math.isfinite(args.timeout_seconds) or args.timeout_seconds <= 0:
         print("FAIL runner: timeout must be a positive finite number", file=sys.stderr)
@@ -868,7 +1098,13 @@ def main(argv: list[str] | None = None) -> int:
     except ConformanceError as error:
         print(f"FAIL runner: {error}", file=sys.stderr)
         return 2
-    return run_cases(candidate, cases, manifest, args.timeout_seconds)
+    return run_cases(
+        candidate,
+        cases,
+        manifest,
+        args.timeout_seconds,
+        check_messages=args.check_reference_messages,
+    )
 
 
 if __name__ == "__main__":

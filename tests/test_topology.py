@@ -18,7 +18,7 @@ def workspace(tmp_path, declaration="Form: records/ Record Library per subject",
     """Declare the given levels; linked=False leaves out the root links the route rule demands."""
     root = init_workspace(tmp_path / "workspace")
     (root / "records").mkdir()
-    for name in ("grundlagen", "legacy", "tools", "library"):
+    for name in ("foundations", "grundlagen", "legacy", "tools", "library"):
         if f"Form: {name}/" in declaration:
             (root / name).mkdir()
     links = [f"[{name}](<{name}/>)" for name in re.findall(r"^Form: ([^/\s]+)/ (?:Record Library|Knowledge Bundle|Context Map|Pipeline) per", declaration, re.M)] if linked else []
@@ -283,9 +283,9 @@ def test_citation_coverage_distinguishes_empty_from_skipped(tmp_path, protocol):
 def test_citation_coverage_counts_visible_occurrences_once_per_file(tmp_path, protocol):
     root = tmp_path / "workspace"
     write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": protocol_release()},
-                  "Form: hauptprozesse/ Pipeline per job\n[Jobs](hauptprozesse/)\n`02_protocol/<path>`")
+                  "Form: processes/ Pipeline per job\n[Jobs](processes/)\n`02_protocol/<path>`")
     # Explicitly naming Core as a Pipeline must not double-count its definitions.
-    definition = write_hauptprozess(root / "hauptprozesse/video")
+    definition = write_hauptprozess(root / "processes/video")
     with (definition / "CONTEXT.md").open("a") as stream:
         stream.write("\n`02_protocol/rule.md#terms` and `02_protocol/rule.md#terms`\n"
                      "`02_protocol/missing.md` and `02_protocol/rule.md#absent`")
@@ -448,14 +448,15 @@ def test_pipeline_token_is_top_level_only(tmp_path):
 
 @pytest.mark.parametrize(("form", "finding"), [("Knowledge Bundle per topic", True), ("Context Map per capture", False)])
 def test_definition_outside_hauptprozesse_is_a_finding_unless_candidate(tmp_path, form, finding):
-    root = workspace(tmp_path, f"Form: records/ Record Library per subject\nForm: {'grundlagen' if finding else 'analyse'}/ {form}")
-    write_hauptprozess(root / ("grundlagen" if finding else "analyse") / "video")
-    router_file = root / ("grundlagen" if finding else "analyse") / "CONTEXT.md"
-    router_file.write_text("[video](video/)\n")
+    folder = "foundations" if finding else "analysis"
+    root = workspace(tmp_path, f"Form: records/ Record Library per subject\nForm: {folder}/ {form}")
+    write_hauptprozess(root / folder / "video")
+    router_file = root / folder / "CONTEXT.md"
+    router_file.write_text("## What to load\n\n## Overview\n\n[video](video/)\n")
     root_link(router_file.parent)
     report = validate(root)
     assert ("topology.shape" in [issue.code for issue in report.issues]) is finding
-    assert any(item.reason == "definition tree outside hauptprozesse/, not bindable" for item in report.not_judged)
+    assert not report.not_judged
 
 
 def bundle_beside_cases(tmp_path, entry_router="Form: Knowledge Bundle per topic"):
@@ -611,7 +612,7 @@ def test_bundle_entry_emits_only_most_specific_finding(tmp_path, name, message):
     assert message in issue.message
 
 
-@pytest.mark.parametrize(("name", "form", "expected"), [("records", "Tool", "Record Library"), ("grundlagen", "Record Library per case", "Knowledge Bundle"), ("analyse", "Pipeline per job", "Context Map"), ("capabilities", "Check", "Capability")])
+@pytest.mark.parametrize(("name", "form", "expected"), [("records", "Tool", "Record Library"), ("foundations", "Record Library per case", "Knowledge Bundle"), ("analysis", "Pipeline per job", "Context Map"), ("capabilities", "Check", "Capability")])
 def test_fixed_homes_require_fixed_forms(tmp_path, name, form, expected):
     root = workspace(tmp_path, f"Form: {name}/ {form}")
     (root / name).mkdir(exist_ok=True)
@@ -631,31 +632,35 @@ def test_plain_process_can_link_context_map(tmp_path):
 
 
 def test_context_maps_can_coexist_with_different_units(tmp_path):
-    root = workspace(tmp_path, "Form: analyse/ Context Map per capture\nForm: landscape/ Context Map per question")
-    router(root / "analyse", "# Captures")
+    root = workspace(tmp_path, "Form: analysis/ Context Map per capture\nForm: landscape/ Context Map per question")
+    router(root / "analysis", "# Captures")
     router(root / "landscape", "[Pricing](pricing.md)")
     (root / "landscape/pricing.md").touch()
     report = validate(root)
-    assert report.valid and report.top_level_forms == {"analyse": "Context Map", "landscape": "Context Map"}
+    assert report.valid and report.top_level_forms == {"analysis": "Context Map", "landscape": "Context Map"}
     (root / "landscape/scope.md").touch()
     issue, = validate(root).issues
     assert (issue.code, issue.path) == ("topology.link_missing", "landscape/scope.md")
 
 
-def test_context_map_elsewhere_does_not_exempt_hidden_definitions(tmp_path):
-    root = workspace(tmp_path, "Form: landscape/ Context Map per question")
-    router(root / "landscape", "[Video](video/)")
-    write_hauptprozess(root / "landscape/video")
-    issue, = validate(root).issues
-    assert (issue.code, issue.path) == ("topology.shape", "landscape/video/CONTEXT.md")
+@pytest.mark.parametrize("folder", ["analysis", "analyse", "landscape"])
+def test_any_declared_context_map_exempts_candidate_definitions(tmp_path, folder):
+    """P3 / P A-05: Context Map permits candidate definitions by form, not folder spelling."""
+    root = workspace(tmp_path, f"Form: {folder}/ Context Map per question")
+    router(root / folder, "[Video](video/)")
+    write_hauptprozess(root / folder / "video")
+    report = validate(root)
+    assert report.valid, report.issues
+    assert not report.not_judged
 
 
-def test_analyse_may_be_explicitly_held(tmp_path):
-    root = workspace(tmp_path, "Form: analyse/ none: historical drafts; decided by human:fixture")
-    write_hauptprozess(root / "analyse/video")
+@pytest.mark.parametrize("folder", ["analysis", "analyse"])
+def test_context_map_home_may_be_explicitly_held(tmp_path, folder):
+    root = workspace(tmp_path, f"Form: {folder}/ none: historical drafts; decided by human:fixture")
+    write_hauptprozess(root / folder / "video")
     report = validate(root)
     assert report.valid and not report.not_judged
-    assert report.held == ({"path": "analyse/", "reason": "historical drafts", "decided_by": "human:fixture"},)
+    assert report.held == ({"path": f"{folder}/", "reason": "historical drafts", "decided_by": "human:fixture"},)
 
 
 def test_context_map_router_links_every_entry(tmp_path):
@@ -799,13 +804,13 @@ def test_definitions_found_at_depth_three_even_in_code_and_pipeline(tmp_path, ho
         router(root / "jobs", "[Process](process/)")
     issue, = validate(root).issues
     assert (issue.code, issue.path) == ("topology.shape", home + "/hidden/CONTEXT.md")
-    assert issue.message == "Hauptprozess definition outside hauptprozesse/ cannot be bound. Please report it to the owner."
+    assert issue.message == "Process definition outside processes/ cannot be bound. Please report it to the owner."
 
 
 def test_older_pin_first_text_line_says_not_judged(tmp_path, capsys):
     root = workspace(tmp_path)
     write_context(root / "CONTEXT.md", {"type": "workspace", "protocol": "v0.3.0"})
-    assert main(["validate", str(root)]) == 0
+    assert main(["validate", str(root)]) == 1
     assert "workspace not judged" in capsys.readouterr().out.splitlines()[0]
 
 
@@ -848,7 +853,7 @@ def test_missing_form_message_names_all_next_homes(tmp_path):
     (root / "records/case.md").touch()
     issue, = validate(root).issues
     assert issue.code == "topology.form_missing"
-    assert issue.message == "records/ has no Form line; add `Form: records/ <form> per <unit>` as a plain unindented line in the root CONTEXT.md; if it has no form, move its content to the case, record or Vorgang it serves or leave it to Git history; only a person may hold it"
+    assert issue.message == "records/ has no Form line; add `Form: records/ Record Library per <unit>` as a plain unindented line in the root CONTEXT.md; if it has no form, move its content to the case or record it serves or leave it to Git history; only a person may hold it"
 
 
 def test_declared_symlink_names_regular_directory_repair(tmp_path):
@@ -968,15 +973,7 @@ def test_x1_reference_definitions_do_not_link_entries(tmp_path, definition):
     assert (issue.code, issue.message) == ("topology.link_missing", "rule.md is not linked from grundlagen/CONTEXT.md; link it")
 
 
-@pytest.mark.parametrize("name", ["analyse\u200b", "ａｎａｌｙｓｅ", "Analyse"])
-def test_x3_context_map_does_not_impersonate_analyse(tmp_path, name):
-    root = workspace(tmp_path, f"Form: {name}/ Context Map per capture")
-    router(root / name, "# Captures")
-    issue, = validate(root).issues
-    assert (issue.code, issue.message) == ("topology.form_invalid", f"{name}/ resembles analyse/. Use the exact name or a distinct folder name.")
-
-
-@pytest.mark.parametrize("name", ["records\u200b", "grundlagen\u200b", "capabilities\u200b"])
+@pytest.mark.parametrize("name", ["records\u200b", "foundations\u200b", "analysis\u200b", "capabilities\u200b"])
 def test_x3_fixed_homes_use_exact_disk_names(tmp_path, name):
     root = workspace(tmp_path, f"Form: {name}/ Tool")
     router(root / name, "# Code")
@@ -1071,7 +1068,7 @@ def test_x10_missing_form_names_exact_plain_line(tmp_path):
     root = workspace(tmp_path, "")
     router(root / "plans", "# Plans")
     issue, = validate(root).issues
-    assert (issue.code, issue.message) == ("topology.form_missing", "plans/ has no Form line; add `Form: plans/ <form> per <unit>` as a plain unindented line in the root CONTEXT.md; if it has no form, move its content to the case, record or Vorgang it serves or leave it to Git history; only a person may hold it")
+    assert (issue.code, issue.message) == ("topology.form_missing", "plans/ has no Form line; add `Form: plans/ <form> per <unit>` (or `Form: plans/ <Capability|Tool|Check>` for a code folder) as a plain unindented line in the root CONTEXT.md; if it has no form, move its content to the case or record it serves or leave it to Git history; only a person may hold it")
 
 
 @pytest.mark.parametrize("target", ["RULE.md", "ｒｕｌｅ.md", "ru\u2060le.md"])
@@ -1116,7 +1113,7 @@ def test_x14_format_and_dash_characters_do_not_hide_dates(tmp_path, name):
     router(root / "grundlagen", f"[plan]({name})")
     (root / "grundlagen" / name).touch()
     issue, = validate(root).issues
-    assert (issue.code, issue.message) == ("topology.shape", f"{name} is dated work; move it to its case, its Vorgang or Git history; a rule's validity date goes inside the file or after its name")
+    assert (issue.code, issue.message) == ("topology.shape", f"{name} is dated work; move it to its case or Git history; a rule's validity date goes inside the file or after its name")
 
 
 @pytest.mark.parametrize("separator", ["\x85", "\u2028", "\u2029", "\v", "\f"])
@@ -1127,14 +1124,14 @@ def test_x16a_body_lines_split_on_cr_and_lf_only(separator):
 
 
 @pytest.mark.parametrize("damage", ["id: one\nid: two", "name: [unclosed", "x: " + "[" * 3000])
-@pytest.mark.parametrize("type_value", ["hauptprozess", "'hauptprozess'", '"hauptprozess"'])
+@pytest.mark.parametrize("type_value", ["process", "'process'", '"process"', "hauptprozess"])
 def test_x16b_broken_frontmatter_still_exposes_definition(tmp_path, damage, type_value):
     from impacts_protocol.topology import check_topology
     root = workspace(tmp_path, "Form: tools/ Tool")
     router(root / "tools/notes", f"---\ntype: {type_value}\n{damage}\n---")
     issues = check_topology(root, r"human:[^:\s][^\s]*").issues
     issue, = issues
-    assert (issue.code, issue.path, issue.message) == ("topology.shape", "tools/notes/CONTEXT.md", "Hauptprozess definition outside hauptprozesse/ cannot be bound. Please report it to the owner.")
+    assert (issue.code, issue.path, issue.message) == ("topology.shape", "tools/notes/CONTEXT.md", "Process definition outside processes/ cannot be bound. Please report it to the owner.")
 
 
 def test_x16c_unresolved_links_cache_directory_listing(tmp_path, monkeypatch):
@@ -1209,7 +1206,20 @@ def test_e3_no_break_space_after_root_path_is_accepted(tmp_path):
 def test_e3_root_line_without_folder_is_quoted(tmp_path):
     root = workspace(tmp_path, "Form: records/ Record Library per subject\nForm: Knowledge Bundle per topic")
     messages = [issue.message for issue in validate(root).issues]
-    assert "Root Form line 'Knowledge Bundle per topic' names no folder; write Form: <folder>/ <form> per <unit>" in messages
+    assert "Root Form line 'Knowledge Bundle per topic' names no folder; write Form: <folder>/ <form> per <unit> (or Form: <folder>/ <Capability|Tool|Check>)" in messages
+
+
+def test_s4_code_folder_missing_and_root_form_without_folder_prescribe_bare_code_forms(tmp_path):
+    root = workspace(tmp_path, "Form: Tool")
+    for folder in ("capabilities", "tools", "checks"):
+        (root / folder).mkdir()
+        (root / folder / "op.py").write_text("# code\n", encoding="utf-8")
+    by_path = {(i.code, i.path): i.message for i in validate(root).issues}
+    assert "`Form: capabilities/ Capability`" in by_path[("topology.form_missing", "capabilities")]
+    assert "per <unit>" not in by_path[("topology.form_missing", "capabilities")]
+    assert "`Form: tools/ Tool`" in by_path[("topology.form_missing", "tools")]
+    assert "`Form: checks/ Check`" in by_path[("topology.form_missing", "checks")]
+    assert by_path[("topology.form_invalid", "CONTEXT.md")] == "Root Form line 'Tool' names no folder; write Form: <folder>/ Tool"
 
 
 def test_e4_unit_with_slash_is_a_self_declaration(tmp_path):

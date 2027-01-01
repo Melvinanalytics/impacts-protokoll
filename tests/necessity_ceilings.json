@@ -6,8 +6,8 @@
     "retired_names": []
   },
   "duplicate_allowlist": {
-    "06_evaluations/conformance/fixtures/cases/application-missing-routes-independent-defect/hauptprozesse/approval/produktion/start/CONTEXT.md": "06_evaluations/conformance/run.py copies this self-contained case directory selected by cases.json into its test workspace",
-    "06_evaluations/conformance/fixtures/cases/application-missing-routes/hauptprozesse/approval/produktion/start/CONTEXT.md": "06_evaluations/conformance/run.py copies this self-contained case directory selected by cases.json into its test workspace",
+    "06_evaluations/conformance/fixtures/cases/application-missing-routes-independent-defect/hauptprozesse/approval/start/CONTEXT.md": "06_evaluations/conformance/run.py copies this self-contained case directory selected by cases.json into its test workspace",
+    "06_evaluations/conformance/fixtures/cases/application-missing-routes/hauptprozesse/approval/start/CONTEXT.md": "06_evaluations/conformance/run.py copies this self-contained case directory selected by cases.json into its test workspace",
     "06_evaluations/conformance/fixtures/cases/run-active-gate/records/approval-001/pruefen/001/auftrag.md": "06_evaluations/conformance/run.py copies this self-contained case directory selected by cases.json into its test workspace",
     "06_evaluations/conformance/fixtures/cases/run-closed-gate-missing-approval/records/approval-001/pruefen/001/auftrag.md": "06_evaluations/conformance/run.py copies this self-contained case directory selected by cases.json into its test workspace",
     "06_evaluations/conformance/fixtures/cases/run-closed-gate-missing-approval/vorgaenge/approval-001/pruefen/001/output/ergebnis.md": "06_evaluations/conformance/run.py copies this self-contained case directory selected by cases.json into its test workspace",
