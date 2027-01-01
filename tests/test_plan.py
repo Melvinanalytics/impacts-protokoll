@@ -154,7 +154,10 @@ def test_plain_process_keeps_plain_markdown(tmp_path):
     ("[copy, design]", "[step:copy, design]", "reference"),
     ("[copy, design]", "copy", "list"),
     ("human:lead", "'agent:'", "owner"),
+    ("human:lead", "Finance department", "owner"),
+    ("human:lead", "banana", "owner"),
     ("Accept", "false", "phase"),
+    ("check:", "routes: {bestanden: end:done}\ncheck:", "routes"),
     ("check:", "routen: {bestanden: end:done}\ncheck:", "routen"),
     ("check:", "pruefung: first\ncheck:", "pruefung"),
     ("check:", "id: review\ncheck:", "id"),
@@ -171,6 +174,16 @@ def test_bad_plan_cannot_supply_a_partial_graph(tmp_path, old, new, problem):
     source.write_text(source.read_text().replace(old, new))
     with pytest.raises(ValueError, match=problem):
         read_plan(folder)
+
+
+def test_plan_accepts_unified_role_qualified_owners(tmp_path):
+    """P1: plan.py _OWNER shares the unified role-qualified owner grammar with step.schema.json."""
+    for valid_owner in ("human:müller", "system:finance", "agent", "external:client"):
+        folder = plan(tmp_path / valid_owner.replace(":", "_"))
+        source = folder / "03-review.md"
+        source.write_text(source.read_text().replace("human:lead", valid_owner))
+        projected = read_plan(folder)
+        assert next(s["owner"] for s in projected["steps"] if s["id"] == "review") == valid_owner
 
 
 def test_nested_cycle_and_disconnected_branch(tmp_path):
@@ -236,7 +249,8 @@ check: Compare with </script><script>brief</script>"""))
     page = selection.workspace_site(root)["index.html"]
     assert page["plans"] == list(report.plans)
     assert page["plans"][0]["path"] == "delivery/site"
-    assert page["population"]["vorgaenge"] == page["population"]["hauptprozesse"] == 0
+    pop = page["population"]
+    assert pop.get("cases", pop.get("vorgaenge")) == pop.get("processes", pop.get("hauptprozesse")) == 0
     page["language"] = language
     html = write.page_html(page)
     assert "<script>brief" not in html
@@ -275,7 +289,7 @@ def test_unrelated_judged_cases_survive_bad_plan_and_ordinary_metadata(tmp_path)
 
     root, folder = workspace(tmp_path, _workspace(tmp_path, ("video", "radio"), (("one", "video"), ("two", "radio"))))
     baseline = selection.workspace_site(root)
-    cases = {name: model for name, model in baseline.items() if model["kind"] == "vorgang"}
+    cases = {name: model for name, model in baseline.items() if model["kind"] in ("case", "vorgang")}
     assert len(cases) == 2 and all(model["nodes"] for model in cases.values())
     assert len(baseline["index.html"]["plans"]) == 1
 

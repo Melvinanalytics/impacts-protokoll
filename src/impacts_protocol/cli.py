@@ -44,35 +44,40 @@ class _PrintPackageMetadataAction(argparse.Action):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="impacts")
+    parser = argparse.ArgumentParser(
+        prog="impacts",
+        description="Initialize, template, hash, validate, and view plain-file IMPACTS workspaces.",
+    )
     parser.add_argument("--version", action=_PrintPackageMetadataAction)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    init_parser = subparsers.add_parser("init", help="Create a workspace")
-    init_parser.add_argument("path")
+    init_parser = subparsers.add_parser("init", help="Create a minimal Core workspace")
+    init_parser.add_argument("path", help="New workspace directory to create")
     init_parser.add_argument("--language", choices=LANGUAGES, default="en", help="Customer working language (default: en)")
 
-    validate_parser = subparsers.add_parser("validate", help="Validate a workspace")
-    validate_parser.add_argument("path")
+    validate_parser = subparsers.add_parser("validate", help="Validate a workspace or standalone process tree")
+    validate_parser.add_argument("path", help="Workspace folder or processes/<slug> folder")
     validate_parser.add_argument("--json", action="store_true", help="Print a JSON report")
-    validate_parser.add_argument("--require-judged", action="store_true",
-                                 help="Exit 1 when the workspace pin names another release line, so nothing was judged")
     validate_parser.add_argument("--preview-pin", action="store_true",
                                  help="Judge the workspace as if its root protocol pin matched this release, without writing files")
     validate_parser.add_argument("--protocol-source", default=None,
                                  help="Path to a protocol checkout containing 02_protocol/ to check `02_protocol/...` code-span citations")
 
     hash_parser = subparsers.add_parser("hash", help="List per-file SHA-256 references")
-    hash_parser.add_argument("attempt", help="Reference root")
-    hash_parser.add_argument("surface", nargs="+", help="File or directory relative to the root")
+    hash_parser.add_argument(
+        "attempt",
+        metavar="root",
+        help="Reference root (use the workspace root for recorded case read/written paths)",
+    )
+    hash_parser.add_argument("surface", nargs="+", help="File or directory relative to root")
     hash_parser.add_argument("--json", action="store_true", help="Print a JSON report")
 
-    template_parser = subparsers.add_parser("template", help="Print a working template")
-    template_parser.add_argument("kind", choices=CLI_TEMPLATE_KINDS)
+    template_parser = subparsers.add_parser("template", help="Print a Core or level template")
+    template_parser.add_argument("kind", choices=CLI_TEMPLATE_KINDS, help="Template kind to print")
     template_parser.add_argument("--language", choices=LANGUAGES, default="en", help="Customer working language (default: en)")
 
-    view_parser = subparsers.add_parser("view", help="Write a read-only HTML view of a workspace, Hauptprozess or Vorgang")
-    view_parser.add_argument("source", help="Workspace folder, Hauptprozess folder or vorgaenge/<slug>/CONTEXT.md")
+    view_parser = subparsers.add_parser("view", help="Write a read-only HTML view of a workspace, process or case")
+    view_parser.add_argument("source", help="Workspace folder, process folder or cases/<slug>/CONTEXT.md")
     view_parser.add_argument("--out", default=None, help="New folder for the pages; must not exist")
     view_parser.add_argument("--json", action="store_true", help="Also write model.json, an export, never a source")
     view_parser.add_argument("--json-stdout", action="store_true",
@@ -95,7 +100,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Arbeitsbereich angelegt. Nächster Schritt: {target / 'CONTEXT.md'} lesen und prüfen:")
         else:
             print(f"Workspace created. Next: read {target / 'CONTEXT.md'} and validate:")
-        print(f"impacts validate {shlex.quote(str(target))} --require-judged")
+        print(f"impacts validate {shlex.quote(str(target))}")
         return 0
     if args.command == "view":
         if args.json_stdout and args.out is not None:
@@ -120,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             except HashSurfaceError as error:
                 _print_json_report(
                     {
-                        "report_version": 3,
+                        "report_version": 4,
                         "command": "hash",
                         "tool": tool,
                         "issues": [_issue_json(error.code, str(error.path), error.message)],
@@ -132,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             _print_json_report(
                 {
-                    "report_version": 3,
+                    "report_version": 4,
                     "command": "hash",
                     "tool": tool,
                     "issues": [],
@@ -148,8 +153,6 @@ def main(argv: list[str] | None = None) -> int:
             print(error, file=sys.stderr)
             return 1
         return 0
-    if args.command == "validate" and args.preview_pin and args.require_judged:
-        parser.error("--preview-pin cannot be combined with --require-judged")
     tool = _package_metadata() if args.json else None
     from .validator import validate
 
@@ -161,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         _print_json_report(
             {
-                "report_version": 3,
+                "report_version": 4,
                 "command": "validate",
                 "tool": tool,
                 "issues": [
@@ -187,14 +190,13 @@ def main(argv: list[str] | None = None) -> int:
                 "root": args.path,
             }
         )
-        return _validate_exit(report, args.require_judged)
+        return _validate_exit(report)
     counts = report.judged
     preview_note = " (preview)" if report.preview_pin else ""
     print(f"impacts validate {report.release} against pin {report.pin or 'none'}{preview_note}: "
-          f"{counts['hauptprozess']} Hauptprozesse, {counts['teilprozess']} Teilprozesse, "
-          f"{counts['arbeitsschritt']} Arbeitsschritte, {counts['vorgang']} Vorgänge, "
-          f"{counts['versuch']} Versuche judged; {report.not_judged_counts['vorgang']} Vorgänge not judged; "
-          f"{report.not_judged_counts['definition_tree']} definition trees outside hauptprozesse/"
+          f"{counts['workspace']} workspaces, {counts['process']} processes, "
+          f"{counts['step']} steps, {counts['case']} cases judged; "
+          f"{report.not_judged_counts['case']} cases not judged"
           + ("" if report.workspace_judged else "; workspace not judged"))
     if args.protocol_source:
         checked = report.protocol_citations_checked
@@ -209,11 +211,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"held: {row['path']} ({row['reason']}; decided by {row['decided_by']})")
     for issue in report.issues:
         print(f"{issue.code}: {issue.path}: {issue.message} ({issue.rule})")
-    return _validate_exit(report, args.require_judged)
+    return _validate_exit(report)
 
 
-def _validate_exit(report, require_judged: bool) -> int:
-    return 0 if report.valid and (report.workspace_judged or not require_judged) else 1
+def _validate_exit(report) -> int:
+    return 0 if report.valid and report.workspace_judged else 1
 
 
 if __name__ == "__main__":

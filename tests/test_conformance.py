@@ -54,10 +54,11 @@ def _emit_report(
     valid: bool,
     exit_code: int = 0,
     issue_codes: tuple[str, ...] = (),
+    issue_path: str = "CONTEXT.md",
     mutation: str = "",
 ) -> str:
     issues = [
-        {"code": code, "path": "CONTEXT.md", "message": "synthetic candidate diagnostic", "rule": "binding.md#validation-issue-codes"}
+        {"code": code, "path": issue_path, "message": "synthetic candidate diagnostic", "rule": "02_protocol/binding.md#validation-issue-codes"}
         for code in issue_codes
     ]
     references = next(c for c in json.loads((RUNNER.parent / "cases.json").read_text())["cases"] if c["id"] == "hash-fixed-vector")["expected"]["references"]
@@ -65,7 +66,7 @@ def _emit_report(
 import sys
 command = sys.argv[1]
 report = {{
-    "report_version": 3,
+    "report_version": 4,
     "command": command,
     "tool": {{"name": "fake-candidate", "version": None, "version_source": "test stub"}},
     "issues": {issues!r},
@@ -74,9 +75,9 @@ if command == "validate":
     report["root"] = sys.argv[2]
     report["valid"] = {valid!r}
     report["not_judged"] = []
-    report["not_judged_counts"] = {{"vorgang": 0, "definition_tree": 0}}
+    report["not_judged_counts"] = {{"case": 0}}
     report["external_references_not_verified"] = 0
-    report.update(release="v0.4.0", pin="v0.4.0", preview_pin=False, judged={{"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}}, superseded=[], external_references=[], held=[], top_level_forms={{}}, protocol_citations_checked=None, workspace_judged=True, plans=[])
+    report.update(release={PIN!r}, pin={PIN!r}, preview_pin=False, judged={{"workspace": 1, "process": 1, "step": 2, "case": 0}}, superseded=[], external_references=[], held=[], top_level_forms={{}}, protocol_citations_checked=None, workspace_judged=True, plans=[])
 else:
     report["attempt"] = sys.argv[2]
     report["surfaces"] = sys.argv[3:-1]
@@ -188,13 +189,13 @@ counter = Path(__file__).with_suffix(".count")
 count = int(counter.read_text()) if counter.exists() else 0
 counter.write_text(str(count + 1))
 report = {
-    "report_version": 3,
+    "report_version": 4,
     "command": sys.argv[1],
     "tool": {"name": "fake-candidate", "version": "test", "version_source": "test stub"},
     "root": sys.argv[2],
     "valid": True,
-    "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0}, "external_references_not_verified": 0, "release": "v0.4.0", "pin": "v0.4.0",
-        "judged": {"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}, "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "plans": [],
+    "not_judged": [], "not_judged_counts": {"case": 0}, "external_references_not_verified": 0, "release": "v0.14.0", "pin": "v0.14.0",
+        "judged": {"workspace": 1, "process": 1, "step": 2, "case": 1}, "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "plans": [],
     "issues": [],
 }
 print(json.dumps(report, separators=(",", ":")))
@@ -259,7 +260,7 @@ def test_runner_requires_exact_frozen_issue_paths(tmp_path):
 
     assert result.returncode == 1
     assert "issue paths differ" in result.stderr
-    assert "hauptprozesse/approval/Bad Folder" in result.stderr
+    assert "processes/approval/Bad Folder" in result.stderr
 
 
 def test_unicode_equivalent_folder_spellings_keep_distinct_issue_occurrences(tmp_path):
@@ -272,7 +273,7 @@ def test_unicode_equivalent_folder_spellings_keep_distinct_issue_occurrences(tmp
     root = tmp_path / "workspace"
     root.mkdir()
     report = {
-        "report_version": 3,
+        "report_version": 4,
         "command": "validate",
         "tool": {
             "name": "candidate",
@@ -281,13 +282,13 @@ def test_unicode_equivalent_folder_spellings_keep_distinct_issue_occurrences(tmp
         },
         "root": str(root),
         "valid": False,
-        "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0}, "external_references_not_verified": 0, "release": "v0.4.0", "pin": "v0.4.0",
-        "judged": {"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}, "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "plans": [],
+        "not_judged": [], "not_judged_counts": {"case": 0}, "external_references_not_verified": 0, "release": PIN, "pin": PIN,
+        "judged": {"workspace": 1, "process": 1, "step": 2, "case": 1}, "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "plans": [],
         "issues": [
             {
                 "code": "structure.level",
                 "path": path,
-                "message": "folder name is invalid", "rule": "binding.md#hauptprozess-tree-rules",
+                "message": "folder name is invalid", "rule": "02_protocol/binding.md#process-tree-rules",
             }
             for path in case["expected_issue_paths"]
         ],
@@ -295,7 +296,7 @@ def test_unicode_equivalent_folder_spellings_keep_distinct_issue_occurrences(tmp
 
     runner._check_report(report, case, root, 1)
 
-    report["issues"].pop()
+    report["issues"][1] = dict(report["issues"][0])
     with pytest.raises(runner.ConformanceError, match="issue paths differ"):
         runner._check_report(report, case, root, 1)
 
@@ -303,9 +304,9 @@ def test_unicode_equivalent_folder_spellings_keep_distinct_issue_occurrences(tmp
 @pytest.mark.parametrize(
     ("mutation", "valid", "issue_codes", "diagnostic"),
     [
-        ("payload = payload.replace('\"report_version\":3', '\"report_version\":3,\"report_version\":3', 1)", True, (), "duplicate JSON key"),
-        ("payload = payload.replace('\"report_version\":3', '\"report_version\":NaN', 1)", True, (), "non-standard JSON value"),
-        ('report["report_version"] = True\npayload = json.dumps(report, separators=(",", ":"))', True, (), "report_version must be integer 3"),
+        ("payload = payload.replace('\"report_version\":4', '\"report_version\":4,\"report_version\":4', 1)", True, (), "duplicate JSON key"),
+        ("payload = payload.replace('\"report_version\":4', '\"report_version\":NaN', 1)", True, (), "non-standard JSON value"),
+        ('report["report_version"] = True\npayload = json.dumps(report, separators=(",", ":"))', True, (), "report_version must be integer 4"),
         ('report["issues"] = {}\npayload = json.dumps(report, separators=(",", ":"))', True, (), "issues must be an array"),
         ('report["issues"][0]["code"] = 1\npayload = json.dumps(report, separators=(",", ":"))', False, ("reference.unresolved",), "issue code, path, and message must be non-empty strings"),
         ('report["issues"][0]["path"] = 1\npayload = json.dumps(report, separators=(",", ":"))', False, ("reference.unresolved",), "issue code, path, and message must be non-empty strings"),
@@ -590,18 +591,19 @@ def test_runner_checks_frozen_issue_explanations():
     runner = _runner_module()
     case = {"command": "validate", "expected": {
         "exit_code": 1, "valid": False, "issue_codes": ["structure.level"],
-        "not_judged": []}, "expected_issue_messages": [
+        "not_judged": []}, "expected_issue_paths": ["24-x"], "expected_issue_messages": [
             "a two-digit first segment is a display prefix; the ID must omit it"]}
-    report = {"report_version": 3, "command": "validate", "tool": {
+    report = {"report_version": 4, "command": "validate", "tool": {
         "name": "synthetic", "version": None, "version_source": "test"},
-        "root": "/synthetic", "valid": False, "not_judged": [], "not_judged_counts": {"vorgang": 0, "definition_tree": 0}, "external_references_not_verified": 0, "release": "v0.4.0", "pin": "v0.4.0",
-        "judged": {"hauptprozess": 1, "teilprozess": 1, "arbeitsschritt": 2, "vorgang": 0, "versuch": 0}, "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "plans": [], "issues": [{
+        "root": "/synthetic", "valid": False, "not_judged": [], "not_judged_counts": {"case": 0}, "external_references_not_verified": 0, "release": PIN, "pin": PIN,
+        "judged": {"workspace": 1, "process": 1, "step": 2, "case": 1}, "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [], "external_references": [], "preview_pin": False, "workspace_judged": True, "plans": [], "issues": [{
             "code": "structure.level", "path": "24-x",
-            "message": "misleading numeric prefix diagnostic", "rule": "binding.md#hauptprozess-tree-rules"}]}
+            "message": "misleading numeric prefix diagnostic", "rule": "02_protocol/binding.md#process-tree-rules"}]}
+    runner._check_report(report, case, Path("/synthetic"), 1, check_messages=False)
     with pytest.raises(runner.ConformanceError, match="frozen explanations"):
-        runner._check_report(report, case, Path("/synthetic"), 1)
+        runner._check_report(report, case, Path("/synthetic"), 1, check_messages=True)
     report["issues"][0]["message"] = "ID mismatch; " + case["expected_issue_messages"][0]
-    runner._check_report(report, case, Path("/synthetic"), 1)
+    runner._check_report(report, case, Path("/synthetic"), 1, check_messages=True)
 
 
 def emitted_issue_codes(source):
@@ -653,14 +655,14 @@ def test_symlink_descriptor_rejects_unsafe_or_incomplete_paths(tmp_path, link):
 @pytest.mark.parametrize(("mutation", "diagnostic"), [
     ('report["release"] = ""', "release must be a non-empty string"),
     ('report["pin"] = 42', "pin must be a string or null"),
-    ('report["judged"].pop("versuch")', "judged must contain nonnegative counts"),
-    ('report["judged"]["versuch"] = True', "judged must contain nonnegative counts"),
-    ('report["not_judged_counts"]["vorgang"] = 1', "not_judged_counts must match"),
-    ('report["not_judged_counts"]["vorgang"] = False', "not_judged_counts must match"),
-    ('report["superseded"] = [None]', "superseded must list Vorgang paths"),
-    ('report["external_references"] = [{}]', "external_references must list Vorgang paths"),
-    ('report["external_references"] = [{"vorgang": "vorgaenge/test/CONTEXT.md", "pointer": {"ablage": "synthetic-store"}}]', "external_references must list Vorgang paths"),
-    ('report["external_references"] = [{"vorgang": "vorgaenge/test/CONTEXT.md", "pointer": "/laufpfad/1/gelesen/-1"}]', "external_references must list Vorgang paths"),
+    ('report["judged"].pop("case")', "judged must contain nonnegative counts"),
+    ('report["judged"]["case"] = True', "judged must contain nonnegative counts"),
+    ('report["not_judged_counts"]["case"] = 1', "not_judged_counts must match"),
+    ('report["not_judged_counts"]["case"] = False', "not_judged_counts must match"),
+    ('report["superseded"] = [None]', "superseded must list case paths"),
+    ('report["external_references"] = [{}]', "external_references must list case paths"),
+    ('report["external_references"] = [{"case": "cases/test/CONTEXT.md", "pointer": {"store": "synthetic-store"}}]', "external_references must list case paths"),
+    ('report["external_references"] = [{"case": "cases/test/CONTEXT.md", "pointer": "/attempts/1/read/-1"}]', "external_references must list case paths"),
     ('report["external_references_not_verified"] = 1', "external-store list and count disagree"),
 ])
 def test_runner_rejects_malformed_status_fields(tmp_path, mutation, diagnostic):
@@ -690,7 +692,7 @@ def test_frozen_topology_finding_preserves_the_independent_case(tmp_path, case_i
     root = tmp_path / "workspace"
     root.mkdir()
     runner._prepare_workspace(case, manifest, root)
-    model = selection.single_vorgang(root / "vorgaenge" / "approval-001" / "CONTEXT.md")
+    model = selection.single_case(root / "cases" / "approval-001" / "CONTEXT.md")
     assert model["issues"] == [] and model["nodes"]
 
 
@@ -713,21 +715,26 @@ def test_validate_report_distinguishes_skipped_from_checked(skipped, field, valu
     release = PIN
     pin = "v0.3.31" if skipped else release
     outside = [{"path": "CONTEXT.md", "protocol": pin}] if skipped else []
+    exit_code = 1 if skipped else 0
+    issue_codes = ["binding.protocol_mismatch"] if skipped else []
+    issues = [
+        {"code": "binding.protocol_mismatch", "path": "CONTEXT.md", "message": "mismatch", "rule": "02_protocol/binding.md#snapshot-and-provenance"}
+    ] if skipped else []
     case = {"command": "validate", "expected": {
-        "exit_code": 0, "valid": True, "issue_codes": [], "not_judged": outside}}
+        "exit_code": exit_code, "valid": not skipped, "issue_codes": issue_codes, "not_judged": outside}}
     report = {
-        "report_version": 3, "command": "validate",
+        "report_version": 4, "command": "validate",
         "tool": {"name": "synthetic", "version": None, "version_source": "test"},
-        "root": "/synthetic", "valid": True, "not_judged": outside,
-        "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
+        "root": "/synthetic", "valid": not skipped, "not_judged": outside,
+        "not_judged_counts": {"case": 0},
         "external_references_not_verified": 0, "release": release, "pin": pin, "preview_pin": False,
-        "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0},
+        "judged": {"workspace": 0 if skipped else 1, "process": 0, "step": 0, "case": 0},
         "held": [], "protocol_citations_checked": None, "top_level_forms": {}, "superseded": [],
-        "external_references": [], "workspace_judged": not skipped, "plans": [], "issues": [],
+        "external_references": [], "workspace_judged": not skipped, "plans": [], "issues": issues,
     }
-    runner._check_report(report, case, Path("/synthetic"), 0)
+    runner._check_report(report, case, Path("/synthetic"), exit_code)
     with pytest.raises(runner.ConformanceError, match=reason):
-        runner._check_report({**report, field: value}, case, Path("/synthetic"), 0)
+        runner._check_report({**report, field: value}, case, Path("/synthetic"), exit_code)
 
 
 def _validation_example(case_id):
@@ -735,13 +742,14 @@ def _validation_example(case_id):
     _, cases = runner._load_manifest()
     case = next(c for c in cases if c["id"] == case_id)
     expected = case["expected"]
+    messages = case.get("expected_issue_messages") or ["synthetic"] * len(expected["issue_codes"])
     report = {
-        "report_version": 3, "command": "validate",
+        "report_version": 4, "command": "validate",
         "tool": {"name": "synthetic", "version": None, "version_source": "test"},
         "root": "/synthetic", "valid": True, "not_judged": [],
-        "not_judged_counts": {"vorgang": 0, "definition_tree": 0},
+        "not_judged_counts": {"case": 0},
         "external_references_not_verified": 0, "release": PIN, "pin": PIN, "preview_pin": False,
-        "judged": {"hauptprozess": 0, "teilprozess": 0, "arbeitsschritt": 0, "vorgang": 0, "versuch": 0},
+        "judged": {"workspace": 1, "process": 0, "step": 0, "case": 0},
         "held": [], "protocol_citations_checked": None, "top_level_forms": {"delivery": "Pipeline"},
         "superseded": [], "external_references": [], "workspace_judged": True, "issues": [],
     }
@@ -749,7 +757,7 @@ def _validation_example(case_id):
     report["plans"] = deepcopy(expected.get("plans", []))
     report["issues"] = [
         {"code": code, "path": case["expected_issue_paths"][i],
-         "message": case["expected_issue_messages"][i], "rule": "binding.md#layout"}
+         "message": messages[i], "rule": "02_protocol/binding.md#process-tree-rules"}
         for i, code in enumerate(expected["issue_codes"])
     ]
     runner._check_report(report, case, Path("/synthetic"), expected["exit_code"])
@@ -838,3 +846,113 @@ def test_manifest_requires_one_entry_per_issue(tmp_path, field):
     path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(runner.ConformanceError, match="align with issue_codes"):
         runner._load_manifest(path)
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda r: r.__setitem__("release", "v0.13.1"),
+    lambda r: r.__setitem__("pin", "v0.13.1"),
+    lambda r: r.__setitem__("superseded", ["cases/approval-001/CONTEXT.md"]),
+    lambda r: r["judged"].__setitem__("case", 0),
+])
+def test_runner_rejects_mismatched_release_pin_superseded_and_case_count(tmp_path, mutation):
+    runner = _runner_module()
+    manifest, cases = runner._load_manifest()
+    case = next(c for c in cases if c["id"] == "run-waiting")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    runner._prepare_workspace(case, manifest, workspace)
+    baseline = {
+        "report_version": 4,
+        "command": "validate",
+        "tool": {"name": "impacts-protocol", "version": PIN.removeprefix("v"), "version_source": "test"},
+        "root": str(workspace),
+        "valid": True,
+        "not_judged": [],
+        "not_judged_counts": {"case": 0},
+        "external_references_not_verified": 0,
+        "release": PIN,
+        "pin": PIN,
+        "preview_pin": False,
+        "judged": {"workspace": 1, "process": 1, "step": 2, "case": 1},
+        "held": [],
+        "protocol_citations_checked": None,
+        "top_level_forms": {"records": "Record Library"},
+        "superseded": [],
+        "external_references": [],
+        "workspace_judged": True,
+        "plans": [],
+        "issues": [],
+    }
+    runner._check_report(baseline, case, workspace, 0)
+    mutated = deepcopy(baseline)
+    mutation(mutated)
+    with pytest.raises(runner.ConformanceError):
+        runner._check_report(mutated, case, workspace, 0)
+
+
+def test_p7_third_party_tool_versions_and_frozen_negative_judged_case_counts(tmp_path):
+    runner = _runner_module()
+    manifest, cases = runner._load_manifest()
+    by_id = {c["id"]: c for c in cases}
+
+    wait_case = by_id["run-waiting"]
+    wait_ws = tmp_path / "wait"
+    wait_ws.mkdir()
+    runner._prepare_workspace(wait_case, manifest, wait_ws)
+    ref_report = runner._invoke(
+        [sys.executable, "-m", "impacts_protocol.cli"],
+        wait_case,
+        wait_ws,
+        30.0,
+        check_messages=True,
+    )
+
+    # Third-party tools may use independent package version schemes for any v0.14.x release.
+    for tool_ver in ("2.1.0", "2.1.0-rc1", None, "0.14.0"):
+        for ok_rel in ("v0.14.0", "v0.14.77"):
+            third = {
+                **ref_report,
+                "tool": {"name": "independent-demo", "version": tool_ver, "version_source": "synthetic"},
+                "release": ok_rel,
+            }
+            runner._check_report(third, wait_case, wait_ws, 0, check_messages=True)
+        bad_rel = {
+            **ref_report,
+            "tool": {"name": "independent-demo", "version": tool_ver, "version_source": "synthetic"},
+            "release": "v0.13.1",
+        }
+        with pytest.raises(runner.ConformanceError, match="outside corpus protocol line"):
+            runner._check_report(bad_rel, wait_case, wait_ws, 0, check_messages=True)
+
+    # Reference package identity check still requires tool.version == release without leading 'v'.
+    bad_ref_tool = {
+        **ref_report,
+        "tool": {"name": "impacts-protocol", "version": "2.1.0", "version_source": "synthetic"},
+    }
+    with pytest.raises(runner.ConformanceError, match="disagrees with tool.version"):
+        runner._check_report(bad_ref_tool, wait_case, wait_ws, 0, check_messages=True)
+
+    # All four lifecycle cases freeze expected judged['case'] and reject altered 99.
+    expected_counts = {
+        "run-waiting": 1,
+        "run-not-judged": 0,
+        "run-closed-gate-missing-approval": 1,
+        "run-predecessor-two-successors": 3,
+    }
+    for case_id, expected_count in expected_counts.items():
+        c = by_id[case_id]
+        ws = tmp_path / case_id
+        ws.mkdir()
+        runner._prepare_workspace(c, manifest, ws)
+        rep = runner._invoke(
+            [sys.executable, "-m", "impacts_protocol.cli"],
+            c,
+            ws,
+            30.0,
+            check_messages=True,
+        )
+        assert rep["judged"]["case"] == expected_count
+        runner._check_report(rep, c, ws, c["expected"]["exit_code"], check_messages=True)
+        tampered = {**rep, "judged": {**rep["judged"], "case": 99}}
+        with pytest.raises(runner.ConformanceError, match=r"judged\['case'\]=99"):
+            runner._check_report(tampered, c, ws, c["expected"]["exit_code"], check_messages=True)

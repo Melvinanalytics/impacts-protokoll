@@ -236,13 +236,13 @@ def test_candidate_public_contract_and_scope():
     contributing = (ROOT / "CONTRIBUTING.md").read_text()
     first_win = (ROOT / "FIRST-WIN.md").read_text()
 
-    assert "report_version: 3" in readme
+    assert "report_version: 4" in readme
     assert "message" in readme and "diagnostic" in readme.lower()
     assert "does not authenticate people" in readme
     assert "coordinated rewrite" in readme
     assert "permission" in readme
     assert "not a universal line-count rule" in readme
-    assert "impacts template herkunft" in readme
+    assert "impacts template provenance" in readme
     boundary = (ROOT / "02_protocol/ontology.md").read_text().split(
         "## Enforcement and completion\n", 1
     )[1].split("\n## ", 1)[0]
@@ -250,7 +250,7 @@ def test_candidate_public_contract_and_scope():
     assert "checks only that files, IDs and references resolve and match their digest" in boundary
     assert "Core causes no effect and makes no business judgement." in boundary
     assert "Executing harness checks required results and applicable authority before the dependent transition/effect." in boundary
-    assert "report_version: 3` protects the JSON report shape" in readme
+    assert "report_version: 4` protects the JSON report shape" in readme
     assert "Human-readable `message` values are diagnostic and may change" in readme
     assert "frozen `cases.json` corpus defines the issue codes" in readme
     assert "independent defects remain reportable" in readme

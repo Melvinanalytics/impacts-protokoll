@@ -213,7 +213,7 @@ def revise_material(workspace: Path, value: str) -> dict[str, str]:
     write_json(path, material)
     write_json(workspace / MANIFEST, manifest_for(workspace))
     return {
-        "source": "quelle:material-ready",
+        "source": "source:material-ready",
         "revision": material["revision"],
         "value": material["value"],
         "scope": "synthetic fixture update; no external source write",

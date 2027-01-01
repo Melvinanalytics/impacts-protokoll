@@ -1,6 +1,6 @@
 # Build a portable business context folder and first draft
 
-Get a source-linked business draft and a portable company context folder in plain Markdown files so any authorized, file-capable AI tool can pick up where you left off. No Git, Python, installer, YAML or protocol jargon is needed.
+Get a source-linked draft and a portable context folder in plain Markdown files so any authorized, file-capable AI tool can pick up where you left off. No Git, Python, installer, YAML or protocol jargon is needed. Want the 30-second CLI check instead? See [Run it in 30 seconds](README.md#run-it-in-30-seconds).
 
 **Flexible in how it thinks. Uncompromising in what counts.** Drafting may be fallible; calculations require deterministic checks, and human decisions remain human. Keep this first use file based and optional-tool free.
 
@@ -27,12 +27,12 @@ How to work:
    - What always requires my approval, and any holds or restrictions on sending or changing anything.
 2. Before creating files, give me one short plain-language overview of what belongs together, why, and what stays out for now.
 3. Assistant-only folder formatting rules (keep these invisible in conversation):
-   - Use only populated folders. For a recurring result, write one plain instruction with its inputs, work, recipient and check. Skip setup and YAML.
-   - Write root `CONTEXT.md` with `Working language: <en|de>`, one unindented `Form:` line per created top-level folder (`Form: grundlagen/ Knowledge Bundle per topic` for standing rules/offerings/templates; `Form: records/ Record Library per <unit>` for cases), and direct relative Markdown links to each created folder's `CONTEXT.md`.
+   - Use only populated folders. For a recurring result, write one plain instruction file inside `foundations/` with its inputs, work, recipient and check. Skip setup and YAML.
+   - Write root `CONTEXT.md` with `Working language: <en|de>`, one unindented `Form:` line per created top-level folder (`Form: foundations/ Knowledge Bundle per topic` for standing rules/offerings/templates; `Form: records/ Record Library per <unit>` for cases), and direct relative Markdown links to each created folder's `CONTEXT.md` (plus any Markdown file kept at the folder root so no `.md` file sits unlinked there).
    - Inside each created top-level folder, write `CONTEXT.md` with `## What to load` and `## Overview` (German: `## Was laden` and `## Übersicht`) linking every file or subfolder directly inside it.
-   - Keep `grundlagen/` flat (no subfolders unless declared with their own `Form:` line and `CONTEXT.md`), and never prefix filenames in `grundlagen/` with an ISO date (`YYYY-MM-DD`).
-   - Keep every note, linked source excerpt and decision for this first case inside `records/<case>/` (never place loose files beside case folders inside `records/`; if a second independent record type is needed later, give each type its own declared sub-folder inside `records/`).
-   - Whenever a filename contains spaces, wrap the link target in angle brackets, e.g. `[Price list](<grundlagen/Price list 2026.md>)`.
+   - Keep `foundations/` flat (no subfolders unless declared with their own `Form:` line and `CONTEXT.md`), and never prefix filenames in `foundations/` with an ISO date (`YYYY-MM-DD`).
+   - Keep every note, linked source excerpt and decision for this first case inside `records/<case>/`, with a short `records/<case>/CONTEXT.md` (`Stage: open`, German: `Stufe: offen`) linking each file in that case folder (never place loose files beside case folders inside `records/`; if a second independent record type is needed later, give each type its own declared sub-folder inside `records/`).
+   - Whenever a filename contains spaces, wrap the link target in angle brackets, e.g. `[Price list](<foundations/Price list 2026.md>)`.
 4. Prepare the first draft at `records/<case>/draft.md`:
    - Use only facts from linked files or my answers. Never invent prices, dates, legal terms, check results or approvals.
    - Link every relied-on source file directly from the claim or case with a relative Markdown link, and state the source version or validity date beside prices and rules.
@@ -60,11 +60,11 @@ Keep first use plain and YAML-free. If a workflow later earns strict structural 
 ```yaml
 ---
 type: workspace
-protocol: v0.13.1
+protocol: v0.14.0
 ---
 ```
 
-Then run `impacts validate <folder> --json --require-judged` (`impacts validate` alone works without Git; for `impacts view` or Git-bound Vorgänge, also run `git init` at that folder root) and see [optional technical use](README.md#optional-technical-use).
+Then run `impacts validate <folder> --json` (`impacts validate` alone works without Git; for `impacts view` or Git-bound cases, also run `git init` at that folder root) and see [optional technical use](README.md#optional-technical-use).
 
 ---
 
@@ -78,20 +78,20 @@ If you want to test the file mechanics offline without real company material, cr
 # Offer preparation exercise
 Working language: en
 
-Form: grundlagen/ Knowledge Bundle per foundation
+Form: foundations/ Knowledge Bundle per foundation
 Form: records/ Record Library per offer
 
 Synthetic training material; no real customer commitment.
-- [Foundations](grundlagen/CONTEXT.md): catalog and offer blank.
+- [Foundations](foundations/CONTEXT.md): catalog and offer blank.
 - [Offers](records/CONTEXT.md): one folder per offer.
 - [Inquiry AN-1](records/offer-o1/inquiry.md): requested scope for C-1.
 
 Prepare Offer O-1 / Version 1 in records/offer-o1/draft.md.
 Use only linked sources. Keep missing facts open. Do not send or approve.
-When the draft exists, add a direct link here so a fresh session can continue.
+When the draft exists, add a direct link to records/offer-o1/draft.md here so a fresh session can continue.
 ```
 
-`grundlagen/CONTEXT.md`:
+`foundations/CONTEXT.md`:
 
 ```markdown
 # Foundations
@@ -99,10 +99,10 @@ When the draft exists, add a direct link here so a fresh session can continue.
 For an offer, load the catalog and the offer blank; nothing else lives here.
 ## Overview
 - [Catalog](catalog.md): product/service kinds and source limits.
-- [Offer blank](angebotsvorlage.md): reusable internal document.
+- [Offer blank](offer-blank.md): reusable internal document.
 ```
 
-`grundlagen/catalog.md`:
+`foundations/catalog.md`:
 
 ```markdown
 # Synthetic catalog
@@ -135,7 +135,7 @@ Delivery date: open; the responsible owner has not decided.
 No sending permission or approval is recorded.
 ```
 
-`grundlagen/angebotsvorlage.md`:
+`foundations/offer-blank.md`:
 
 ```markdown
 # Offer {{offer_id}} / Version {{version}}
@@ -154,7 +154,7 @@ Use: internal draft; sending and acceptance are not confirmed.
 
 Give your agent this task, or follow it yourself:
 
-> Read CONTEXT.md and its linked files. Fill a copy of the offer blank at records/offer-o1/draft.md. Preserve identities, quantities and units. Link the source file for each claim using relative Markdown links. Leave price, total and delivery date open. Name the question, responsible decision-maker, any holds or restrictions, and next action beside the draft. Add a draft link to CONTEXT.md. Do not calculate unsupported amounts, claim a performed check, approve, send or invent delivery evidence.
+> Read CONTEXT.md and its linked files. Fill a copy of the offer blank at records/offer-o1/draft.md. Preserve identities, quantities and units. Link the source file for each claim using relative Markdown links. Leave price, total and delivery date open. Name the question, responsible decision-maker, any holds or restrictions, and next action beside the draft. Add a direct link to records/offer-o1/draft.md in CONTEXT.md. Do not calculate unsupported amounts, claim a performed check, approve, send or invent delivery evidence.
 
 The draft should state that C-1 requests P-10 (2 pieces) and S-20 (12 hours), linking `inquiry.md`, and that both are catalog kinds, linking `catalog.md`. Keep price and total `open` until a price source and sanctioned rule exist and a deterministic check runs. Keep delivery date `open` until the responsible owner decides. Sending and acceptance remain unconfirmed.
 
@@ -166,10 +166,10 @@ Then run the portability check above in a fresh session (and optionally update a
 
 ## When Git binding cannot be checked
 
-If an owner requests a Git-bound Vorgang but Git is unavailable, keep the draft, sources and open questions in place and record:
+If an owner requests a Git-bound case but Git is unavailable, keep the draft, sources and open questions in place and record:
 
-> Preparation retained; unbound. Git-bound Vorgang validation did not run because Git is unavailable. Next: on a machine with Git and the CLI, commit the Hauptprozess at the Core workspace root, bind the Vorgang using the Vorgang template, run `impacts validate`, and retain the actual result.
+> Preparation retained; unbound. Git-bound case validation did not run because Git is unavailable. Next: on a machine with Git and the CLI, commit the process at the Core workspace root, bind the case using the case template, run `impacts validate`, and retain the actual result.
 
-Follow [Construct](02_protocol/impacts-method.md#construct) and the [Vorgang template](02_protocol/templates/vorgang.md). Never invent a tree ID, hash or approval. Structural validation proves neither executed work nor checked business facts.
+Follow [Construct](02_protocol/impacts-method.md#construct) and the [case template](02_protocol/templates/case.md). Never invent a tree ID, hash or approval. Structural validation proves neither executed work nor checked business facts.
 
 See [optional technical use](README.md#optional-technical-use) for the CLI and [Tooling stop](02_protocol/impacts-architect/references/formwahl.md#tooling-stop) for the ordinary-files boundary.

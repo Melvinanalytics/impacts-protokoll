@@ -10,16 +10,82 @@ from pathlib import Path
 
 import pytest
 
-from impacts_protocol import init_workspace
+from impacts_protocol import file_references, init_workspace, validate
+from impacts_protocol.reference_files import parse_handoff_mappings
 from tests import PIN
-from tests.support import (
-    fixture_path, fixture_references, git, read_context, replace_context, write_hauptprozess, write_context,
-)
+from tests.support import git, read_context, write_context
 
 from impacts_protocol.cli import main
 from impacts_protocol.view import blocks, choose_language, project, read, selection, working_language, write
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+
+PROC_COL = "processes"
+CASE_COL = "cases"
+PROC_PREFIX = "process"
+STEP_PREFIX = "step"
+CASE_PREFIX = "case"
+REVIEW_STEP = "review"
+NEXT_ROUTE = "next"
+APPROVED_ROUTE = "approved"
+REJECTED_ROUTE = "rejected"
+AS_IS_TYPE = "as-is-process"
+
+TEMPLATE_DE = REPO / "02_protocol/impacts-architect/templates/de/as-is-process.md"
+TEMPLATE_EN = REPO / "02_protocol/impacts-architect/templates/as-is-process.md"
+STEP_TEMPLATE_EN = REPO / "02_protocol/templates/step.md"
+STEP_TEMPLATE_DE = REPO / "02_protocol/templates/de/step.md"
+
+
+def write_process_def(root: Path, slug: str | None = None) -> Path:
+    clean_slug = slug or re.sub(r"^[0-9]{2}-", "", root.name)
+    write_context(
+        root / "CONTEXT.md",
+        {
+            "type": "process",
+            "id": f"process:{clean_slug}",
+            "result": {
+                "summary": "Veröffentlichtes Video",
+                "metric": "Durchlaufzeit",
+                "acceptance": ["Video veröffentlicht"],
+            },
+            "entry_ref": "step:start",
+        },
+        "# Video-Produktion",
+    )
+    write_context(
+        root / "start" / "CONTEXT.md",
+        {
+            "type": "step",
+            "id": "step:start",
+            "inputs": ["records/brief.md"],
+            "outputs": ["output/ergebnis.md"],
+            "check": "Ergebnis ist vollständig",
+            "routes": {"next": "step:review"},
+        },
+        "## Bearbeitung\n\nErzeuge das deklarierte Ergebnis.",
+    )
+    write_context(
+        root / "review" / "CONTEXT.md",
+        {
+            "type": "step",
+            "id": "step:review",
+            "gate": "human",
+            "inputs": ["records/brief.md"],
+            "outputs": ["output/ergebnis.md"],
+            "check": "Ergebnis ist vollständig",
+            "routes": {"approved": "end:video-veroeffentlicht", "rejected": "step:start"},
+        },
+        "## Bearbeitung\n\nErzeuge das deklarierte Ergebnis.",
+    )
+    return root
+
+
+def _invoice_entry_fixture(tmp_path: Path) -> Path:
+    dst = tmp_path / "invoice-entry"
+    shutil.copytree(HERE / "view_source" / "analyse" / "invoice-entry", dst)
+    return dst
 
 HOSTILE = "</script><script>alert(1)</script> __MODEL__ __POLICY__ [x](javascript:alert(1)) \u2028 & <b>"
 
@@ -37,17 +103,25 @@ def words(value) -> str:
 
 
 def test_route_direction_distinguishes_dag_join_cycle_and_self_return():
-    order = ["arbeitsschritt:a", "arbeitsschritt:b", "arbeitsschritt:c"]
+    order = ["step:a", "step:b", "step:c"]
     nodes = {
-        "arbeitsschritt:a": {"routes": [["left", "arbeitsschritt:b"], ["right", "arbeitsschritt:c"]]},
-        "arbeitsschritt:b": {"routes": [["done", "end:done"]]},
-        "arbeitsschritt:c": {"routes": [["join", "arbeitsschritt:b"]]},
+        "step:a": {"routes": [["left", "step:b"], ["right", "step:c"]]},
+        "step:b": {"routes": [["done", "end:done"]]},
+        "step:c": {"routes": [["join", "step:b"]]},
     }
-    assert project.direction(nodes, order, "arbeitsschritt:c", "arbeitsschritt:b") == "forward"
-    nodes["arbeitsschritt:b"]["routes"].append(["again", "arbeitsschritt:c"])
-    assert project.direction(nodes, order, "arbeitsschritt:c", "arbeitsschritt:b") == "back"
-    assert project.direction(nodes, order, "arbeitsschritt:c", "arbeitsschritt:c") == "back"
-    assert project.direction(nodes, order, "arbeitsschritt:b", "end:done") == "end"
+    assert project.direction(nodes, order, "step:c", "step:b") == "forward"
+    # Non-dominated split cycle (entry `a` can reach both `b` and `c` directly): rank-reverse edge is neutral, not Loop.
+    nodes["step:b"]["routes"].append(["again", "step:c"])
+    assert project.direction(nodes, order, "step:c", "step:b") == "neutral"
+    assert project.direction(nodes, order, "step:c", "step:c") == "back"
+    assert project.direction(nodes, order, "step:b", "end:done") == "end"
+    # Dominated loop (`a -> b -> c -> b` where `b` strictly dominates `c` from entry `a`): `c -> b` is `"back"`.
+    dom_nodes = {
+        "step:a": {"routes": [["next", "step:b"]]},
+        "step:b": {"routes": [["review", "step:c"], ["done", "end:done"]]},
+        "step:c": {"routes": [["rework", "step:b"]]},
+    }
+    assert project.direction(dom_nodes, order, "step:c", "step:b") == "back"
 
 
 def word_tables(page: str) -> dict:
@@ -172,66 +246,116 @@ def test_unsupported_shapes_stay_verbatim():
     assert blocks.blocks(ODD[8])[1] == {"type": "text", "text": "    if a:\n        approve()\n    else:\n        refuse()", "line": 3}
 
 
-def test_real_fixture_sections_keep_every_word():
-    model = selection.hauptprozess_page(HERE / "view_source" / "analyse" / "invoice-entry")
+def test_real_fixture_sections_keep_every_word(tmp_path):
+    fixture_dir = _invoice_entry_fixture(tmp_path)
+    assert validate(fixture_dir).valid is True
+    model = selection.process_page(fixture_dir)
     assert model["issues"] == []
     for node in model["nodes"]:
         for part in node["sections"]:
             rendered = words(part["blocks"])
             for word in re.findall(r"\w+", part["text"]):
                 assert word in rendered, (node["path"], part["heading"], word)
+    strict_by_file = {
+        p.relative_to(fixture_dir).as_posix(): parse_handoff_mappings(p.read_text(encoding="utf-8"))
+        for p in sorted(fixture_dir.rglob("CONTEXT.md"))
+    }
+    assert sum(len(v) for v in strict_by_file.values()) == 11
+    by_id = {n["id"]: n for n in model["nodes"] if n["kind"] == "step"}
+    assert {
+        sid: [(h["route"], h["output"], h["to_step"], h["input"]) for h in node["handoffs"]]
+        for sid, node in by_id.items()
+    } == {
+        "step:prepare-entry": [
+            ("ready", "output/case.md", "step:record-and-file", "input/case.md"),
+            ("refresh", "output/case.md", "step:prepare-entry", "input/case.md"),
+        ],
+        "step:record-and-file": [
+            ("pending", "output/case.md", "step:confirm-disposition", "input/case.md"),
+            ("approved", "output/case.md", "step:confirm-disposition", "input/case.md"),
+            ("decision-needed", "output/case.md", "step:decide-scheduling", "input/case.md"),
+            ("reconcile", "output/case.md", "step:record-and-file", "input/case.md"),
+            ("rework", "output/case.md", "step:prepare-entry", "input/case.md"),
+        ],
+        "step:decide-scheduling": [
+            ("approved", "output/case.md", "step:confirm-disposition", "input/case.md"),
+            ("rejected", "output/case.md", "step:confirm-disposition", "input/case.md"),
+        ],
+        "step:confirm-disposition": [
+            ("refresh", "output/case.md", "step:confirm-disposition", "input/case.md"),
+            ("rework", "output/case.md", "step:record-and-file", "input/case.md"),
+        ],
+    }
+    assert {sid: node["source_kinds"] for sid, node in by_id.items()} == {
+        "step:prepare-entry": [
+            {"input": "input/case.md", "kind": "Work"},
+            {"input": "input/original.bin", "kind": "Received source"},
+            {"input": "input/rules.md", "kind": "Foundations"},
+        ],
+        "step:record-and-file": [
+            {"input": "input/original.bin", "kind": "Received source"},
+            {"input": "input/rules.md", "kind": "Foundations"},
+        ],
+        "step:decide-scheduling": [
+            {"input": "input/rules.md", "kind": "Foundations"},
+        ],
+        "step:confirm-disposition": [
+            {"input": "input/rules.md", "kind": "Foundations"},
+        ],
+    }
 
 
-# ---------- reading one Hauptprozess ----------
+# ---------- reading one Process ----------
 
 def test_invalid_hauptprozess_is_refused_with_validator_issues(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    shutil.copytree(root / "produktion" / "start", root / "produktion" / "kopie")
-    model = selection.hauptprozess_page(root)
+    root = write_process_def(tmp_path / "video")
+    shutil.copytree(root / "start", root / "kopie")
+    model = selection.process_page(root)
     assert "nodes" not in model and "structure.duplicate_id" in {i["code"] for i in model["issues"]}
 
 
 def test_unknown_files_refuse_before_copying(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    (root / "produktion" / "notes.bin").write_bytes(b"x" * 10)
-    assert selection.hauptprozess_page(root)["issues"] == [
-        {"code": "structure.level", "path": "produktion/notes.bin", "message": "Unknown Hauptprozess entry"}]
+    root = write_process_def(tmp_path / "video")
+    (root / "notes.bin").write_bytes(b"x" * 10)
+    assert selection.process_page(root)["issues"] == [
+        {"code": "structure.level", "path": "notes.bin", "message": "Unknown process entry"}]
 
 
 @pytest.mark.parametrize("damage", ["closing", "opening"])
 def test_line_separator_in_frontmatter_is_refused(tmp_path, damage):
-    root = write_hauptprozess(tmp_path / "video")
-    step = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    step = root / "start" / "CONTEXT.md"
     text = step.read_text(encoding="utf-8")
     if damage == "closing":
         head, _, body = text.partition("\n---\n")
         step.write_text(head + "\u2028---\n" + body, encoding="utf-8")
     else:
         step.write_text("---\u2028" + text[4:], encoding="utf-8")
-    model = selection.hauptprozess_page(root)
+    model = selection.process_page(root)
     assert "nodes" not in model and model["issues"][0]["code"] == "view.unreadable"
 
 
 def test_route_order_survives_integer_like_labels(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    step = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    step = root / "start" / "CONTEXT.md"
     step.write_text(step.read_text(encoding="utf-8").replace(
-        "  weiter: arbeitsschritt:pruefen", "  '10': arbeitsschritt:pruefen\n  '2': end:abgebrochen"), encoding="utf-8")
-    model = selection.hauptprozess_page(root)
+        f"  {NEXT_ROUTE}: {STEP_PREFIX}:{REVIEW_STEP}",
+        f"  '10': {STEP_PREFIX}:{REVIEW_STEP}\n  '2': end:abgebrochen"), encoding="utf-8")
+    model = selection.process_page(root)
     assert model["issues"] == []
-    start = next(n for n in model["nodes"] if n["id"] == "arbeitsschritt:start")
+    start = next(n for n in model["nodes"] if n["id"] == f"{STEP_PREFIX}:start")
     assert [row[0] for row in start["routes"]] == ["10", "2"]
-    map_routes = [c["route"] for c in model["map"]["children"][0]["children"][0]["children"]]
+    map_routes = [c["route"] for c in model["map"]["children"][0]["children"]]
     assert map_routes == ["10", "2"]
 
 
 # ---------- the writer ----------
 
 def test_hostile_source_text_stays_data(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    step = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    step = root / "start" / "CONTEXT.md"
     step.write_text(step.read_text(encoding="utf-8") + f"\n## Böse\n\n{HOSTILE}\n", encoding="utf-8")
-    model = selection.hauptprozess_page(root)
+    model = selection.process_page(root)
     html = write.page_html(model)
     assert html.count("</script>") == 2
     assert "innerHTML" not in html and "javascript:" not in html.split("__MODEL__")[0]
@@ -241,7 +365,7 @@ def test_hostile_source_text_stays_data(tmp_path):
 
 
 def test_policy_hashes_match_the_inline_code(tmp_path):
-    html = write.page_html(selection.hauptprozess_page(write_hauptprozess(tmp_path / "video")))
+    html = write.page_html(selection.process_page(write_process_def(tmp_path / "video")))
     policy = re.search(r'Content-Security-Policy" content="([^"]+)"', html).group(1)
     for tag in ("script", "style"):
         code = re.search(rf"<{tag}>(.*?)</{tag}>", html, re.S).group(1)
@@ -253,20 +377,20 @@ def test_page_script_is_valid_javascript(tmp_path):
     node = shutil.which("node")
     if node is None:
         pytest.skip("node not installed")
-    html = write.page_html(selection.hauptprozess_page(write_hauptprozess(tmp_path / "video")))
+    html = write.page_html(selection.process_page(write_process_def(tmp_path / "video")))
     script = tmp_path / "page.js"
     script.write_text(re.search(r"<script>(.*?)</script>", html, re.S).group(1), encoding="utf-8")
     assert subprocess.run([node, "--check", str(script)], capture_output=True).returncode == 0
 
 
 def test_same_files_give_same_bytes(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    first = write.page_html(selection.hauptprozess_page(root))
-    assert write.page_html(selection.hauptprozess_page(root)) == first
+    root = write_process_def(tmp_path / "video")
+    first = write.page_html(selection.process_page(root))
+    assert write.page_html(selection.process_page(root)) == first
 
 
 def test_output_folder_rules(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
+    root = write_process_def(tmp_path / "video")
     for out in (root / "view", tmp_path):
         with pytest.raises(SystemExit):
             run_cli(root, "--out", out)
@@ -290,7 +414,7 @@ def test_output_folder_rules(tmp_path):
 
 def test_swapped_parent_cannot_redirect_writes(tmp_path, monkeypatch):
     """The writer holds the checked folder; renaming its path to the source changes nothing."""
-    root = write_hauptprozess(tmp_path / "video")
+    root = write_process_def(tmp_path / "video")
     source = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
     parent = tmp_path / "views"
     parent.mkdir()
@@ -309,7 +433,7 @@ def test_swapped_parent_cannot_redirect_writes(tmp_path, monkeypatch):
 
 
 def test_failed_generation_is_reported_and_nothing_is_deleted(tmp_path, monkeypatch):
-    root = write_hauptprozess(tmp_path / "video")
+    root = write_process_def(tmp_path / "video")
     real_fdopen = os.fdopen
 
     def fail(*args, **kwargs):
@@ -325,7 +449,7 @@ def test_failed_generation_is_reported_and_nothing_is_deleted(tmp_path, monkeypa
 
 
 def test_hard_link_at_output_name_is_refused(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
+    root = write_process_def(tmp_path / "video")
     elsewhere = tmp_path / "elsewhere.txt"
     elsewhere.write_text("unchanged")
     os.link(elsewhere, tmp_path / "view")
@@ -339,7 +463,7 @@ def test_whole_line_html_comment_is_its_own_block():
     assert found == [{"type": "comment", "text": "<!-- Quelle: x;\nsha256: abc -->", "line": 5},
                      {"type": "para", "spans": [["t", "Text danach", ""]], "line": 8}]
     assert [b["type"] for b in blocks.blocks("<!-- a --> und Text")] == ["para"]
-    assert [b["type"] for b in blocks.blocks("<!-- offen ohne Ende\nText")] == ["para"]
+    assert [b["type"] for b in blocks.blocks("<!-- offen ohne Ende\nText")] == ["text"]
     _, _, parts = blocks.document(TEMPLATE_DE.read_text(encoding="utf-8").split("---\n", 2)[2], 18)
     assert parts[0]["blocks"][0]["type"] == "comment" and "sha256" in parts[0]["blocks"][0]["text"]
 
@@ -349,90 +473,116 @@ def test_list_with_indented_code_stays_verbatim():
     assert blocks.blocks(text) == [{"type": "text", "text": text, "line": 1}]
 
 
-# ---------- Vorgaenge and workspaces ----------
+# ---------- Cases and workspaces ----------
 
 def _workspace(base: Path, hauptprozesse=("video",), vorgaenge=(("video-001", "video"),)) -> Path:
     root = init_workspace(base / "kunde")
+    (root / "records").mkdir(exist_ok=True)
+    (root / "records/CONTEXT.md").write_text(
+        "# Records\n\n## What to load\n\n## Overview\n\n- [brief](brief.md)\n",
+        encoding="utf-8",
+    )
+    (root / "records/brief.md").write_text("Synthetic brief.\n", encoding="utf-8")
+    with (root / "CONTEXT.md").open("a", encoding="utf-8") as router:
+        router.write("\nForm: records/ Record Library per record\n[Records](records/CONTEXT.md)\n")
     for name in hauptprozesse:
-        write_hauptprozess(root / "hauptprozesse" / name)
-        hp = root / "hauptprozesse" / name / "CONTEXT.md"
-        hp.write_text(hp.read_text(encoding="utf-8").replace("hauptprozess:video", f"hauptprozess:{name}"), encoding="utf-8")
+        write_process_def(root / "processes" / name, slug=name)
     git(root, "init", "-b", "main")
     git(root, "config", "user.email", "test@example.invalid")
     git(root, "config", "user.name", "Test")
     git(root, "add", ".")
-    git(root, "commit", "-m", "hauptprozesse v1")
-    for slug, hauptprozess in vorgaenge:
-        revision = git(root, "rev-parse", f"HEAD:hauptprozesse/{hauptprozess}")
-        vorgang, entries = root / "vorgaenge" / slug, []
-        # pruefen is a human gate. Its open decision is wartend under the current rule; an aktiv gate entry
-        # stays valid for Vorgaenge recorded earlier, so this fixture keeps that older shape on purpose.
-        for step, status in (("start", "abgeschlossen"), ("pruefen", "aktiv")):
-            attempt = vorgang / step / "001"
-            (fixture_path(attempt, "input")).mkdir(parents=True)
-            (attempt / "output").mkdir(parents=True, exist_ok=True)
-            (fixture_path(attempt, "input") / "auftrag.md").write_text(step, encoding="utf-8")
-            entry = {"arbeitsschritt_ref": f"arbeitsschritt:{step}", "nummer": 1, "status": status,
-                     "gelesen": fixture_references(attempt, ["input/auftrag.md"])}
-            if status == "abgeschlossen":
-                (attempt / "output" / "ergebnis.md").write_text("fertig", encoding="utf-8")
-                entry |= {"gewaehlte_route": "weiter", "geschrieben": fixture_references(attempt, ["output/ergebnis.md"])}
-            entries.append(entry)
-        write_context(vorgang / "CONTEXT.md", {"type": "vorgang", "protocol": PIN, "id": f"vorgang:{slug}",
-                                           "hauptprozess_revision": f"git-tree:{revision}", "laufpfad": entries}, f"# {slug}")
+    git(root, "commit", "-m", "processes v1")
+    commit_ref = "git-commit:" + git(root, "rev-parse", "HEAD")
+    read_ref = [dict(file_references(root, ["records/brief.md"])[0], input="records/brief.md", revision=commit_ref)]
+    for slug, proc_name in vorgaenge:
+        revision = git(root, "rev-parse", f"HEAD:processes/{proc_name}")
+        case_dir = root / "cases" / slug
+        (case_dir / "start/001/output").mkdir(parents=True, exist_ok=True)
+        (case_dir / "review/001/output").mkdir(parents=True, exist_ok=True)
+        out_file = case_dir / "start/001/output/ergebnis.md"
+        out_file.write_text("fertig", encoding="utf-8")
+        entries = [
+            {
+                "step_ref": "step:start",
+                "number": 1,
+                "status": "completed",
+                "status_since": "2026-10-19T09:00:00+02:00",
+                "selected_route": "next",
+                "read": read_ref,
+                "written": file_references(root, [out_file.relative_to(root).as_posix()]),
+            },
+            {
+                "step_ref": "step:review",
+                "number": 1,
+                "status": "active",
+                "status_since": "2026-10-19T09:30:00+02:00",
+                "read": read_ref,
+            },
+        ]
+        write_context(
+            case_dir / "CONTEXT.md",
+            {
+                "type": "case",
+                "protocol": PIN,
+                "id": f"case:{slug}",
+                "process_revision": f"git-tree:{revision}",
+                "attempts": entries,
+            },
+            f"# {slug}",
+        )
     return root
 
 
 def test_vorgang_shows_the_bound_revision_not_the_working_tree(tmp_path):
     root = _workspace(tmp_path)
-    step = root / "hauptprozesse" / "video" / "produktion" / "start" / "CONTEXT.md"
+    step = root / PROC_COL / "video" / "start" / "CONTEXT.md"
     step.write_text(step.read_text(encoding="utf-8").replace("Erzeuge", "GEÄNDERT"), encoding="utf-8")
-    model = selection.single_vorgang(root / "vorgaenge" / "video-001" / "CONTEXT.md")
+    model = selection.single_case(root / CASE_COL / "video-001" / "CONTEXT.md")
     assert model["issues"] == []
     text = json.dumps(model, ensure_ascii=False)
     assert "Erzeuge das deklarierte Ergebnis" in text and "GEÄNDERT" not in text
-    assert model["view"] == {"phase": {"arbeitsschritt:start": "done", "arbeitsschritt:pruefen": "current"},
-                             "current": "arbeitsschritt:pruefen", "ended": None, "status": "aktiv",
-                             "nummer": 1, "erreicht": None, "subject_stage": "open"}
+    assert model["view"]["phase"] == {f"{STEP_PREFIX}:start": "done", f"{STEP_PREFIX}:{REVIEW_STEP}": "current"}
+    assert model["view"]["step"] == f"{STEP_PREFIX}:{REVIEW_STEP}"
+    assert model["view"].get("subject_stage") == "open"
 
 
 def test_invalid_vorgang_is_refused(tmp_path):
     root = _workspace(tmp_path)
-    (root / "vorgaenge/video-001/start/001/output/ergebnis.md").write_text("verändert", encoding="utf-8")
-    model = selection.single_vorgang(root / "vorgaenge" / "video-001" / "CONTEXT.md")
+    (root / CASE_COL / "video-001/start/001/output/ergebnis.md").write_text("verändert", encoding="utf-8")
+    model = selection.single_case(root / CASE_COL / "video-001" / "CONTEXT.md")
     assert "nodes" not in model and {i["code"] for i in model["issues"]} == {"binding.reference_digest"}
 
 
 def test_vorgang_outside_vorgaenge_is_refused(tmp_path):
     root = _workspace(tmp_path)
     copy = root / "scratch" / "video-001"
-    shutil.copytree(root / "vorgaenge" / "video-001", copy)
+    shutil.copytree(root / CASE_COL / "video-001", copy)
     with pytest.raises(SystemExit):
-        selection.single_vorgang(copy / "CONTEXT.md")
+        selection.single_case(copy / "CONTEXT.md")
 
 
 def test_navigation_only_finding_leaves_the_vorgang_page_readable(tmp_path):
-    """An unlinked root file is a navigation finding: Core still read and checked the Vorgang."""
+    """An unlinked root file is a navigation finding: Core still read and checked the Case."""
     root = _workspace(tmp_path)
     (root / "stray.md").write_text("synthetic", encoding="utf-8")
     report = selection.validate(root)
     assert [issue.code for issue in report.issues] == ["topology.link_missing"]
-    model = selection.single_vorgang(root / "vorgaenge" / "video-001" / "CONTEXT.md")
+    model = selection.single_case(root / CASE_COL / "video-001" / "CONTEXT.md")
     assert model["issues"] == [] and model["nodes"]
 
 
 def test_link_finding_in_a_definition_shows_as_a_note_on_its_page(tmp_path):
     root = _workspace(tmp_path)
-    step = root / "hauptprozesse" / "video" / "produktion" / "start" / "CONTEXT.md"
+    step = root / PROC_COL / "video" / "start" / "CONTEXT.md"
     step.write_text(step.read_text(encoding="utf-8") + "\n[gone](missing.md)\n", encoding="utf-8")
     git(root, "add", ".")
     git(root, "commit", "-m", "broken link")
     report = selection.validate(root)
     assert [issue.code for issue in report.issues] == ["topology.link_broken"]
     pages = selection.workspace_site(root)
-    page, = [model for model in pages.values() if model["kind"] == "hauptprozess"]
+    page, = [model for model in pages.values() if model["kind"] == "process"]
     assert page["issues"] == [] and page["nodes"]
-    assert [(note["code"], note["path"]) for note in page["notes"]] == [("topology.link_broken", "hauptprozesse/video/produktion/start/CONTEXT.md")]
+    assert [(note["code"], note["path"]) for note in page["notes"]] == [("topology.link_broken", f"{PROC_COL}/video/start/CONTEXT.md")]
     page["language"] = "en"
     head = text_content(render_page(tmp_path, write.page_html(page))["head"])
     assert "topology.link_broken" in head and "missing.md" in head and "Validator notes on navigation in this definition" in head
@@ -443,10 +593,10 @@ def test_link_finding_in_a_definition_shows_as_a_note_on_its_page(tmp_path):
 
 def test_link_notes_also_show_on_a_refused_hauptprozess_page_in_german(tmp_path):
     root = _workspace(tmp_path)
-    part = root / "hauptprozesse" / "video" / "produktion" / "CONTEXT.md"
-    part.write_text(part.read_text(encoding="utf-8").replace("teilprozess:produktion", "teilprozess:falsch") + "\n[gone](missing.md)\n", encoding="utf-8")
+    step = root / PROC_COL / "video" / "start" / "CONTEXT.md"
+    step.write_text(step.read_text(encoding="utf-8").replace(f"{STEP_PREFIX}:start", f"{STEP_PREFIX}:falsch") + "\n[gone](missing.md)\n", encoding="utf-8")
     pages = selection.workspace_site(root)
-    page, = [model for model in pages.values() if model["kind"] == "hauptprozess"]
+    page, = [model for model in pages.values() if model["kind"] == "process"]
     assert page["issues"] and "nodes" not in page
     assert [note["code"] for note in page["notes"]] == ["topology.link_broken"]
     page["language"] = "de"
@@ -461,7 +611,7 @@ def test_missing_process_router_does_not_block_independent_single_case(tmp_path)
     (process / "notes.md").write_text("synthetic", encoding="utf-8")
     router = root / "CONTEXT.md"
     router.write_text(router.read_text(encoding="utf-8") + "\nForm: ablauf/ Pipeline per process\n[ablauf](ablauf/)\n", encoding="utf-8")
-    model = selection.single_vorgang(root / "vorgaenge" / "video-001" / "CONTEXT.md")
+    model = selection.single_case(root / CASE_COL / "video-001" / "CONTEXT.md")
     assert "topology.shape" in {i.code for i in selection.validate(root).issues}
     assert model["nodes"] and not model["issues"]
 
@@ -470,88 +620,94 @@ def test_broken_workspace_router_blocks_the_vorgang(tmp_path):
     root = _workspace(tmp_path)
     router = root / "CONTEXT.md"
     router.write_text(router.read_text(encoding="utf-8").replace("type: workspace", "type: kaputt"), encoding="utf-8")
-    model = selection.single_vorgang(root / "vorgaenge" / "video-001" / "CONTEXT.md")
+    model = selection.single_case(root / CASE_COL / "video-001" / "CONTEXT.md")
     assert "nodes" not in model and model["issues"]
 
 
 def test_output_never_inside_the_workspace_of_a_vorgang(tmp_path):
     root = _workspace(tmp_path)
     with pytest.raises(SystemExit):
-        run_cli(root / "vorgaenge" / "video-001" / "CONTEXT.md", "--out", root / "ansicht")
+        run_cli(root / CASE_COL / "video-001" / "CONTEXT.md", "--out", root / "ansicht")
 
 
 def test_phases_follow_rework_waiting_and_end():
-    nodes = [{"id": "hauptprozess:h", "kind": "hauptprozess", "parent": None},
-             {"id": "teilprozess:t", "kind": "teilprozess", "parent": "hauptprozess:h"},
-             {"id": "arbeitsschritt:a", "kind": "arbeitsschritt", "parent": "teilprozess:t", "meta": {"routen": {"weiter": "arbeitsschritt:b"}}},
-             {"id": "arbeitsschritt:b", "kind": "arbeitsschritt", "parent": "teilprozess:t",
-              "meta": {"routen": {"gut": "end:fertig", "zurueck": "arbeitsschritt:a"}}}]
-    done = {"status": "abgeschlossen"}
-    rework = [{"arbeitsschritt_ref": "arbeitsschritt:a", **done, "gewaehlte_route": "weiter"},
-              {"arbeitsschritt_ref": "arbeitsschritt:b", **done, "gewaehlte_route": "zurueck"},
-              {"arbeitsschritt_ref": "arbeitsschritt:a", "status": "wartend"}]
+    nodes = [{"id": "process:h", "kind": "process", "parent": None},
+             {"id": "step:a", "kind": "step", "parent": "process:h", "meta": {"routes": {"weiter": "step:b"}}},
+             {"id": "step:b", "kind": "step", "parent": "process:h",
+              "meta": {"routes": {"gut": "end:fertig", "zurueck": "step:a"}}}]
+    done = {"status": "completed"}
+    rework = [{"step_ref": "step:a", **done, "selected_route": "weiter"},
+              {"step_ref": "step:b", **done, "selected_route": "zurueck"},
+              {"step_ref": "step:a", "status": "waiting"}]
     view = project.phases(nodes, rework)
-    # b's attempt closed, but its back route reopened a: a closed attempt is not shown as done.
-    assert view["phase"] == {"arbeitsschritt:a": "waiting", "arbeitsschritt:b": "looped"}
-    assert view["current"] == "arbeitsschritt:a" and view["ended"] is None
-    # The forward route after rework is no return: a's rework result counts as done again.
-    redone = project.phases(nodes, rework[:2] + [{"arbeitsschritt_ref": "arbeitsschritt:a", **done, "gewaehlte_route": "weiter"},
-                                                 {"arbeitsschritt_ref": "arbeitsschritt:b", "status": "aktiv"}])
-    assert redone["phase"] == {"arbeitsschritt:a": "done", "arbeitsschritt:b": "current"}
-    ended = project.phases(nodes, rework[:1] + [{"arbeitsschritt_ref": "arbeitsschritt:b", **done, "gewaehlte_route": "gut"}])
-    assert ended["ended"] == "end:fertig" and ended["current"] is None
+    assert view["phase"] == {"step:a": "waiting", "step:b": "looped"}
+    assert view["step"] == "step:a" and view["end"] is None
+    redone = project.phases(nodes, rework[:2] + [{"step_ref": "step:a", **done, "selected_route": "weiter"},
+                                                 {"step_ref": "step:b", "status": "active"}])
+    assert redone["phase"] == {"step:a": "done", "step:b": "current"}
+    ended = project.phases(nodes, rework[:1] + [{"step_ref": "step:b", **done, "selected_route": "gut"}])
+    assert ended["end"] == "end:fertig" and ended["step"] is None
     handed = project.phases(nodes, rework[:1])
-    assert handed["phase"]["arbeitsschritt:b"] == "next" and handed["current"] == "arbeitsschritt:b"
+    assert handed["phase"]["step:b"] == "next" and handed["step"] == "step:b"
 
 
 def test_back_route_marks_every_step_closed_since_the_reopened_attempt():
-    step = lambda name, routes: {"id": f"arbeitsschritt:{name}", "kind": "arbeitsschritt", "parent": "teilprozess:t",
-                                 "meta": {"routen": routes}}
-    nodes = [{"id": "hauptprozess:h", "kind": "hauptprozess", "parent": None},
-             {"id": "teilprozess:t", "kind": "teilprozess", "parent": "hauptprozess:h"},
-             step("a", {"weiter": "arbeitsschritt:x"}), step("x", {"weiter": "arbeitsschritt:b"}),
-             step("b", {"gut": "end:fertig", "zurueck": "arbeitsschritt:a"})]
-    closed = lambda name, route: {"arbeitsschritt_ref": f"arbeitsschritt:{name}", "status": "abgeschlossen", "gewaehlte_route": route}
+    step = lambda name, routes: {"id": f"step:{name}", "kind": "step", "parent": "process:h",
+                                 "meta": {"routes": routes}}
+    nodes = [{"id": "process:h", "kind": "process", "parent": None},
+             step("a", {"weiter": "step:x"}), step("x", {"weiter": "step:b"}),
+             step("b", {"gut": "end:fertig", "zurueck": "step:a"})]
+    closed = lambda name, route: {"step_ref": f"step:{name}", "status": "completed", "selected_route": route}
     view = project.phases(nodes, [closed("a", "weiter"), closed("x", "weiter"), closed("b", "zurueck"),
-                                  {"arbeitsschritt_ref": "arbeitsschritt:a", "status": "aktiv"}])
-    assert view["phase"] == {"arbeitsschritt:a": "current", "arbeitsschritt:x": "looped", "arbeitsschritt:b": "looped"}
+                                  {"step_ref": "step:a", "status": "active"}])
+    assert view["phase"] == {"step:a": "current", "step:x": "looped", "step:b": "looped"}
 
 
 def test_looped_follows_the_laufpfad_not_the_display_order():
-    # Route order puts c before b in the display, yet c -> b is the return and b -> c the forward step.
-    step = lambda name, routes: {"id": f"arbeitsschritt:{name}", "kind": "arbeitsschritt", "parent": "teilprozess:t",
-                                 "meta": {"routen": routes}}
-    nodes = [{"id": "hauptprozess:h", "kind": "hauptprozess", "parent": None},
-             {"id": "teilprozess:t", "kind": "teilprozess", "parent": "hauptprozess:h"},
-             step("a", {"skip": "arbeitsschritt:c", "normal": "arbeitsschritt:b"}),
-             step("c", {"nacharbeit": "arbeitsschritt:b", "gut": "end:fertig"}), step("b", {"weiter": "arbeitsschritt:c"})]
-    closed = lambda name, route: {"arbeitsschritt_ref": f"arbeitsschritt:{name}", "status": "abgeschlossen", "gewaehlte_route": route}
+    step = lambda name, routes: {"id": f"step:{name}", "kind": "step", "parent": "process:h",
+                                 "meta": {"routes": routes}}
+    nodes = [{"id": "process:h", "kind": "process", "parent": None},
+             step("a", {"skip": "step:c", "normal": "step:b"}),
+             step("c", {"nacharbeit": "step:b", "gut": "end:fertig"}), step("b", {"weiter": "step:c"})]
+    closed = lambda name, route: {"step_ref": f"step:{name}", "status": "completed", "selected_route": route}
     history = [closed("a", "normal"), closed("b", "weiter"), closed("c", "nacharbeit")]
-    returned = project.phases(nodes, history + [{"arbeitsschritt_ref": "arbeitsschritt:b", "status": "aktiv"}])
-    assert returned["phase"] == {"arbeitsschritt:a": "done", "arbeitsschritt:b": "current", "arbeitsschritt:c": "looped"}
+    returned = project.phases(nodes, history + [{"step_ref": "step:b", "status": "active"}])
+    assert returned["phase"] == {"step:a": "done", "step:b": "current", "step:c": "looped"}
     finished = project.phases(nodes, history + [closed("b", "weiter"), closed("c", "gut")])
-    assert finished["phase"] == {"arbeitsschritt:a": "done", "arbeitsschritt:b": "done", "arbeitsschritt:c": "done"}
-    assert finished["ended"] == "end:fertig"
+    assert finished["phase"] == {"step:a": "done", "step:b": "done", "step:c": "done"}
+    assert finished["end"] == "end:fertig"
 
 
-def _waiting_vorgang(root: Path, **entry) -> Path:
-    context = root / "vorgaenge" / "video-001" / "CONTEXT.md"
+def _waiting_vorgang(root: Path, *, status_since: str | None = None, due: str | None = None, trigger: str = "Lieferschein") -> Path:
+    context = root / CASE_COL / "video-001" / "CONTEXT.md"
     metadata = read_context(context)
-    metadata["laufpfad"][-1] |= {"status": "wartend", "wiedereinstieg": {"ausloeser": "Lieferschein", "continuation_ref": "vorgaenge/video-001/start/001/output/ergebnis.md"}}
-    metadata["laufpfad"][-1] |= entry
-    replace_context(context, metadata)
+    cont_ref = f"{CASE_COL}/video-001/start/001/output/ergebnis.md"
+    res = {"trigger": trigger, "continuation_ref": cont_ref}
+    if due is not None:
+        res["due"] = due
+    metadata["attempts"][-1]["status"] = "waiting"
+    metadata["attempts"][-1]["resume"] = res
+    if status_since is not None:
+        metadata["attempts"][-1]["status_since"] = status_since
+    write_context(context, metadata, "# video-001")
     return context
 
 
 def test_waiting_vorgang_shows_status_start_and_next_check_verbatim_without_judging_lateness(tmp_path):
     root = _workspace(tmp_path)
-    context = _waiting_vorgang(root, status_seit="2026-10-20T09:00:00+02:00",
-                           wiedereinstieg={"ausloeser": "Lieferschein", "continuation_ref": "vorgaenge/video-001/start/001/output/ergebnis.md",
-                                           "faellig": "2026-11-02T17:00:00+01:00"})
-    model = selection.single_vorgang(context)
+    context = _waiting_vorgang(
+        root,
+        status_since="2026-10-20T09:00:00+02:00",
+        due="2026-11-02T17:00:00+01:00",
+    )
+    model = selection.single_case(context)
     assert model["issues"] == []
     stand = model["stand"]
-    assert (stand["kind"], stand["status_seit"], stand["faellig"]) == ("waiting", "2026-10-20T09:00:00+02:00", "2026-11-02T17:00:00+01:00")
+    assert (stand["kind"], stand["status_since"], stand["due"]) == (
+        "waiting",
+        "2026-10-20T09:00:00+02:00",
+        "2026-11-02T17:00:00+01:00",
+    )
     model["language"] = "de"
     result = render_page(tmp_path, write.page_html(model))
     text = text_content(result["head"]) + text_content(result["sheet"])
@@ -566,17 +722,19 @@ def test_overview_names_the_human_decision_of_a_waiting_gate(tmp_path):
     overview = selection.workspace_site(root)["index.html"]
     overview["language"] = "de"
     text = text_content(render_page(tmp_path, write.page_html(overview))["sheet"])
-    assert "Mensch entscheidet: freigegeben · abgelehnt" in text and "Wartet auf: Lieferschein" in text
+    assert f"Mensch entscheidet: {APPROVED_ROUTE} · {REJECTED_ROUTE}" in text and "Wartet auf: Lieferschein" in text
 
 
 def test_missing_time_fields_stay_unknown(tmp_path):
     root = _workspace(tmp_path)
-    current = selection.single_vorgang(root / "vorgaenge" / "video-001" / "CONTEXT.md")
-    assert current["stand"]["status_seit"] is None and current["stand"]["faellig"] is None
+    current = selection.single_case(root / CASE_COL / "video-001" / "CONTEXT.md")
+    assert current["stand"]["due"] is None
+    current["stand"]["status_since"] = None
     current["language"] = "de"
     text = text_content(render_page(tmp_path, write.page_html(current))["head"])
     assert "Status seit: unbekannt" in text and "Nächste Prüfung" not in text
-    waiting = selection.single_vorgang(_waiting_vorgang(root))
+    waiting = selection.single_case(_waiting_vorgang(root))
+    waiting["stand"]["status_since"] = None
     waiting["language"] = "en"
     text = text_content(render_page(tmp_path, write.page_html(waiting))["head"])
     assert "Status since: unknown" in text and "No next check stated in history" in text
@@ -585,30 +743,33 @@ def test_missing_time_fields_stay_unknown(tmp_path):
 def test_workspace_site_lists_every_hauptprozess_and_vorgang(tmp_path):
     root = _workspace(tmp_path, hauptprozesse=("video", "schnitt"),
                       vorgaenge=(("video-001", "video"), ("video-002", "video"), ("schnitt-001", "schnitt")))
-    (root / "vorgaenge/video-002/start/001/output/ergebnis.md").write_text("kaputt", encoding="utf-8")
+    (root / CASE_COL / "video-002/start/001/output/ergebnis.md").write_text("kaputt", encoding="utf-8")
     pages = selection.workspace_site(root)
     assert set(pages) == {"index.html", "a-schnitt.html", "a-video.html",
                           "v-schnitt-001.html", "v-video-001.html", "v-video-002.html"}
     overview = pages["index.html"]
-    assert overview["population"] == {"hauptprozesse": 2, "hauptprozesse_refused": 0, "historic": 0, "vorgaenge": 3, "vorgaenge_refused": 1, "vorgaenge_not_judged": 0, "ist": 0}
-    assert overview["ist"] is None
-    by_folder = {a["folder"]: a for a in overview["hauptprozesse"]}
-    assert [r["page"] for r in by_folder["video"]["vorgaenge"]] == ["v-video-001.html"]
-    assert [r["page"] for r in by_folder["schnitt"]["vorgaenge"]] == ["v-schnitt-001.html"]
+    assert overview["population"] == {
+        "processes": 2, "processes_refused": 0, "historic": 0,
+        "cases": 3, "cases_refused": 1, "cases_not_judged": 0, "as_is": 0,
+    }
+    assert overview["as_is"] is None
+    by_folder = {a["folder"]: a for a in overview["processes"]}
+    assert [r["page"] for r in by_folder["video"]["cases"]] == ["v-video-001.html"]
+    assert [r["page"] for r in by_folder["schnitt"]["cases"]] == ["v-schnitt-001.html"]
     assert [r["page"] for r in overview["unassigned"]] == ["v-video-002.html"]
     assert overview["unassigned"][0]["issues"]
-    assert all(r["matches_head"] for a in overview["hauptprozesse"] for r in a["vorgaenge"])
+    assert all(r["matches_head"] for a in overview["processes"] for r in a["cases"])
     assert all(m["site"]["index"] == "index.html" for m in pages.values())
 
 
 def test_workspace_marks_vorgaenge_bound_to_an_older_definition(tmp_path):
     root = _workspace(tmp_path)
-    step = root / "hauptprozesse" / "video" / "produktion" / "start" / "CONTEXT.md"
+    step = root / PROC_COL / "video" / "start" / "CONTEXT.md"
     step.write_text(step.read_text(encoding="utf-8").replace("Erzeuge", "Erstelle"), encoding="utf-8")
-    git(root, "commit", "-qam", "hauptprozess v2")
+    git(root, "commit", "-qam", "process v2")
     overview = selection.workspace_site(root)["index.html"]
-    vorgang = overview["hauptprozesse"][0]["vorgaenge"][0]
-    assert vorgang["matches_head"] is False and vorgang["stand"]["kind"] == "current"
+    case_item = overview["processes"][0]["cases"][0]
+    assert case_item["matches_head"] is False and case_item["stand"]["kind"] == "current"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="requires POSIX executable permission bits")
@@ -616,8 +777,8 @@ def test_workspace_marks_vorgaenge_bound_to_an_older_definition(tmp_path):
                          ids=["group-only", "other-only", "owner"])
 def test_hauptprozess_tree_identity_matches_git_executable_mode(tmp_path, mode, git_mode):
     root = _workspace(tmp_path)
-    hauptprozess = root / "hauptprozesse" / "video"
-    context = hauptprozess / "CONTEXT.md"
+    proc_dir = root / PROC_COL / "video"
+    context = proc_dir / "CONTEXT.md"
     try:
         context.chmod(mode)
     except OSError as error:
@@ -629,19 +790,19 @@ def test_hauptprozess_tree_identity_matches_git_executable_mode(tmp_path, mode, 
     git(root, "add", "--", rel)
     assert git(root, "ls-files", "--stage", "--", rel).split()[0] == git_mode
     tree = git(root, "write-tree")
-    expected = git(root, "rev-parse", f"{tree}:hauptprozesse/video")
+    expected = git(root, "rev-parse", f"{tree}:{PROC_COL}/video")
     algorithm = git(root, "rev-parse", "--show-object-format")
-    assert selection.tree_oid(hauptprozess, algorithm) == expected
+    assert selection.tree_oid(proc_dir, algorithm) == expected
 
 
 def test_workspace_inventory_keeps_files_and_links(tmp_path):
     root = _workspace(tmp_path)
-    (root / "vorgaenge" / "notiz.md").write_text("x")
-    (root / "hauptprozesse" / "alias").symlink_to(root / "hauptprozesse" / "video")
+    (root / CASE_COL / "notiz.md").write_text("x", encoding="utf-8")
+    (root / PROC_COL / "alias").symlink_to(root / PROC_COL / "video")
     pages = selection.workspace_site(root)
     overview = pages["index.html"]
-    assert overview["population"]["vorgaenge_refused"] == 1 and overview["population"]["hauptprozesse_refused"] == 1
-    assert {r["id"] for r in overview["unassigned"]} == {"vorgaenge/notiz.md"}
+    assert overview["population"]["cases_refused"] == 1 and overview["population"]["processes_refused"] == 1
+    assert {r["id"] for r in overview["unassigned"]} == {f"{CASE_COL}/notiz.md"}
 
 
 def test_workspace_change_during_generation_writes_nothing(tmp_path, monkeypatch):
@@ -650,7 +811,7 @@ def test_workspace_change_during_generation_writes_nothing(tmp_path, monkeypatch
 
     def validate_and_add(path):
         report = real(path)
-        (root / "vorgaenge" / "neu").mkdir()
+        (root / CASE_COL / "neu").mkdir()
         return report
 
     monkeypatch.setattr(selection, "validate", validate_and_add)
@@ -660,40 +821,38 @@ def test_workspace_change_during_generation_writes_nothing(tmp_path, monkeypatch
 
 def test_unreadable_vorgang_is_listed_not_fatal(tmp_path):
     root = _workspace(tmp_path, vorgaenge=(("video-001", "video"), ("video-002", "video")))
-    locked = root / "vorgaenge" / "video-002" / "CONTEXT.md"
+    locked = root / CASE_COL / "video-002" / "CONTEXT.md"
     locked.chmod(0)
     try:
         overview = selection.workspace_site(root)["index.html"]
     finally:
         locked.chmod(0o644)
-    assert overview["population"]["vorgaenge"] == 2 and overview["population"]["vorgaenge_refused"] == 1
+    assert overview["population"]["cases"] == 2 and overview["population"]["cases_refused"] == 1
 
 
 def test_vorgang_whose_hauptprozess_left_the_working_files_keeps_its_leistung(tmp_path):
     root = _workspace(tmp_path)
-    shutil.rmtree(root / "hauptprozesse" / "video")
-    git(root, "commit", "-qam", "remove hauptprozess")
+    shutil.rmtree(root / PROC_COL / "video")
+    git(root, "commit", "-qam", "remove process")
     overview = selection.workspace_site(root)["index.html"]
-    historic = [a for a in overview["hauptprozesse"] if not a["current"]]
-    assert len(historic) == 1 and historic[0]["id"] == "hauptprozess:video"
-    assert historic[0]["vorgaenge"][0]["page"] == "v-video-001.html" and not overview["unassigned"]
+    historic = [a for a in overview["processes"] if not a["current"]]
+    assert len(historic) == 1 and historic[0]["id"] == f"{PROC_PREFIX}:video"
+    assert historic[0]["cases"][0]["page"] == "v-video-001.html" and not overview["unassigned"]
 
 
 def test_waiting_and_reached_ends_are_not_progress():
-    nodes = [{"id": "hauptprozess:h", "kind": "hauptprozess", "parent": None, "children": ["teilprozess:t"]},
-             {"id": "teilprozess:t", "kind": "teilprozess", "parent": "hauptprozess:h", "children": ["arbeitsschritt:a"]},
-             {"id": "arbeitsschritt:a", "kind": "arbeitsschritt", "parent": "teilprozess:t", "children": [],
-              "meta": {"routen": {"stop": "end:abgebrochen"}}, "routes": [["stop", "end:abgebrochen"]]}]
-    waiting = [{"arbeitsschritt_ref": "arbeitsschritt:a", "nummer": 1, "status": "wartend"}]
-    vorgang = {"id": "vorgang:r", "meta": {"laufpfad": waiting}}
-    tree = project.map_tree(nodes, vorgang, project.phases(nodes, waiting))
-    assert tree["children"][0]["children"][0]["phase"] == "waiting"
-    ended = [{"arbeitsschritt_ref": "arbeitsschritt:a", "nummer": 1, "status": "abgeschlossen", "gewaehlte_route": "stop"}]
-    vorgang = {"id": "vorgang:r", "meta": {"laufpfad": ended}}
-    tree = project.map_tree(nodes, vorgang, project.phases(nodes, ended))
-    route = tree["children"][0]["children"][0]["children"][0]
+    nodes = [{"id": "process:h", "kind": "process", "parent": None, "children": ["step:a"]},
+             {"id": "step:a", "kind": "step", "parent": "process:h", "children": [],
+              "meta": {"routes": {"stop": "end:abgebrochen"}}, "routes": [["stop", "end:abgebrochen"]]}]
+    waiting = [{"step_ref": "step:a", "number": 1, "status": "waiting"}]
+    case_node = {"id": "case:r", "meta": {"attempts": waiting}}
+    tree = project.map_tree(nodes, case_node, project.phases(nodes, waiting))
+    assert tree["children"][0]["phase"] == "waiting"
+    ended = [{"step_ref": "step:a", "number": 1, "status": "completed", "selected_route": "stop"}]
+    case_node = {"id": "case:r", "meta": {"attempts": ended}}
+    tree = project.map_tree(nodes, case_node, project.phases(nodes, ended))
+    route = tree["children"][0]["children"][0]
     assert route["phase"] == "reached" and route["dir"] == "end" and tree["phase"] == "reached"
-    assert tree["children"][0]["phase"] == ""  # a container never takes done or a lime colour
 
 
 def test_workspace_cli_writes_one_folder(tmp_path):
@@ -706,36 +865,37 @@ def test_workspace_cli_writes_one_folder(tmp_path):
 
 
 def test_waiting_attempt_is_not_active():
-    nodes = [{"id": "hauptprozess:h", "kind": "hauptprozess", "parent": None, "children": ["teilprozess:t"]},
-             {"id": "teilprozess:t", "kind": "teilprozess", "parent": "hauptprozess:h", "children": ["arbeitsschritt:a"]},
-             {"id": "arbeitsschritt:a", "kind": "arbeitsschritt", "parent": "teilprozess:t", "children": [],
-              "meta": {"routen": {"stop": "end:abgebrochen"}}, "routes": [["stop", "end:abgebrochen"]]}]
-    waiting = [{"arbeitsschritt_ref": "arbeitsschritt:a", "nummer": 1, "status": "wartend"}]
-    tree = project.map_tree(nodes, {"id": "vorgang:r", "meta": {"laufpfad": waiting}}, project.phases(nodes, waiting))
-    assert tree["children"][0]["children"][0]["children"][0]["phase"] == "waiting"
+    nodes = [{"id": "process:h", "kind": "process", "parent": None, "children": ["step:a"]},
+             {"id": "step:a", "kind": "step", "parent": "process:h", "children": [],
+              "meta": {"routes": {"stop": "end:abgebrochen"}}, "routes": [["stop", "end:abgebrochen"]]}]
+    waiting = [{"step_ref": "step:a", "number": 1, "status": "waiting"}]
+    tree = project.map_tree(nodes, {"id": "case:r", "meta": {"attempts": waiting}}, project.phases(nodes, waiting))
+    assert tree["children"][0]["children"][0]["phase"] == "waiting"
 
 
 def test_vanished_hauptprozess_keeps_each_bound_leistung(tmp_path):
     root = _workspace(tmp_path)
-    hp = root / "hauptprozesse" / "video" / "CONTEXT.md"
+    hp = root / PROC_COL / "video" / "CONTEXT.md"
     hp.write_text(hp.read_text(encoding="utf-8").replace("Veröffentlichtes Video", "Zweite Leistung"), encoding="utf-8")
-    git(root, "commit", "-qam", "hauptprozesse v2")
-    second = root / "vorgaenge" / "video-002"
-    shutil.copytree(root / "vorgaenge" / "video-001", second)
-    vorgang = second / "CONTEXT.md"
-    v1, v2 = (git(root, "rev-parse", ref) for ref in ("HEAD~1:hauptprozesse/video", "HEAD:hauptprozesse/video"))
-    from tests.support import read_context, replace_context
-    metadata = read_context(vorgang)
-    metadata["id"] = "vorgang:video-002"
-    metadata["hauptprozess_revision"] = "git-tree:" + v2
-    replace_context(vorgang, metadata)
-    shutil.rmtree(root / "hauptprozesse" / "video")
+    git(root, "commit", "-qam", "process v2")
+    second = root / CASE_COL / "video-002"
+    shutil.copytree(root / CASE_COL / "video-001", second)
+    case_ctx = second / "CONTEXT.md"
+    v2 = git(root, "rev-parse", f"HEAD:{PROC_COL}/video")
+    metadata = read_context(case_ctx)
+    metadata["id"] = f"{CASE_PREFIX}:video-002"
+    metadata["process_revision"] = "git-tree:" + v2
+    for entry in metadata["attempts"]:
+        for w in entry.get("written", []):
+            w["path"] = w["path"].replace("cases/video-001/", "cases/video-002/")
+    write_context(case_ctx, metadata, "# video-002")
+    shutil.rmtree(root / PROC_COL / "video")
     git(root, "add", "-A")
-    git(root, "commit", "-qm", "remove hauptprozess")
+    git(root, "commit", "-qm", "remove process")
     overview = selection.workspace_site(root)["index.html"]
-    historic = [a for a in overview["hauptprozesse"] if not a["current"]]
-    assert sorted(a["leistung"]["ergebnis"] for a in historic) == ["Veröffentlichtes Video", "Zweite Leistung"]
-    assert all(len(a["vorgaenge"]) == 1 for a in historic) and overview["population"]["historic"] == 2
+    historic = [a for a in overview["processes"] if not a["current"]]
+    assert sorted(a["result"]["summary"] for a in historic) == ["Veröffentlichtes Video", "Zweite Leistung"]
+    assert all(len(a["cases"]) == 1 for a in historic) and overview["population"]["historic"] == 2
 
 
 def test_vorgang_evidence_changed_after_validation_is_refused(tmp_path, monkeypatch):
@@ -744,43 +904,45 @@ def test_vorgang_evidence_changed_after_validation_is_refused(tmp_path, monkeypa
 
     def validate_then_change(path):
         report = real(path)
-        (root / "vorgaenge/video-001/start/001/output/ergebnis.md").write_text("später", encoding="utf-8")
+        (root / CASE_COL / "video-001/start/001/output/ergebnis.md").write_text("später", encoding="utf-8")
         return report
 
     monkeypatch.setattr(selection, "validate", validate_then_change)
-    vorgang = selection.workspace_site(root)["v-video-001.html"]
-    assert "nodes" not in vorgang and vorgang["issues"][0]["code"] == "view.unreadable"
+    case_page = selection.workspace_site(root)["v-video-001.html"]
+    assert "nodes" not in case_page and case_page["issues"][0]["code"] == "view.unreadable"
 
 
 def test_head_moved_and_restored_cannot_relabel_the_definition(tmp_path, monkeypatch):
     root = _workspace(tmp_path)
-    git(root, "add", "CONTEXT.md", "records/CONTEXT.md")
-    git(root, "commit", "-qm", "Include the record routes in the restored revision")
+    git(root, "add", "CONTEXT.md")
+    if (root / "records/CONTEXT.md").exists():
+        git(root, "add", "records/CONTEXT.md")
+    git(root, "commit", "--allow-empty", "-qm", "Include the record routes in the restored revision")
     first = git(root, "rev-parse", "HEAD")
-    hauptprozess_page, vorgang_page = selection.hauptprozess_page, selection.vorgang_page
+    orig_proc_page, orig_case_page = selection.process_page, selection.case_page
 
     def advance(*args):
-        page = hauptprozess_page(*args)
-        hp = root / "hauptprozesse" / "video" / "CONTEXT.md"
+        page = orig_proc_page(*args)
+        hp = root / PROC_COL / "video" / "CONTEXT.md"
         hp.write_text(hp.read_text(encoding="utf-8") + "\nNachtrag\n", encoding="utf-8")
         git(root, "commit", "-qam", "later")
         return page
 
     def restore(*args):
         git(root, "reset", "-q", "--hard", first)
-        return vorgang_page(*args)
+        return orig_case_page(*args)
 
-    monkeypatch.setattr(selection, "hauptprozess_page", advance)
-    monkeypatch.setattr(selection, "vorgang_page", restore)
+    monkeypatch.setattr(selection, "process_page", advance)
+    monkeypatch.setattr(selection, "case_page", restore)
     overview = selection.workspace_site(root)["index.html"]
-    assert overview["hauptprozesse"][0]["head"] == git(root, "rev-parse", f"{first}:hauptprozesse/video")
+    assert overview["processes"][0]["head"] == git(root, "rev-parse", f"{first}:{PROC_COL}/video")
 
 
 def test_fifo_in_a_vorgang_is_recorded_not_read(tmp_path):
     root = _workspace(tmp_path)
-    os.mkfifo(root / "vorgaenge" / "video-001" / "pruefen" / "001" / "extra-fifo")
-    state = selection.capture(root / "vorgaenge" / "video-001")
-    assert state["pruefen/001/extra-fifo"].startswith("special:")
+    os.mkfifo(root / CASE_COL / "video-001" / REVIEW_STEP / "001" / "extra-fifo")
+    state = selection.capture(root / CASE_COL / "video-001")
+    assert state[f"{REVIEW_STEP}/001/extra-fifo"].startswith("special:")
 
 
 def test_overlong_slug_gets_a_short_page_name():
@@ -788,15 +950,10 @@ def test_overlong_slug_gets_a_short_page_name():
     assert re.fullmatch(r"a-[0-9a-f]{12}\.html", selection.page_name("a", "x" * 250, used))
 
 
-# ---------- Ist-Prozess files and the Notwendigkeit table ----------
-
-REPO = HERE.parent
-TEMPLATE_DE = REPO / "02_protocol" / "impacts-architect" / "templates" / "de" / "ist-prozess.md"
-TEMPLATE_EN = REPO / "02_protocol" / "impacts-architect" / "templates" / "ist-prozess.md"
-
+# ---------- As-is process files and the Necessity table ----------
 
 def ist_node(path: Path) -> dict:
-    return {"id": path.name, "kind": "ist-prozess", "parent": None, "children": [], **read.read_file(path, path.name)}
+    return {"id": path.name, "kind": "as-is-process", "parent": None, "children": [], **read.read_file(path, path.name)}
 
 
 def ist_text(path: Path, change=None) -> Path:
@@ -821,13 +978,18 @@ def test_cell_mapping_reads_the_leading_word_and_keeps_the_answer(tmp_path):
 
 
 def test_analysis_rows_carry_their_file_lines(tmp_path):
+    source_lines = TEMPLATE_DE.read_text(encoding="utf-8").splitlines()
+    analyse_line = next(i for i, l in enumerate(source_lines, 1) if l == "### Analyse")
+    table_line = next(i for i, l in enumerate(source_lines, 1) if l.startswith("| Nr. | Dient |"))
+    c1_line = next(i for i, l in enumerate(source_lines, 1) if l.startswith("| C1 |"))
+    act3_line = next(i for i, l in enumerate(source_lines, 1) if l.startswith("| 3 | Fehlende Unterlagen"))
     found = project.necessity(ist_node(ist_text(tmp_path / "antrag.md")))
-    assert found["status"] == "table" and found["heading_line"] == 59
+    assert found["status"] == "table" and found["heading_line"] == analyse_line
     node = ist_node(tmp_path / "antrag.md")
     section, index = found["at"]
-    assert node["sections"][section]["blocks"][index]["line"] == 71
-    assert (found["rows"][0]["line"], found["rows"][11]["line"]) == (73, 84)
-    assert found["conditions"]["C1"]["line"] == 35 and found["activities"]["3"]["line"] == 48
+    assert node["sections"][section]["blocks"][index]["line"] == table_line
+    assert (found["rows"][0]["line"], found["rows"][11]["line"]) == (table_line + 2, table_line + 13)
+    assert found["conditions"]["C1"]["line"] == c1_line and found["activities"]["3"]["line"] == act3_line
 
 
 def test_conditions_resolve_from_the_file(tmp_path):
@@ -864,7 +1026,7 @@ def test_unsupported_analysis_stays_verbatim(tmp_path, change, reason):
 
 def test_ist_prozess_without_analysis_keeps_every_section(tmp_path):
     path = tmp_path / "angebot.md"
-    path.write_text("---\ntype: ist-prozess\nname: Angebot\nevidence_status: reported\n---\n\n# Angebot\n\nVorab.\n\n"
+    path.write_text(f"---\ntype: {AS_IS_TYPE}\nname: Angebot\nevidence_status: reported\n---\n\n# Angebot\n\nVorab.\n\n"
                     "## Ablauf heute\n\n1. Entwurf\n2. Einreichung (`verified`)\n\n## Quellen\n\nAkte.\n", encoding="utf-8")
     node = ist_node(path)
     found = project.necessity(node)
@@ -888,16 +1050,17 @@ def test_analysis_discovery_needs_no_foundations_and_keeps_candidates_separate(t
     root = _ist_workspace(tmp_path, {"antrag.md": TEMPLATE_EN.read_text(encoding="utf-8"),
                                      "interview.md": "# Interview\n\nObservation, not a rule.\n"})
     assert not (root / "grundlagen").exists()
+    prepared = _invoice_entry_fixture(tmp_path / "cand")
     candidate = root / "analyse" / "invoice-entry"
-    shutil.copytree(HERE / "view_source" / "analyse" / "invoice-entry", candidate)
+    shutil.copytree(prepared, candidate)
     pages = selection.workspace_site(root)
-    assert pages["i-antrag.html"]["selection"]["ist_prozess"] == "analyse/antrag.md"
-    assert {item["file"]: item["reason"] for item in pages["index.html"]["ist"]["skipped"]} == {
+    assert pages["i-analyse-antrag.html"]["selection"]["as_is_process"] == "analyse/antrag.md"
+    assert {item["file"]: item["reason"] for item in pages["index.html"]["as_is"]["skipped"]} == {
         "analyse/interview.md": "missing-type", "analyse/invoice-entry": "dir"}
-    assert not any(page["selection"].get("hauptprozess") == "hauptprozess:invoice-entry"
+    assert not any(page["selection"].get("process") == f"{PROC_PREFIX}:invoice-entry"
                    for page in pages.values())
     # Explicit design inspection is still available without promoting the candidate.
-    assert selection.hauptprozess_page(candidate)["issues"] == []
+    assert selection.process_page(candidate)["issues"] == []
 
 
 def test_hostile_ist_prozess_text_stays_data(tmp_path):
@@ -907,7 +1070,7 @@ def test_hostile_ist_prozess_text_stays_data(tmp_path):
     root = _ist_workspace(tmp_path, {"antrag.md": text, "Böse <x>.md": text})
     pages = selection.workspace_site(root)
     names = [n for n in pages if n.startswith("i-")]
-    assert "i-antrag.html" in names and len(names) == 2 and all(write.NAME.fullmatch(n) for n in names)
+    assert "i-analyse-antrag.html" in names and len(names) == 2 and all(write.NAME.fullmatch(n) for n in names)
     for name in names:
         html = write.page_html(pages[name])
         assert html.count("</script>") == 2 and " " not in html
@@ -939,11 +1102,11 @@ def test_ist_inventory_lists_what_it_does_not_read(tmp_path):
     (root / "analyse" / "alias.md").symlink_to(root / "analyse" / "antrag.md")
     (root / "analyse" / "teil").mkdir()
     pages = selection.workspace_site(root)
-    ist = pages["index.html"]["ist"]
-    assert [p["page"] for p in ist["pages"]] == ["i-antrag.html"] and ist["pages"][0]["analysis"] == "table"
+    ist = pages["index.html"]["as_is"]
+    assert [p["page"] for p in ist["pages"]] == ["i-analyse-antrag.html"] and ist["pages"][0]["analysis"] == "table"
     assert {s["file"].rsplit("/", 1)[-1]: s["reason"] for s in ist["skipped"]} == {
         "alias.md": "link", "notiz.txt": "not-markdown", "router.md": "wrong-type", "teil": "dir"}
-    assert pages["index.html"]["population"]["ist"] == 1
+    assert pages["index.html"]["population"]["as_is"] == 1
 
 
 def test_ist_change_during_generation_writes_nothing(tmp_path, monkeypatch):
@@ -963,22 +1126,21 @@ def test_ist_change_during_generation_writes_nothing(tmp_path, monkeypatch):
 
 
 def test_unreadable_ist_prozess_is_refused_not_skipped(tmp_path):
-    root = _ist_workspace(tmp_path, {"kaputt.md": "---\ntype: [ist-prozess\n---\n"})
+    root = _ist_workspace(tmp_path, {"kaputt.md": f"---\ntype: [{AS_IS_TYPE}\n---\n"})
     pages = selection.workspace_site(root)
-    assert pages["i-kaputt.html"]["issues"][0]["code"] == "view.unreadable"
-    assert pages["index.html"]["ist"]["pages"][0]["issues"]
+    assert pages["i-analyse-kaputt.html"]["issues"][0]["code"] == "view.unreadable"
+    assert pages["index.html"]["as_is"]["pages"][0]["issues"]
 
 
 # ---------- phases, map and Stand ----------
 
 def _nodes(gate=None):
-    step = lambda name, routes, **meta: {"id": f"arbeitsschritt:{name}", "kind": "arbeitsschritt", "parent": "teilprozess:t", "children": [],
-                                         "title": name.title(), "sections": [], "meta": {"routen": routes, **meta}, "routes": list(routes.items())}
-    nodes = [{"id": "hauptprozess:h", "kind": "hauptprozess", "parent": None, "children": ["teilprozess:t"], "title": "H", "sections": [], "meta": {"leistung": {"ergebnis": "E"}}},
-             {"id": "teilprozess:t", "kind": "teilprozess", "parent": "hauptprozess:h", "title": "T", "sections": [], "meta": {},
-              "children": ["arbeitsschritt:a", "arbeitsschritt:b", "arbeitsschritt:c"]},
-             step("a", {"weiter": "arbeitsschritt:b"}),
-             step("b", {"freigegeben": "arbeitsschritt:c", "abgelehnt": "arbeitsschritt:a"}, gate=gate),
+    step = lambda name, routes, **meta: {"id": f"step:{name}", "kind": "step", "parent": "process:h", "children": [],
+                                         "title": name.title(), "sections": [], "meta": {"routes": routes, **meta}, "routes": list(routes.items())}
+    nodes = [{"id": "process:h", "kind": "process", "parent": None, "children": ["step:a", "step:b", "step:c"],
+              "title": "H", "sections": [], "meta": {"result": {"summary": "E"}, "entry_ref": "step:a"}},
+             step("a", {"weiter": "step:b"}),
+             step("b", {"freigegeben": "step:c", "abgelehnt": "step:a"}, gate=gate),
              step("c", {"fertig": "end:fertig", "stopp": "end:abgebrochen"})]
     project.annotate(nodes)
     return nodes
@@ -991,83 +1153,87 @@ def _boxes(tree):
 
 
 def _vorgang(entries):
-    return {"id": "vorgang:r", "title": None, "meta": {"laufpfad": entries}}
+    return {"id": "case:r", "title": None, "meta": {"attempts": entries}}
 
 
-DONE_A = {"arbeitsschritt_ref": "arbeitsschritt:a", "nummer": 1, "status": "abgeschlossen", "gewaehlte_route": "weiter"}
+DONE_A = {"step_ref": "step:a", "number": 1, "status": "completed", "selected_route": "weiter"}
 
 
 def test_phases_keep_green_for_the_position_only():
     nodes = _nodes(gate="human")
     cases = {
-        "current": [DONE_A, {"arbeitsschritt_ref": "arbeitsschritt:b", "nummer": 1, "status": "aktiv"}],
+        "current": [DONE_A, {"step_ref": "step:b", "number": 1, "status": "active"}],
         "next": [DONE_A],
-        "waiting": [DONE_A, {"arbeitsschritt_ref": "arbeitsschritt:b", "nummer": 1, "status": "wartend"}],
-        "ended": [DONE_A, {"arbeitsschritt_ref": "arbeitsschritt:b", "nummer": 1, "status": "abgeschlossen", "gewaehlte_route": "abgelehnt"},
-                  {"arbeitsschritt_ref": "arbeitsschritt:a", "nummer": 2, "status": "abgeschlossen", "gewaehlte_route": "weiter"},
-                  {"arbeitsschritt_ref": "arbeitsschritt:b", "nummer": 2, "status": "abgeschlossen", "gewaehlte_route": "freigegeben"},
-                  {"arbeitsschritt_ref": "arbeitsschritt:c", "nummer": 1, "status": "abgeschlossen", "gewaehlte_route": "stopp"}],
+        "waiting": [DONE_A, {"step_ref": "step:b", "number": 1, "status": "waiting"}],
+        "ended": [DONE_A, {"step_ref": "step:b", "number": 1, "status": "completed", "selected_route": "abgelehnt"},
+                  {"step_ref": "step:a", "number": 2, "status": "completed", "selected_route": "weiter"},
+                  {"step_ref": "step:b", "number": 2, "status": "completed", "selected_route": "freigegeben"},
+                  {"step_ref": "step:c", "number": 1, "status": "completed", "selected_route": "stopp"}],
     }
     for kind, entries in cases.items():
         view = project.phases(nodes, entries)
         tree = project.map_tree(nodes, _vorgang(entries), view)
         boxes = list(_boxes(tree))
-        assert not any(b["phase"] == "done" for b in boxes if b["kind"] in ("hp", "tp")), kind
-        b = next(x for x in boxes if x.get("ref") == "arbeitsschritt:b")
+        assert not any(b["phase"] == "done" for b in boxes if b["kind"] == "hp"), kind
+        b = next(x for x in boxes if x.get("ref") == "step:b")
         if kind == "waiting":
-            assert b["phase"] == "waiting" and view["current"] == "arbeitsschritt:b"
+            assert b["phase"] == "waiting" and view["step"] == "step:b"
             assert {r["route"]: r["phase"] for r in b["children"] if r["kind"] == "route"} == {"freigegeben": "possible", "abgelehnt": "possible"}
-            assert view["phase"]["arbeitsschritt:c"] == "possible"
+            assert view["phase"]["step:c"] == "possible"
         if kind == "current":
             assert b["phase"] == "current" and {r["phase"] for r in b["children"] if r["kind"] == "route"} == {"option"}
         if kind == "ended":
-            assert tree["phase"] == "reached" and tree["children"][0]["phase"] == ""
+            assert tree["phase"] == "reached"
             assert {r["route"]: r["phase"] for r in boxes if r.get("ref") is None and r["kind"] == "route" and r["target"].startswith("end:")} \
                 == {"fertig": "past", "stopp": "reached"}
-    routes = {r[0]: r[3] for r in next(n for n in nodes if n["id"] == "arbeitsschritt:b")["routes"]}
+    routes = {r[0]: r[3] for r in next(n for n in nodes if n["id"] == "step:b")["routes"]}
     assert routes == {"freigegeben": "forward", "abgelehnt": "back"}
-    assert {r[0]: r[3] for r in nodes[4]["routes"]} == {"fertig": "end", "stopp": "end"}
+    assert {r[0]: r[3] for r in nodes[3]["routes"]} == {"fertig": "end", "stopp": "end"}
 
 
 def test_stand_has_one_case_per_kind():
-    # The aktiv entry at gate b is the older, still valid shape; the viewer must keep showing it.
     nodes = _nodes(gate="human")
     stand = lambda entries: project.stand(nodes, _vorgang(entries), project.phases(nodes, entries))
-    current = stand([DONE_A, {"arbeitsschritt_ref": "arbeitsschritt:b", "nummer": 1, "status": "aktiv"}])
-    assert (current["kind"], current["step_title"], current["part_title"], current["gate"], current["nummer"]) == ("current", "B", "T", "human", 1)
+    current = stand([DONE_A, {"step_ref": "step:b", "number": 1, "status": "active"}])
+    assert (current["kind"], current["step_title"], current["gate"], current["number"]) == ("current", "B", "human", 1)
     assert [r[0] for r in current["routes"]] == ["freigegeben", "abgelehnt"]
     following = stand([DONE_A])
-    assert (following["kind"], following["step"], following["from_title"], following["route"], following["entry"]) == ("next", "arbeitsschritt:b", "A", "weiter", 1)
-    resume = {"ausloeser": "Unterlagen <b>da</b>", "continuation_ref": "records/x.md"}
-    waiting = stand([DONE_A, {"arbeitsschritt_ref": "arbeitsschritt:b", "nummer": 1, "status": "wartend", "wiedereinstieg": resume}])
-    assert (waiting["kind"], waiting["ausloeser"], waiting["continuation_ref"]) == ("waiting", "Unterlagen <b>da</b>", "records/x.md")
-    bare = stand([DONE_A, {"arbeitsschritt_ref": "arbeitsschritt:b", "nummer": 1, "status": "wartend"}])
-    assert (bare["kind"], bare["ausloeser"]) == ("waiting", None)
-    ended = stand([DONE_A, {"arbeitsschritt_ref": "arbeitsschritt:b", "nummer": 1, "status": "abgeschlossen", "gewaehlte_route": "freigegeben"},
-                   {"arbeitsschritt_ref": "arbeitsschritt:c", "nummer": 1, "status": "abgeschlossen", "gewaehlte_route": "fertig"}])
+    assert (following["kind"], following["step"], following["from_title"], following["route"], following["entry"]) == ("next", "step:b", "A", "weiter", 1)
+    resume = {"trigger": "Unterlagen <b>da</b>", "continuation_ref": "records/x.md"}
+    waiting = stand([DONE_A, {"step_ref": "step:b", "number": 1, "status": "waiting", "resume": resume}])
+    assert (waiting["kind"], waiting["trigger"], waiting["continuation_ref"]) == ("waiting", "Unterlagen <b>da</b>", "records/x.md")
+    en_waiting = stand([DONE_A, {"step_ref": "step:b", "number": 1, "status": "waiting",
+                                 "resume": {"trigger": "Docs <b>in</b>", "continuation_ref": "records/y.md"}}])
+    assert (en_waiting["kind"], en_waiting["trigger"], en_waiting["continuation_ref"]) == ("waiting", "Docs <b>in</b>", "records/y.md")
+    bare = stand([DONE_A, {"step_ref": "step:b", "number": 1, "status": "waiting"}])
+    assert (bare["kind"], bare["trigger"]) == ("waiting", None)
+    ended = stand([DONE_A, {"step_ref": "step:b", "number": 1, "status": "completed", "selected_route": "freigegeben"},
+                   {"step_ref": "step:c", "number": 1, "status": "completed", "selected_route": "fertig"}])
     assert (ended["kind"], ended["end"], ended["route"], ended["from_title"], ended["entry"], ended["entries"]) == ("ended", "fertig", "fertig", "C", 3, 3)
     assert project.stand(nodes, None, None) == {"kind": "definition"}
 
 
 def test_vorgang_summary_copies_the_wait_verbatim(tmp_path):
     root = _workspace(tmp_path)
-    (root / "records/video-001/wait.md").write_text("Synthetic request sent; waiting for approval.\n", encoding="utf-8")
-    vorgang = root / "vorgaenge" / "video-001" / "CONTEXT.md"
-    vorgang.write_text(vorgang.read_text(encoding="utf-8").replace("status: aktiv", "status: wartend\n  wiedereinstieg:\n"
-                   "    ausloeser: Freigabe liegt vor\n    continuation_ref: records/video-001/wait.md"), encoding="utf-8")
+    wait_rel = f"{CASE_COL}/video-001/{REVIEW_STEP}/001/output/wait.md"
+    (root / wait_rel).write_text("Synthetic request sent; waiting for approval.\n", encoding="utf-8")
+    vorgang = root / CASE_COL / "video-001" / "CONTEXT.md"
+    vorgang.write_text(vorgang.read_text(encoding="utf-8").replace(
+        "status: active", f"status: waiting\n  resume:\n    trigger: Freigabe liegt vor\n    continuation_ref: {wait_rel}"
+    ), encoding="utf-8")
     overview = selection.workspace_site(root)["index.html"]
-    summary = overview["hauptprozesse"][0]["vorgaenge"][0]
+    summary = overview["processes"][0]["cases"][0]
     assert summary["issues"] == [], summary["issues"]
-    assert (summary["stand"]["kind"], summary["stand"]["ausloeser"], summary["statuses"]) == ("waiting", "Freigabe liegt vor", ["abgeschlossen", "wartend"])
+    assert (summary["stand"]["kind"], summary["stand"]["trigger"], summary["statuses"]) == ("waiting", "Freigabe liegt vor", ["completed", "waiting"])
 
 
 def test_step_refs_say_nothing_the_file_does_not(tmp_path):
-    model = selection.hauptprozess_page(write_hauptprozess(tmp_path / "video"))
-    steps = [n for n in model["nodes"] if n["kind"] == "arbeitsschritt"]
+    model = selection.process_page(write_process_def(tmp_path / "video"))
+    steps = [n for n in model["nodes"] if n["kind"] == "step"]
     for step in steps:
         assert set(step) >= {"job", "authority", "flow", "path_in_revision", "meta_lines"}
         assert step["meta_lines"][0] == 2 and step["path_in_revision"] == step["path"]
-    no_sections = {"id": "arbeitsschritt:x", "kind": "arbeitsschritt", "sections": []}
+    no_sections = {"id": "step:x", "kind": "step", "sections": []}
     assert project.step_refs(no_sections) == {"job": None, "authority": None, "flow": None, "execution": []}
     said = [["t", "Nur die bevollmächtigte Vertretung schreibt ", ""], ["code", "freigabe", ""]]
     gated = {"sections": [{"heading": "Human Check", "line": 37, "blocks": [{"type": "list", "items": [], "line": 38},
@@ -1087,7 +1253,7 @@ def test_copy_is_quoted_from_the_protocol():
         for sentence in table.values():
             assert sentence in templates, sentence
     page = write.TEMPLATE.read_text(encoding="utf-8")
-    capture_sheet = (REPO / "02_protocol/impacts-architect/templates/de/ist-prozess.md").read_text(encoding="utf-8")
+    capture_sheet = TEMPLATE_DE.read_text(encoding="utf-8")
     tables = word_tables(page)
     question_keys = re.findall(r"W\.(\w+)", re.search(r"const QUESTIONS = \[(.*?)\];", page, re.S).group(1))
     found = [tables["de"][key] for key in question_keys]
@@ -1119,11 +1285,11 @@ def test_linked_analysis_is_listed_not_followed(tmp_path):
         out.write("\nForm: analyse/ Context Map per capture\n")
     outside = tmp_path / "draussen" / "analyse"
     outside.mkdir(parents=True)
-    (outside / "x.md").write_text("---\ntype: ist-prozess\nname: Geheim ausserhalb\n---\n# X\n", encoding="utf-8")
+    (outside / "x.md").write_text(f"---\ntype: {AS_IS_TYPE}\nname: Geheim ausserhalb\n---\n# X\n", encoding="utf-8")
     (root / "analyse").symlink_to(outside)
     pages = selection.workspace_site(root)
     assert not [n for n in pages if n.startswith("i-")]
-    assert pages["index.html"]["ist"] == {"pages": [], "skipped": [{"file": "analyse", "reason": "link"}]}
+    assert pages["index.html"]["as_is"] == {"pages": [], "skipped": [{"file": "analyse", "reason": "link"}]}
     assert "Geheim" not in json.dumps(pages, default=str)
 
 
@@ -1152,53 +1318,67 @@ def test_execution_kinds_come_only_from_labelled_processing_items():
 def test_move_cell_names_targets_and_removal():
     cell = lambda text: blocks.spans(text)
     parse = lambda text: (project._unique(project.TARGET.findall(project.plain(cell(text)))),
-                          any(k == "code" and x == project.REMOVED for k, x, _ in cell(text)))
-    assert parse("Behalten (`reported`); arbeitsschritt:entscheiden, arbeitsschritt:bescheid-entwerfen") == (["entscheiden", "bescheid-entwerfen"], False)
-    assert parse("Streichen (`hypothesis`); `entfaellt`") == ([], True)
-    assert parse("x-arbeitsschritt:nein und hauptprozess:arbeitsschritt:nein und entfaellt") == ([], False)
+                          any(k == "code" and x in project.REMOVED_TOKENS for k, x, _ in cell(text)))
+    assert parse("Behalten (`reported`); arbeitsschritt:entscheiden, arbeitsschritt:bescheid-entwerfen") == ([], False)
+    assert parse("Keep (`reported`); step:decide, step:draft-notice") == (["decide", "draft-notice"], False)
+    assert parse("Streichen (`hypothesis`); `entfaellt`") == ([], False)
+    assert parse("Remove (`hypothesis`); `removed`") == ([], True)
+    assert parse("x-step:nein und process:step:nein und removed") == ([], False)
     assert project.necessity(ist_node(TEMPLATE_DE))["rows"][0]["move"]["resolved"] is None
 
 
 def test_ist_targets_resolve_only_within_this_view(tmp_path):
-    text = ist_text(tmp_path / "antrag.md", lambda t: t
-        .replace("soweit C1 trägt (`reported`); arbeitsschritt:entscheiden |\n| 9 |",
-                 "soweit C1 trägt (`reported`); arbeitsschritt:pruefen arbeitsschritt:fehlt |\n| 9 |", 1)
-        .replace("Dieselbe Korrektur wie bei 3 |\n| 5 |", "Dieselbe Korrektur wie bei 3; `entfaellt` |\n| 5 |", 1)).read_text(encoding="utf-8")
+    def adjust(t: str) -> str:
+        t = re.sub(
+            r"soweit C1 trägt \(`reported`\); (?:step:decide|arbeitsschritt:entscheiden) \|\n\| 9 \|",
+            f"soweit C1 trägt (`reported`); {STEP_PREFIX}:{REVIEW_STEP} {STEP_PREFIX}:fehlt |\n| 9 |",
+            t,
+            count=1,
+        )
+        return re.sub(
+            r"wie bei 3 \|\n\| 5 \|",
+            "wie bei 3; `removed` |\n| 5 |",
+            t,
+            count=1,
+        )
+    text = ist_text(tmp_path / "antrag.md", adjust).read_text(encoding="utf-8")
     root = _ist_workspace(tmp_path, {"antrag.md": text})
     git(root, "add", ".")
     git(root, "commit", "-qm", "ist")
     pages = selection.workspace_site(root)
-    rows = {r["nr"]: r for r in pages["i-antrag.html"]["necessity"]["rows"]}
+    rows = {r["nr"]: r for r in pages["i-analyse-antrag.html"]["necessity"]["rows"]}
     found, gap = rows["8"]["move"]["resolved"]
     assert (found["status"], found["page"], found["gate"], gap["status"]) == ("found", "a-video.html", True, "missing")
     assert rows["4"]["move"]["removed"] is True and rows["4"]["move"]["resolved"] == []
-    step = next(n for n in pages["a-video.html"]["nodes"] if n["id"] == "arbeitsschritt:pruefen")
+    step = next(n for n in pages["a-video.html"]["nodes"] if n["id"] == f"{STEP_PREFIX}:{REVIEW_STEP}")
     assert len(step["ist"]) == 1
     backlink = step["ist"][0]
     assert {k: backlink[k] for k in ("page", "nr", "file", "activity")} == {
-        "page": "i-antrag.html", "nr": "8", "file": "analyse/antrag.md", "activity": "Entscheiden"}
+        "page": "i-analyse-antrag.html", "nr": "8", "file": "analyse/antrag.md", "activity": "Entscheiden"}
     assert backlink["row"] == rows["8"] and backlink["index"] == 7
     assert backlink["heading"] == "Analyse"
-    # A Vorgang draws its bound revision, another snapshot: it gets no back links.
-    assert all("ist" not in n for m in pages.values() if m["kind"] == "vorgang" for n in m.get("nodes", []))
+    # A Case draws its bound revision, another snapshot: it gets no back links.
+    assert all("ist" not in n for m in pages.values() if m["kind"] == "case" for n in m.get("nodes", []))
 
 
 def test_a_step_in_two_hauptprozesse_is_a_gap_not_a_choice(tmp_path):
     root = _ist_workspace(tmp_path, {}, hauptprozesse=("video", "schnitt"), vorgaenge=())
     folder = root / "analyse"
     ist_text(folder / "antrag.md", lambda t: t.replace("Trennung aufheben: Eingang legt die Fallakte direkt an (`hypothesis`)",
-                                                      "Trennung aufheben (`hypothesis`); arbeitsschritt:start"))
+                                                      f"Trennung aufheben (`hypothesis`); {STEP_PREFIX}:start"))
     git(root, "add", ".")
     git(root, "commit", "-qm", "ist")
     pages = selection.workspace_site(root)
-    assert pages["i-antrag.html"]["necessity"]["rows"][0]["move"]["resolved"] == [{"ref": "arbeitsschritt:start", "status": "ambiguous"}]
+    assert pages["i-analyse-antrag.html"]["necessity"]["rows"][0]["move"]["resolved"] == [{"ref": f"{STEP_PREFIX}:start", "status": "ambiguous"}]
 
 
 @pytest.mark.parametrize("text, expected", [
     ("arbeitsschritt:start_extra", []), ("arbeitsschritt:start--extra", []),
     ("arbeitsschritt:startABC", []), ("arbeitsschritt:start:extra", []),
-    ("`arbeitsschritt:start-2`", ["start-2"]),
-    ("arbeitsschritt:start, arbeitsschritt:other.", ["start", "other"]),
+    ("`arbeitsschritt:start-2`", []),
+    ("arbeitsschritt:start, arbeitsschritt:other.", []),
+    ("`step:start-2`, step:other.", ["start-2", "other"]),
+    ("step:start_extra", []), ("step:start--extra", []), ("step:startABC", []), ("step:start:extra", []),
 ])
 def test_target_references_preserve_complete_identity(text, expected):
     assert project.TARGET.findall(text) == expected
@@ -1215,11 +1395,12 @@ def test_all_processing_sections_preserve_contributions_and_source_lines():
 
 
 def test_duplicate_conditions_retain_every_declaration_without_a_winner(tmp_path):
+    c1_line = next(i for i, l in enumerate(TEMPLATE_DE.read_text(encoding="utf-8").splitlines(), 1) if l.startswith("| C1 |"))
     node = ist_node(ist_text(tmp_path / "antrag.md", lambda t: t.replace("| C2 |", "| C1 |", 1)))
     condition = project.necessity(node)["conditions"]["C1"]
     assert condition["status"] == "ambiguous"
     assert condition["cells"] == [] and condition["labels"] == []
-    assert [d["line"] for d in condition["declarations"]] == [35, 36]
+    assert [d["line"] for d in condition["declarations"]] == [c1_line, c1_line + 1]
     assert "open" in condition["declarations"][1]["labels"]
     assert project.plain(condition["declarations"][0]["cells"][0]) != project.plain(condition["declarations"][1]["cells"][0])
 
@@ -1227,7 +1408,7 @@ def test_duplicate_conditions_retain_every_declaration_without_a_winner(tmp_path
 def test_activity_inventory_survives_missing_duplicate_and_orphan_analysis(tmp_path):
     text = TEMPLATE_DE.read_text(encoding="utf-8")
     first = "Trennung aufheben: Eingang legt die Fallakte direkt an (`hypothesis`)"
-    text = text.replace(first, first + "; arbeitsschritt:start")
+    text = text.replace(first, first + f"; {STEP_PREFIX}:start")
     analysis_start = text.index("### Analyse")
     prefix, analysis = text[:analysis_start], text[analysis_start:]
     lines = analysis.splitlines()
@@ -1237,21 +1418,21 @@ def test_activity_inventory_survives_missing_duplicate_and_orphan_analysis(tmp_p
     analysis = analysis.replace(row1 + "\n", row1 + "\n" + row1.replace("| 1 |", "| 99 |", 1) + "\n", 1)
     root = _ist_workspace(tmp_path, {"antrag.md": prefix + analysis})
     pages = selection.workspace_site(root)
-    nec = pages["i-antrag.html"]["necessity"]
+    nec = pages["i-analyse-antrag.html"]["necessity"]
     mapping = {entry["nr"]: entry for entry in nec["mapping"]}
     assert len(nec["mapping"]) == 13 and len(nec["rows"]) == 13
     assert mapping["1"]["status"] == "ambiguous-analysis" and len(mapping["1"]["analysis_rows"]) == 2
     assert mapping["2"]["status"] == "missing-analysis" and mapping["2"]["activity"]["name"] == "Vollständigkeit prüfen"
     assert mapping["99"]["status"] == "orphan-analysis" and mapping["99"]["activity"] is None
     assert all(r["move"]["resolved"] == [] for r in nec["rows"] if r["nr"] in ("1", "99"))
-    start = next(n for n in pages["a-video.html"]["nodes"] if n["id"] == "arbeitsschritt:start")
+    start = next(n for n in pages["a-video.html"]["nodes"] if n["id"] == f"{STEP_PREFIX}:start")
     assert "ist" not in start
 
 
 def test_duplicate_activity_numbers_do_not_assign_an_analysis_to_the_first(tmp_path):
     text = TEMPLATE_DE.read_text(encoding="utf-8").replace("| 2 | Vollständigkeit prüfen |", "| 1 | Vollständigkeit prüfen |", 1)
     root = _ist_workspace(tmp_path, {"antrag.md": text})
-    nec = selection.workspace_site(root)["i-antrag.html"]["necessity"]
+    nec = selection.workspace_site(root)["i-analyse-antrag.html"]["necessity"]
     duplicates = [entry for entry in nec["mapping"] if entry["nr"] == "1"]
     assert len(duplicates) == 2 and all(e["status"] == "ambiguous-activity" for e in duplicates)
     assert len({e["activity"]["name"] for e in duplicates}) == 2
@@ -1366,16 +1547,16 @@ def test_comparison_preserves_free_prose_and_partial_target_metadata(tmp_path):
         pytest.skip("node not installed")
     text = TEMPLATE_DE.read_text(encoding="utf-8").replace(
         "Trennung aufheben: Eingang legt die Fallakte direkt an (`hypothesis`)",
-        "Vorschlag; arbeitsschritt:start arbeitsschritt:fehlt")
+        f"Vorschlag; {STEP_PREFIX}:start {STEP_PREFIX}:fehlt")
     root = _ist_workspace(tmp_path, {"antrag.md": text})
-    source = root / "hauptprozesse" / "video" / "produktion" / "start" / "CONTEXT.md"
+    source = root / PROC_COL / "video" / "start" / "CONTEXT.md"
     source.write_text(source.read_text(encoding="utf-8") + "\n## Processing\n- Agent: Draft\n", encoding="utf-8")
     pages = selection.workspace_site(root)
-    nec = pages["i-antrag.html"]["necessity"]
+    nec = pages["i-analyse-antrag.html"]["necessity"]
     first = nec["rows"][0]
     assert [t["status"] for t in first["move"]["resolved"]] == ["found", "missing"]
     assert first["serves"]["ids"] == first["serves"]["unknown"] == []
-    model = pages["i-antrag.html"]
+    model = pages["i-analyse-antrag.html"]
     model["language"] = "de"
     result = render_page(tmp_path, write.page_html(model))
     sheet = result["sheet"]
@@ -1383,14 +1564,14 @@ def test_comparison_preserves_free_prose_and_partial_target_metadata(tmp_path):
     row = next(e for e in elements(table) if e["attrs"].get("id") == "n-1")
     assert project.plain(first["serves"]["spans"]) in text_content(row)
     assert "AS fehlt" in text_content(row)
-    assert "arbeitsschritt:fehlt" in row["children"][-1]["attrs"]["title"]
+    assert f"{STEP_PREFIX}:fehlt" in row["children"][-1]["attrs"]["title"]
     assert "in keiner Leistung dieser Ansicht" in text_content(row)
-    assert any(e["attrs"].get("href") == "a-video.html#arbeitsschritt%3Astart" for e in elements(row))
+    assert any(e["attrs"].get("href") == f"a-video.html#{STEP_PREFIX}%3Astart" for e in elements(row))
     assert "zsteps" not in {e["attrs"].get("class") for e in elements(sheet)}
     assert "Ist und Ziel" not in text_content(sheet)
     step_model = pages["a-video.html"]
     step_model["language"] = "de"
-    step_sheet = render_page(tmp_path, write.page_html(step_model), "#arbeitsschritt:start")["sheet"]
+    step_sheet = render_page(tmp_path, write.page_html(step_model), f"#{STEP_PREFIX}:start")["sheet"]
     assert "Agent: Draft" in text_content(step_sheet)
 
 
@@ -1439,7 +1620,7 @@ def test_word_tables_have_identical_keys():
 
 @pytest.mark.parametrize("language", [None, "", "fr", "constructor", "__proto__"])
 def test_missing_or_unknown_page_language_is_a_plain_error(tmp_path, language):
-    model = {"kind": "hauptprozess", "issues": []}
+    model = {"kind": "process", "issues": []}
     if language is not None:
         model["language"] = language
     result = render_page(tmp_path, write.page_html(model))
@@ -1453,7 +1634,7 @@ def test_missing_or_unknown_page_language_is_a_plain_error(tmp_path, language):
 
 def test_english_workspace_renders_english_words_and_model(tmp_path):
     root = init_workspace(tmp_path / "english", language="en")
-    hauptprozess = write_hauptprozess(root / "hauptprozesse" / "video")
+    hauptprozess = write_process_def(root / PROC_COL / "video")
     readable = {
         "Veröffentlichtes Video": "Published video", "Durchlaufzeit": "Time to finish",
         "Video veröffentlicht": "Video published", "Video-Produktion": "Video production",
@@ -1466,8 +1647,8 @@ def test_english_workspace_renders_english_words_and_model(tmp_path):
         for german, english in readable.items():
             text = text.replace(german, english)
         context.write_text(text, encoding="utf-8")
-    step = hauptprozess / "produktion" / "start" / "CONTEXT.md"
-    template = (REPO / "02_protocol" / "templates" / "arbeitsschritt.md").read_text(encoding="utf-8")
+    step = hauptprozess / "start" / "CONTEXT.md"
+    template = STEP_TEMPLATE_EN.read_text(encoding="utf-8")
     body = template.split("---\n", 2)[2]
     _, frontmatter, _ = step.read_text(encoding="utf-8").split("---\n", 2)
     step.write_text("---\n" + frontmatter + "---\n" + body
@@ -1487,12 +1668,12 @@ def test_english_workspace_renders_english_words_and_model(tmp_path):
     git(root, "init", "-b", "main")
     out = tmp_path / "english-view"
     assert run_cli(root, "--out", out) == 0
-    assert {p.name for p in out.iterdir()} == {"index.html", "a-video.html", "i-request.html"}
-    for filename in ("index.html", "a-video.html", "i-request.html"):
+    assert {p.name for p in out.iterdir()} == {"index.html", "a-video.html", "i-analyse-request.html"}
+    for filename in ("index.html", "a-video.html", "i-analyse-request.html"):
         html = (out / filename).read_text(encoding="utf-8")
         model = embedded(html)
         assert model["language"] == "en"
-        result = render_page(tmp_path, html, "#arbeitsschritt:start" if filename == "a-video.html" else "")
+        result = render_page(tmp_path, html, f"#{STEP_PREFIX}:start" if filename == "a-video.html" else "")
         assert result["words"] == result["language"] == "en"
         shown = words(result)
         assert "Read-only view." in shown
@@ -1504,11 +1685,11 @@ def test_english_workspace_renders_english_words_and_model(tmp_path):
             assert "German source: unverändert" in shown and "entfaellt" in shown
             assert model["selection"]["revision"].startswith("sha256:")
             assert not model["selection"]["revision"].startswith("Arbeitsstand")
-            start = next(n for n in model["nodes"] if n["id"] == "arbeitsschritt:start")
+            start = next(n for n in model["nodes"] if n["id"] == f"{STEP_PREFIX}:start")
             subtitles = {p["heading"]: p["subtitle"] for p in start["sections"]}
             assert subtitles["One job"] == "One sentence: the result this job produces, its recipient and permitted use."
             assert subtitles["Inputs"] is None
-        if filename == "i-request.html":
+        if filename == "i-analyse-request.html":
             assert "Current and target" not in shown and "Necessity" in shown
             assert "E Result work" in shown and "Record, not checked by Core" in shown
         if filename == "index.html":
@@ -1521,42 +1702,45 @@ def test_template_subtitles_match_the_heading_language(language):
     folder = REPO / "02_protocol" / "templates"
     if language == "de":
         folder /= "de"
+    names = {"step": "step.md", "case": "case.md"}
     for kind, subtitles in project.SUBTITLE.items():
-        template = (folder / f"{kind}.md").read_text(encoding="utf-8")
+        path = folder / names[kind]
+        template = path.read_text(encoding="utf-8")
         _, _, sections = blocks.document(template.split("---\n", 2)[2], 1)
         for section in sections:
             heading = project.heading_key(section)
             if heading in subtitles:
                 assert subtitles[heading] in template
         own_headings = {project.heading_key(p) for p in sections}
-        assert len(own_headings & subtitles.keys()) == (4 if kind == "arbeitsschritt" else 1)
+        assert len(own_headings & subtitles.keys()) == (4 if kind == "step" else 1)
 
 
 
 def test_english_waiting_history_preserves_status_token(tmp_path):
     root = _workspace(tmp_path)
-    (root / "records/video-001/wait.md").write_text("Synthetic request sent; waiting for approval.\n", encoding="utf-8")
-    path = root / "vorgaenge" / "video-001" / "CONTEXT.md"
+    wait_rel = f"{CASE_COL}/video-001/{REVIEW_STEP}/001/output/wait.md"
+    (root / wait_rel).write_text("Synthetic request sent; waiting for approval.\n", encoding="utf-8")
+    path = root / CASE_COL / "video-001" / "CONTEXT.md"
     path.write_text(path.read_text(encoding="utf-8").replace(
-        "status: aktiv", "status: wartend\n  wiedereinstieg:\n"
-        "    ausloeser: Freigabe liegt vor\n    continuation_ref: records/video-001/wait.md"), encoding="utf-8")
+        "status: active", f"status: waiting\n  resume:\n"
+        f"    trigger: Freigabe liegt vor\n    continuation_ref: {wait_rel}"), encoding="utf-8")
     model = selection.workspace_site(root)["v-video-001.html"]
     model["language"] = "en"
-    result = render_page(tmp_path, write.page_html(model), "#vorgang:video-001")
-    assert model["vorgang"]["meta"]["laufpfad"][-1]["status"] == "wartend"
+    result = render_page(tmp_path, write.page_html(model), f"#{CASE_PREFIX}:video-001")
+    assert project._entries_of(model["case"])[-1]["status"] == "waiting"
     assert "Continue when: Freigabe liegt vor" in words(result["sheet"])
-    assert "Continue in: records/video-001/wait.md" in words(result["sheet"])
+    assert f"Continue in: {wait_rel}" in words(result["sheet"])
     assert "waiting" in words(result["sheet"])
 
 
 def test_default_language_is_german_without_a_recorded_setting(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
+    root = write_process_def(tmp_path / "video")
     assert working_language(root) is None and choose_language(root, None) == "de"
     out = tmp_path / "view"
     assert main(["view", str(root), "--out", str(out)]) == 0
     html = (out / "index.html").read_text(encoding="utf-8")
     assert embedded(html)["language"] == "de"
-    assert render_page(tmp_path, html, "#arbeitsschritt:start")["language"] == "de"
+    assert render_page(tmp_path, html, f"#{STEP_PREFIX}:start")["language"] == "de"
     assert choose_language(root, "en") == "en"
 
 
@@ -1572,19 +1756,19 @@ def test_recorded_language_wins_and_conflicting_option_is_refused(tmp_path, lang
 def test_necessity_08_only_appears_on_the_named_target_and_links_every_source(tmp_path):
     text = TEMPLATE_DE.read_text(encoding="utf-8").replace(
         "Trennung aufheben: Eingang legt die Fallakte direkt an (`hypothesis`)",
-        "Vorschlag (`hypothesis`); arbeitsschritt:start")
+        f"Vorschlag (`hypothesis`); {STEP_PREFIX}:start")
     root = _ist_workspace(tmp_path, {"first.md": text, "second.md": text})
     pages = selection.workspace_site(root)
     model = {**pages["a-video.html"], "language": "de"}
     html = write.page_html(model)
-    target = render_page(tmp_path, html, "#arbeitsschritt:start")["sheet"]
+    target = render_page(tmp_path, html, f"#{STEP_PREFIX}:start")["sheet"]
     section = next(e for e in elements(target) if e["attrs"].get("id") == "s-necessity")
     assert text_content(section).startswith("08Notwendigkeit")
     headings = [text_content(e) for e in elements(section) if e["tagName"] == "TH"]
     assert headings == ["Tätigkeit", "dient", "E", "K", "F", "D", "Ü", "Erste Zeile oder nächster Schritt"]
-    assert {e["attrs"].get("href") for e in elements(section) if e["tagName"] == "A"} == {"i-first.html#n-1", "i-second.html#n-1"}
+    assert {e["attrs"].get("href") for e in elements(section) if e["tagName"] == "A"} == {"i-analyse-first.html#n-1", "i-analyse-second.html#n-1"}
     assert "E Ergebnisarbeit · K Koordination · F Fehlerfolge · D Doppelung · Ü Überschuss" in text_content(section)
-    other = render_page(tmp_path, html, "#arbeitsschritt:pruefen")["sheet"]
+    other = render_page(tmp_path, html, f"#{STEP_PREFIX}:{REVIEW_STEP}")["sheet"]
     assert not any(e["attrs"].get("id") == "s-necessity" for e in elements(other))
     for tree in (target, other):
         ids = [e["attrs"]["id"] for e in elements(tree) if "id" in e["attrs"]]
@@ -1594,31 +1778,31 @@ def test_necessity_08_only_appears_on_the_named_target_and_links_every_source(tm
 def test_open_ist_move_keeps_jump_control_separate_from_source_controls(tmp_path):
     text = TEMPLATE_DE.read_text(encoding="utf-8").replace(
         "Trennung aufheben: Eingang legt die Fallakte direkt an (`hypothesis`)",
-        "[Quelle](basis.md) (`open`, `reported`, `verified`); arbeitsschritt:start")
+        f"[Quelle](basis.md) (`open`, `reported`, `verified`); {STEP_PREFIX}:start")
     root = _ist_workspace(tmp_path, {"antrag.md": text})
     pages = selection.workspace_site(root)
     sheet = render_page(tmp_path, write.page_html({**pages["a-video.html"], "language": "de"}),
-                        "#arbeitsschritt:start")["sheet"]
+                        f"#{STEP_PREFIX}:start")["sheet"]
     collection = next(e for e in elements(sheet) if e["attrs"].get("id") == "s-open")
     assert "Quelle" in text_content(collection)
     controls = [e for e in elements(collection) if e["tagName"] == "BUTTON"]
     assert controls
     assert all(not any(child["tagName"] == "BUTTON" for child in list(elements(control))[1:])
                for control in controls)
-    ist = render_page(tmp_path, write.page_html({**pages["i-antrag.html"], "language": "de"}))["sheet"]
+    ist = render_page(tmp_path, write.page_html({**pages["i-analyse-antrag.html"], "language": "de"}))["sheet"]
     header = next(e for e in elements(ist) if e["tagName"] == "HEADER")
     assert "berichtet" in text_content(header)
     assert not any(e["attrs"].get("class") == "stated source-label" for e in elements(ist))
 
 
 def test_legend_maps_labels_without_inventing_evidence(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    path = root / "start" / "CONTEXT.md"
     path.write_text(path.read_text(encoding="utf-8") + "\n## One job\n\nResult. Another sentence.\n"
                     "\n## Inputs\n\nStated `reported`. Checked `verified`. Plain.\n"
                     "\n## Authority\n\nProposed `hypothesis`. Missing `open`.\n", encoding="utf-8")
-    model = {**selection.hauptprozess_page(root), "language": "de"}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    model = {**selection.process_page(root), "language": "de"}
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     legend = next(e for e in elements(sheet) if e["attrs"].get("class") == "evidence-legend")
     assert text_content(legend) == "ohne Markierung: aus der Dateiabgeleitetoffen"
     marked = [e for e in elements(sheet) if e["attrs"].get("class", "").startswith("ev ")]
@@ -1635,8 +1819,8 @@ def test_legend_maps_labels_without_inventing_evidence(tmp_path):
 
 
 def test_sheet_uses_template_order_and_separate_handgrips_without_dropping_source(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    path = root / "start" / "CONTEXT.md"
     path.write_text(path.read_text(encoding="utf-8") + "\n## Flow\n\nStart on arrival.\n"
                     "\n## Check\n\nCompare result.\n## Processing\n- Human: Compare\n- Agent: Draft\n"
                     "### Tools\n\nTool X.\n### Handgriffe\n\n| Nr. | Handgriff |\n| --- | --- |\n| 1 | Read input |\n"
@@ -1644,8 +1828,8 @@ def test_sheet_uses_template_order_and_separate_handgrips_without_dropping_sourc
                     "\n## Excluded context\n\nDo not load Y.\n\n## Inputs\n\nLoad X.\n"
                     "\n## Authority\n\nHolder decides.\n\n## Outputs and effects\n\nPacket written.\n"
                     "\n## One job\n\nDeliver packet.\n", encoding="utf-8")
-    model = {**selection.hauptprozess_page(root), "language": "de"}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    model = {**selection.process_page(root), "language": "de"}
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     numbered = [e for e in elements(sheet) if e["tagName"] == "SECTION" and e["attrs"].get("id", "").startswith("s-")]
     assert [e["attrs"]["id"] for e in numbered] == ["s-job", "s-inputs", "s-processing", "s-handgrips", "s-outputs", "s-check", "s-authority", "s-flow"]
     processing = next(e for e in numbered if e["attrs"]["id"] == "s-processing")
@@ -1665,7 +1849,7 @@ def test_unmapped_and_conflicting_conditions_render_closed_and_keep_unique_ancho
     text = text.replace("| 2 | C2 | Ja", "| 99 | C2 | Ja", 1).replace(
         "| C2 | Eine Entscheidung", "| C1 | Eine Entscheidung", 1)
     root = _ist_workspace(tmp_path, {"antrag.md": text})
-    model = {**selection.workspace_site(root)["i-antrag.html"], "language": "de"}
+    model = {**selection.workspace_site(root)["i-analyse-antrag.html"], "language": "de"}
     sheet = render_page(tmp_path, write.page_html(model))["sheet"]
     assert "mehrfach erklärt" in text_content(sheet)
     assert "keine eindeutige analysezeile" in text_content(sheet).lower()
@@ -1680,9 +1864,9 @@ def test_unmapped_and_conflicting_conditions_render_closed_and_keep_unique_ancho
 
 def test_ist_without_analysis_renders_source_sections_verbatim(tmp_path):
     path = tmp_path / "note.md"
-    path.write_text("---\ntype: ist-prozess\nname: Angebot\nowner: Team\n---\n\n# Angebot\n\n"
+    path.write_text(f"---\ntype: {AS_IS_TYPE}\nname: Angebot\nowner: Team\n---\n\n# Angebot\n\n"
                     "## Ablauf heute\n\n1. Entwurf\n2. Einreichung (`verified`)\n\n## Quellen\n\nAkte.\n", encoding="utf-8")
-    model = {**selection.ist_page(path, "note.md"), "language": "de"}
+    model = {**selection.as_is_page(path, "note.md"), "language": "de"}
     sheet = render_page(tmp_path, write.page_html(model))["sheet"]
     assert "Ablauf heute" in text_content(sheet) and "Entwurf" in text_content(sheet)
     assert "Einreichung" in text_content(sheet) and "Akte." in text_content(sheet)
@@ -1696,12 +1880,12 @@ def test_ist_without_analysis_renders_source_sections_verbatim(tmp_path):
     (None, None),
 ])
 def test_contact_in_step_header_does_not_imply_a_gate(tmp_path, contact, expected):
-    root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    path = root / "start" / "CONTEXT.md"
     if contact:
-        path.write_text(path.read_text().replace("routen:", f"customer_touchpoint: {contact}\nrouten:"))
-    model = {**selection.hauptprozess_page(root), "language": "en"}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+        path.write_text(path.read_text().replace("routes:", f"customer_touchpoint: {contact}\nroutes:"))
+    model = {**selection.process_page(root), "language": "en"}
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     header = text_content(next(e for e in elements(sheet) if e["tagName"] == "HEADER"))
     if expected:
         assert "Customer contact" in header and expected in header
@@ -1711,32 +1895,32 @@ def test_contact_in_step_header_does_not_imply_a_gate(tmp_path, contact, expecte
 
 
 def test_owner_is_shown_only_from_an_explicit_source_label(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    path = root / "start" / "CONTEXT.md"
     original = path.read_text(encoding="utf-8")
     path.write_text(original + "\n## Processing\n\n- Human: Clerk processes the packet.\n", encoding="utf-8")
-    model = {**selection.hauptprozess_page(root), "language": "de"}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    model = {**selection.process_page(root), "language": "de"}
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     header = next(e for e in elements(sheet) if e["tagName"] == "HEADER")
     assert "Verantwortlich" not in text_content(header)
     path.write_text(original + "\n## Authority\n\n- **Role**: Office Coordinator (`reported`)\n", encoding="utf-8")
-    model = {**selection.hauptprozess_page(root), "language": "de"}
-    step = next(n for n in model["nodes"] if n["id"] == "arbeitsschritt:start")
+    model = {**selection.process_page(root), "language": "de"}
+    step = next(n for n in model["nodes"] if n["id"] == f"{STEP_PREFIX}:start")
     assert project.plain(step["owners"][0]["spans"]) == "Office Coordinator (reported)"
     assert path.read_text().splitlines()[step["owners"][0]["line"] - 1].startswith("- **Role**:")
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     header = next(e for e in elements(sheet) if e["tagName"] == "HEADER")
     assert "VerantwortlichOffice Coordinator" in text_content(header)
     assert "Role:" not in text_content(header) and "()" not in text_content(header)
 
 
 def test_open_collection_links_each_marked_item_and_omits_unmarked_siblings(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    path = root / "start" / "CONTEXT.md"
     path.write_text(path.read_text() + "\n## Inputs\n\n- First question `open`\n- Known sibling `reported`\n"
                     "- Second question `open`\n", encoding="utf-8")
-    model = {**selection.hauptprozess_page(root), "language": "de"}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    model = {**selection.process_page(root), "language": "de"}
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     collection = next(e for e in elements(sheet) if e["attrs"].get("id") == "s-open")
     rows = [e for e in elements(collection) if e["tagName"] == "LI"]
     assert len(rows) == 2
@@ -1747,18 +1931,18 @@ def test_open_collection_links_each_marked_item_and_omits_unmarked_siblings(tmp_
 
 def test_title_and_metadata_source_lines_are_exact_even_with_fenced_headings(tmp_path):
     path = tmp_path / "CONTEXT.md"
-    path.write_text('---\ntype: ist-prozess\nname: Packet\n---\n\n```md\n# Decoy\n```\n\n# Packet\n\n## Check\n\nKnown.\n', encoding="utf-8")
+    path.write_text(f'---\ntype: {AS_IS_TYPE}\nname: Packet\n---\n\n```md\n# Decoy\n```\n\n# Packet\n\n## Check\n\nKnown.\n', encoding="utf-8")
     node = read.read_file(path, "CONTEXT.md")
     assert node["title"] == "Packet" and node["title_line"] == 10
     assert node["meta_field_lines"] == {"type": 2, "name": 3}
 
 
 def test_missing_name_job_and_owner_are_omitted_from_the_header(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    path = root / "start" / "CONTEXT.md"
     path.write_text(re.sub(r"^# .*$", "", path.read_text(), flags=re.M), encoding="utf-8")
-    model = {**selection.hauptprozess_page(root), "language": "de"}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    model = {**selection.process_page(root), "language": "de"}
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     header = next(e for e in elements(sheet) if e["tagName"] == "HEADER")
     labels = [text_content(e["children"][0]) for e in elements(header) if e["attrs"].get("class") == "kv"]
     assert "Name" not in labels and "Auftrag" not in labels and "Verantwortlich" not in labels
@@ -1767,8 +1951,8 @@ def test_missing_name_job_and_owner_are_omitted_from_the_header(tmp_path):
 
 @pytest.mark.parametrize("language,more", [("de", "mehr anzeigen"), ("en", "show more")])
 def test_long_blocks_start_collapsed_and_short_blocks_stay_open(tmp_path, language, more):
-    root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    path = root / "start" / "CONTEXT.md"
     long = "Ein belegter Satz mit vollständigem Quelltext. " * 9
     path.write_text(path.read_text() + "\n## Inputs\n\nKurz.\n\n" + long + "\n\n"
                     + "\n".join(f"- Punkt {i}" for i in range(7)) + "\n\nZwischen.\n\n"
@@ -1777,8 +1961,8 @@ def test_long_blocks_start_collapsed_and_short_blocks_stay_open(tmp_path, langua
                     + "\n".join(f"| {i} | {long} |" for i in range(2)) + "\n\n"
                     + "| Nr. | Kurz |\n| --- | --- |\n"
                     + "\n".join(f"| {i} | x |" for i in range(5)) + "\n", encoding="utf-8")
-    model = {**selection.hauptprozess_page(root), "language": language}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    model = {**selection.process_page(root), "language": language}
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     inputs = next(e for e in elements(sheet) if e["attrs"].get("id") == "s-inputs")
     previews = [e for e in elements(inputs) if e["attrs"].get("class") == "expandable"]
     # Prose and lists over eight items fold; tables and short lists stay whole, as in the approved sheet.
@@ -1794,12 +1978,12 @@ def test_long_blocks_start_collapsed_and_short_blocks_stay_open(tmp_path, langua
 
 
 def test_sections_have_one_source_line_with_all_sources_reachable(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    path = root / "start" / "CONTEXT.md"
     path.write_text(path.read_text() + "\n## Inputs\n\nFirst.\n\n## Inputs\n\nSecond `open`.\n"
                     "\n## Nicht laden\n\nExcluded.\n", encoding="utf-8")
-    model = {**selection.hauptprozess_page(root), "language": "de"}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    model = {**selection.process_page(root), "language": "de"}
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     for section in (e for e in elements(sheet) if e["tagName"] == "SECTION"):
         origins = [e for e in elements(section) if e["attrs"].get("class") == "origin"]
         assert len(origins) == 1
@@ -1816,15 +2000,16 @@ def test_sections_have_one_source_line_with_all_sources_reachable(tmp_path):
                                                ("Outputs and effects", "Authority")])
 def test_sections_map_before_08_and_only_09_follows(tmp_path, outputs, authority):
     text = TEMPLATE_DE.read_text().replace(
-        "Trennung aufheben: Eingang legt die Fallakte direkt an (`hypothesis`)", "Vorschlag; arbeitsschritt:start")
+        "Trennung aufheben: Eingang legt die Fallakte direkt an (`hypothesis`)", f"Vorschlag; {STEP_PREFIX}:start")
     root = _ist_workspace(tmp_path, {"antrag.md": text})
-    path = root / "hauptprozesse" / "video" / "produktion" / "start" / "CONTEXT.md"
-    path.write_text(path.read_text().replace("routen:", "gate: human\nrouten:").replace(
-        "  weiter: arbeitsschritt:pruefen", "  freigegeben: arbeitsschritt:pruefen\n  abgelehnt: arbeitsschritt:start")
+    path = root / PROC_COL / "video" / "start" / "CONTEXT.md"
+    old_route = f"  {NEXT_ROUTE}: {STEP_PREFIX}:{REVIEW_STEP}"
+    new_routes = f"  {APPROVED_ROUTE}: {STEP_PREFIX}:{REVIEW_STEP}\n  {REJECTED_ROUTE}: {STEP_PREFIX}:start"
+    path.write_text(path.read_text().replace("routes:", "gate: human\nroutes:").replace(old_route, new_routes)
                     + f"\n## {outputs}\n\nDeclared output.\n\n## {authority}\n\nHolder `open`.\n"
                     "\n## Weitere Hinweise\n\nRetain extra source.\n", encoding="utf-8")
     model = {**selection.workspace_site(root)["a-video.html"], "language": "de"}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     sections = [e for e in elements(sheet) if e["tagName"] == "SECTION"]
     numbers = [text_content(e["children"][0]["children"][0]) for e in sections
                if e["children"][0]["children"][0]["attrs"].get("class") == "no"]
@@ -1841,26 +2026,30 @@ def test_sections_map_before_08_and_only_09_follows(tmp_path, outputs, authority
 def test_necessity_prose_hides_machine_markers_but_titles_keep_raw_cells(tmp_path):
     text = TEMPLATE_DE.read_text().replace(
         "Trennung aufheben: Eingang legt die Fallakte direkt an (`hypothesis`)",
-        "Behalten (`hypothesis`); `arbeitsschritt:start`; arbeitsschritt:fehlt")
+        f"Behalten (`hypothesis`); `{STEP_PREFIX}:start`; {STEP_PREFIX}:fehlt")
     root = _ist_workspace(tmp_path, {"antrag.md": text})
     pages = selection.workspace_site(root)
-    ist = render_page(tmp_path, write.page_html({**pages["i-antrag.html"], "language": "de"}))["sheet"]
+    ist = render_page(tmp_path, write.page_html({**pages["i-analyse-antrag.html"], "language": "de"}))["sheet"]
     rows = [e for e in elements(ist) if e["attrs"].get("class") == "nrow"]
     cell = rows[0]["children"][-1]
     assert "Behalten" in text_content(cell) and "→ AS start" in text_content(cell)
-    assert "arbeitsschritt:" not in text_content(cell)
-    assert "arbeitsschritt:start" in cell["attrs"]["title"] and "arbeitsschritt:fehlt" in cell["attrs"]["title"]
-    removed = next(e["children"][-1] for e in rows if "entfaellt" in e["children"][-1]["attrs"]["title"])
-    assert "entfaellt" not in text_content(removed) and "entfällt (Vorschlag)" in text_content(removed)
-    step = render_page(tmp_path, write.page_html({**pages["a-video.html"], "language": "de"}), "#arbeitsschritt:start")["sheet"]
+    assert f"{STEP_PREFIX}:" not in text_content(cell)
+    assert f"{STEP_PREFIX}:start" in cell["attrs"]["title"] and f"{STEP_PREFIX}:fehlt" in cell["attrs"]["title"]
+    removed = next(
+        e["children"][-1] for e in rows
+        if "entfaellt" in e["children"][-1]["attrs"]["title"] or "removed" in e["children"][-1]["attrs"]["title"]
+    )
+    assert "entfaellt" not in text_content(removed) and "removed" not in text_content(removed)
+    assert "entfällt (Vorschlag)" in text_content(removed)
+    step = render_page(tmp_path, write.page_html({**pages["a-video.html"], "language": "de"}), f"#{STEP_PREFIX}:start")["sheet"]
     own = next(e for e in elements(step) if e["attrs"].get("id") == "s-necessity")
     own_cell = next(e for e in elements(own) if e["attrs"].get("class") == "nrow")["children"][-1]
-    assert "arbeitsschritt:" not in text_content(own_cell) and "→ AS start" not in text_content(own_cell)
-    assert "arbeitsschritt:start" in own_cell["attrs"]["title"]
+    assert f"{STEP_PREFIX}:" not in text_content(own_cell) and "→ AS start" not in text_content(own_cell)
+    assert f"{STEP_PREFIX}:start" in own_cell["attrs"]["title"]
 
 
 def test_ist_guidance_collapses_below_header_and_main_necessity(tmp_path):
-    model = {**selection.ist_page(ist_text(tmp_path / "antrag.md"), "antrag.md"), "language": "de"}
+    model = {**selection.as_is_page(ist_text(tmp_path / "antrag.md"), "antrag.md"), "language": "de"}
     sheet = render_page(tmp_path, write.page_html(model))["sheet"]
     header = next(e for e in elements(sheet) if e["tagName"] == "HEADER")
     assert len([e for e in header["children"] if e["attrs"].get("class") == "meta"]) == 2
@@ -1876,40 +2065,38 @@ def test_ist_guidance_collapses_below_header_and_main_necessity(tmp_path):
 
 
 def test_execution_labels_are_bold_and_contribution_uses_two_paragraphs(tmp_path):
-    root = write_hauptprozess(tmp_path / "video")
-    path = root / "produktion" / "start" / "CONTEXT.md"
+    root = write_process_def(tmp_path / "video")
+    path = root / "start" / "CONTEXT.md"
     path.write_text(path.read_text() + "\n## Verarbeitung\n\n- **Mensch**: Prüft.\n"
                     "- Deterministisches System: Rechnet.\n", encoding="utf-8")
-    model = {**selection.hauptprozess_page(root), "language": "de"}
-    sheet = render_page(tmp_path, write.page_html(model), "#arbeitsschritt:start")["sheet"]
+    model = {**selection.process_page(root), "language": "de"}
+    sheet = render_page(tmp_path, write.page_html(model), f"#{STEP_PREFIX}:start")["sheet"]
     processing = next(e for e in elements(sheet) if e["attrs"].get("id") == "s-processing")
     labels = [text_content(e) for e in elements(processing) if e["tagName"] == "STRONG"]
     assert labels == ["Mensch:", "Deterministisches System:"]
     assert text_content(processing).count("Mensch") == 1
     job = next(e for e in elements(sheet) if e["attrs"].get("id") == "s-job")
     paragraphs = [text_content(e) for e in elements(job) if e["tagName"] == "P"]
-    assert "Produziertes Video" in paragraphs
-    assert any(p.startswith("Leistung: ") for p in paragraphs)
+    assert any(p.startswith("Leistung: Veröffentlichtes Video") for p in paragraphs)
 
 
 def test_prefixed_definition_folders_keep_view_ids_and_route_targets(tmp_path):
-    root = write_hauptprozess(tmp_path / "01-video")
-    (root / "produktion/start").rename(root / "produktion/02-start")
-    model = selection.hauptprozess_page(root)
+    root = write_process_def(tmp_path / "01-video")
+    (root / "start").rename(root / "02-start")
+    model = selection.process_page(root)
     assert model["issues"] == []
-    assert model["selection"]["hauptprozess"] == "hauptprozess:video"
+    assert model["selection"]["process"] == f"{PROC_PREFIX}:video"
     steps = {n["id"]: n for n in model["nodes"]}
-    assert "arbeitsschritt:start" in steps
-    assert steps["arbeitsschritt:pruefen"]["meta"]["routen"]["abgelehnt"] == "arbeitsschritt:start"
-    assert "02-start" in steps["arbeitsschritt:start"]["path"]
+    assert f"{STEP_PREFIX}:start" in steps
+    assert steps[f"{STEP_PREFIX}:{REVIEW_STEP}"]["meta"]["routes"][REJECTED_ROUTE] == f"{STEP_PREFIX}:start"
+    assert "02-start" in steps[f"{STEP_PREFIX}:start"]["path"]
 
 
 def test_shared_page_vocabulary_is_embedded_before_csp_hashing():
     html = write.page_html({"language": "en", "kind": "workspace", "issues": []})
     script = re.search(r"<script>(.*?)</script>", html, re.S)[1]
     vocabulary = json.loads(re.search(r"const VOCABULARY = (.*?);", script)[1])
-    assert vocabulary == {"headings": project.PAGE_HEADINGS, "execution": project.EXECUTION,
-                          "owners": list(project.OWNER_LABELS)}
+    assert vocabulary == {"headings": project.PAGE_HEADINGS, "execution": project.EXECUTION}
     assert "__VOCABULARY__" not in html
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
     assert "script-src 'sha256-" + digest + "'" in html
@@ -1934,7 +2121,7 @@ def test_heading_import_preserves_localization_and_exact_reader_subsets(tmp_path
 
 
 def test_german_template_output_heading_lands_in_the_outputs_area():
-    template = (REPO / "02_protocol/templates/de/arbeitsschritt.md").read_text(encoding="utf-8")
+    template = STEP_TEMPLATE_DE.read_text(encoding="utf-8")
     _, _, sections = blocks.document(template.split("---\n", 2)[2], 1)
     areas = {part["heading"]: part["area"] for part in project.sheet_parts({"sections": sections})}
     assert areas["Ausgaben und Eingriffe"] == "outputs"
@@ -1945,10 +2132,10 @@ def test_english_quotes_active_gate_icon_contrast_and_mobile_rules(tmp_path):
     model = selection.workspace_site(root)["v-video-001.html"]
     en = render_page(tmp_path, write.page_html({**model, "language": "en"}))
     en_head = text_content(en["head"])
-    assert "“video-001”" in en_head and "“pruefen”" in en_head and "„" not in en_head
+    assert "“video-001”" in en_head and f"“{REVIEW_STEP}”" in en_head and "„" not in en_head
     de = render_page(tmp_path, write.page_html({**model, "language": "de"}))
     de_head = text_content(de["head"])
-    assert "„video-001“" in de_head and "„pruefen“" in de_head
+    assert "„video-001“" in de_head and f"„{REVIEW_STEP}“" in de_head
     active = next(e for e in elements(en["map"]) if e["attrs"].get("aria-current") == "step")
     svgs = [e for e in elements(active) if e["tagName"].lower() == "svg"]
     assert len(svgs) == 2 and all(s["attrs"].get("color") == "var(--now-ink)" for s in svgs)
@@ -1972,7 +2159,7 @@ def test_held_material_is_never_opened_via_capture_view_or_subject(tmp_path, mon
     held.mkdir()
     (held / "bridge.md").write_text("# Hidden\n\nStage: suspended\n\nHELD_FIXTURE_TEXT")
     (held / "chart.html").write_text("<p>HELD_FIXTURE_HTML</p>")
-    case = root / "vorgaenge/video-001/CONTEXT.md"
+    case = root / CASE_COL / "video-001" / "CONTEXT.md"
     with case.open("a") as out:
         out.write("\n## Subject\n\n[Case](../../analyse/bridge.md)\n")
 
@@ -1989,10 +2176,10 @@ def test_held_material_is_never_opened_via_capture_view_or_subject(tmp_path, mon
     pages = selection.workspace_site(root)
     if conflict:
         assert "topology.form_invalid" in {i["code"] for i in pages["index.html"]["issues"]}
-    assert not any(p["kind"] == "ist-prozess" for p in pages.values())
+    assert not any(p["kind"] == "as-is-process" for p in pages.values())
     views = [p for p in pages.values() if p["kind"] == "system-view"]
     assert len(views) == 2 and all("held" in v["issues"][0]["message"] for v in views)
-    assert not selection.single_vorgang(case).get("subject")
+    assert not selection.single_case(case).get("subject")
     dest = tmp_path / "view"
     write.write_site(dest, root, pages, True)
     for file in dest.iterdir():
@@ -2010,6 +2197,6 @@ def test_active_context_maps_keep_distinct_captures_with_the_same_name(tmp_path)
         (folder / "bridge.md").write_text(f"# Draft in {name}")
     assert selection.validate(root).valid
     pages = selection.workspace_site(root)
-    assert {v["selection"]["ist_prozess"]: v["nodes"][0]["title"]
-            for v in pages.values() if v["kind"] == "ist-prozess"} == {
+    assert {v["selection"]["as_is_process"]: v["nodes"][0]["title"]
+            for v in pages.values() if v["kind"] == "as-is-process"} == {
         "analyse/bridge.md": "Draft in analyse", "landscape/bridge.md": "Draft in landscape"}

@@ -86,8 +86,8 @@ def test_core_folder_symlink_fails_closed():
     with TemporaryDirectory() as directory:
         base = Path(directory)
         root = init_workspace(base / "workspace")
-        (root / "hauptprozesse").rmdir()
-        (root / "hauptprozesse").symlink_to(base, target_is_directory=True)
+        (root / "processes").rmdir()
+        (root / "processes").symlink_to(base, target_is_directory=True)
 
         assert "structure.symlink" in {issue.code for issue in validate(root).issues}
 
@@ -137,7 +137,7 @@ def test_plain_pipeline_example_promotes_in_place_without_claiming_execution(tmp
     report = validate(tmp_path)
     assert report.valid and report.workspace_judged, report.issues
     assert report.top_level_forms == {"delivery": "Pipeline"}
-    assert not any(report.judged.values())
+    assert report.judged == {"workspace": 1, "process": 0, "step": 0, "case": 0}
 
     # A missing process instruction must remain visible even without a Core definition.
     process.rename(process.with_name("notes.md"))
@@ -149,11 +149,11 @@ def test_filesystem_scan_error_fails_closed(monkeypatch):
         root = init_workspace(Path(directory) / "workspace")
         original = Path.iterdir
 
-        def fail_for_hauptprozesse(path):
-            if path == root / "hauptprozesse":
+        def fail_for_processes(path):
+            if path == root / "processes":
                 raise PermissionError("denied")
             return original(path)
 
-        monkeypatch.setattr(Path, "iterdir", fail_for_hauptprozesse)
+        monkeypatch.setattr(Path, "iterdir", fail_for_processes)
 
         assert "structure.level" in {issue.code for issue in validate(root).issues}

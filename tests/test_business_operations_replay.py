@@ -65,7 +65,7 @@ def test_meanings_rule_practice_and_o17_report_stay_separate(tmp_path: Path) -> 
 
     sales = result["delivery_time_definitions"]["sales"]
     production = result["delivery_time_definitions"]["production"]
-    assert sales["address"] == production["address"] == "kennzahl:lieferzeit"
+    assert sales["address"] == production["address"] == "metric:lieferzeit"
     assert sales["namespace"] != production["namespace"]
     assert "calendar days" in sales["meaning"]
     assert "machine hours" in production["meaning"]

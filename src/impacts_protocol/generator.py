@@ -6,9 +6,9 @@ import re
 import shutil
 from tempfile import mkdtemp
 
-WORKSPACE_FOLDERS = ("hauptprozesse", "vorgaenge")
-TEMPLATE_KINDS = ("hauptprozess", "teilprozess", "arbeitsschritt", "vorgang")
-SUPPLEMENTAL_TEMPLATE_KINDS = ("herkunft", "ebene")
+WORKSPACE_FOLDERS = ("processes", "cases")
+TEMPLATE_KINDS = ("process", "step", "case")
+SUPPLEMENTAL_TEMPLATE_KINDS = ("provenance", "level")
 CLI_TEMPLATE_KINDS = TEMPLATE_KINDS + SUPPLEMENTAL_TEMPLATE_KINDS
 
 

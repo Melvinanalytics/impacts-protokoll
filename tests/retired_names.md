@@ -2,28 +2,32 @@
 
 | Retired name | Write |
 |---|---|
-| Application, Applications | Hauptprozess |
-| `applications/` | `hauptprozesse/` |
-| `application_revision` | `hauptprozess_revision` |
-| template kind `application` | [Hauptprozess tree rules](../02_protocol/binding.md#hauptprozess-tree-rules); no layout template kind |
+| Application, Applications, main process, main processes, hauptprozess, hauptprozesse | [process](../02_protocol/impacts-architect/references/zuschnitt.md#process) |
+| `applications/`, hauptprozesse/ | `processes/` |
+| `application_revision`, `hauptprozess_revision` | `process_revision` |
+| template kind `application` | [process tree rules](../02_protocol/binding.md#process-tree-rules); no layout template kind |
 | Fachcapability | Capability |
-| main process, main processes | Hauptprozess |
-| subprocess, subprocesses | Teilprozess |
-| workstep, worksteps | Arbeitsschritt |
-| process instance, process instances | Vorgang |
-| throughput object, Durchflussobjekt, Durchlaufobjekt | [subject (*Gegenstand*)](../02_protocol/impacts-architect/references/zuschnitt.md#hauptprozess) |
+| teilprozess, teilprozesse, subprocess, subprocesses | [process](../02_protocol/impacts-architect/references/zuschnitt.md#process) result components and Value flow, or optional `phase` on a [step](../02_protocol/impacts-architect/references/zuschnitt.md#step) for display grouping only |
+| workstep, worksteps, arbeitsschritt, arbeitsschritte | [step](../02_protocol/impacts-architect/references/zuschnitt.md#step) |
+| process instance, process instances, thin run, vorgang, vorgänge, vorgaenge | [case](../02_protocol/ontology.md#protocol-vocabulary) |
+| vorgaenge/ | `cases/` |
+| grundlagen/ | `foundations/` |
+| _quellen/ | `_sources/` |
+| analyse/ | `analysis/` |
+| throughput object, Durchflussobjekt, Durchlaufobjekt | [subject](../02_protocol/impacts-architect/references/zuschnitt.md#process) |
 | business instance | domain object |
-| thin run | Vorgang |
-| factory repo | Fachrepo |
+| factory repo, fachrepo, fachrepos | [domain repository](../02_protocol/impacts-method.md#review-another-domain-repository) |
 | revenue chain | demand path under [Market relationships](../02_protocol/impacts-method.md#market-relationships) |
-| resume trigger, continuation trigger, outside trigger, trigger conditions, admission, admitted obligation, Zulassung | [Auslöser](../02_protocol/binding.md#decision-results-and-auslöser) for the outside event that opens a Vorgang or continues a wait, and the obligation it opens |
+| resume trigger, continuation trigger, outside trigger, trigger conditions, admission, admitted obligation, Zulassung, auslöser, ausloeser | [trigger](../02_protocol/binding.md#decision-results-and-triggers) for the outside event that opens a case or continues a wait, and the obligation it opens |
 | start conditions, Startbedingungen | timing retained under [Minimize](../02_protocol/impacts-method.md#minimize) |
-| execution form, execution mix, contribution kind, Ausführungsform, Ausführungsmischung, Ausführungsarten, Beitragsart | executor (*Ausführender*) under [Automation boundary](../02_protocol/impacts-architect/references/zuschnitt.md#automation-boundary) |
-| accepted result, accepted results, owed result, owed work, abgenommenes Ergebnis, abgenommene Ergebnis, akzeptierte Ergebnis, akzeptiertes Ergebnis, geschuldeten Arbeit | [Leistung](../02_protocol/impacts-architect/references/zuschnitt.md#leistung) for the kind of result a Hauptprozess defines and each Vorgang owes; obligation for the duty it creates; intended result before a process is bounded |
-| laufpfad entry, laufpfad entries, laufpfad-Eintrag, Laufpfadeintrag, Bearbeitungsversuch | attempt (*Versuch*), token `versuch` |
-| laufpfadeintrag | `versuch` |
-| versuch integer field | `nummer` |
-| eingabe_hash, ausgabe_hash | `gelesen`, `geschrieben` file references |
-| use case, Use Case, use-case-agnostic | intended use (*beabsichtigte Verwendung*) |
-| reference material, Referenzmaterial | [foundations, Grundlagen](../02_protocol/impacts-architect/references/formwahl.md#data-kinds) |
-| leading system, leading systems, leading-system, authoritative source system, authoritative factual source, fact authority, originating maintained system | [system of record (*führendes System*)](../02_protocol/impacts-architect/references/datenumgang.md#source-descriptions) |
+| execution form, execution mix, contribution kind, Ausführungsform, Ausführungsmischung, Ausführungsarten, Beitragsart | executor under [Automation boundary](../02_protocol/impacts-architect/references/zuschnitt.md#automation-boundary) |
+| accepted result, accepted results, owed result, owed work, abgenommenes Ergebnis, abgenommene Ergebnis, akzeptierte Ergebnis, akzeptiertes Ergebnis, geschuldeten Arbeit, leistung, leistungen | [result](../02_protocol/impacts-architect/references/zuschnitt.md#result) for the kind of result a process defines and each case owes; obligation for the duty it creates; intended result before a process is bounded |
+| leistungsstückliste | [service blueprint](../02_protocol/impacts-method.md#service-blueprint) |
+| quellenanforderung | [source requirement](../02_protocol/binding.md#source-inputs-for-core-processes) |
+| laufpfad entry, laufpfad entries, laufpfad-Eintrag, Laufpfadeintrag, Bearbeitungsversuch | attempt, list item in `attempts` |
+| laufpfadeintrag | `attempts` item |
+| versuch integer field | `number` |
+| eingabe_hash, ausgabe_hash | `read`, `written` file references |
+| use case, use-case-agnostic | intended use |
+| reference material, Referenzmaterial | [foundations](../02_protocol/impacts-architect/references/formwahl.md#data-kinds) |
+| leading system, leading systems, leading-system, authoritative source system, authoritative factual source, fact authority, originating maintained system | [system of record](../02_protocol/impacts-architect/references/datenumgang.md#source-descriptions) |

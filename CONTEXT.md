@@ -1,11 +1,11 @@
 # IMPACTS Protocol navigation
 
-For an existing definition, follow [Use](02_protocol/ontology.md#use); for missing or changing meaning, follow [Author or change](02_protocol/ontology.md#author-or-change). Then select one intent below. Its completion check governs when to stop; the table locates the needed authority. Before changing a surface, read its closest `CONTEXT.md`; customer facts live in the customer repository and bound history in the Vorgang's router.
+For an existing definition, follow [Use](02_protocol/ontology.md#use); for missing or changing meaning, follow [Author or change](02_protocol/ontology.md#author-or-change). Then select one intent below. Its completion check governs when to stop; the table locates the needed authority. Before changing a surface, read its closest `CONTEXT.md`; customer facts live in the customer repository and bound history in the case's router.
 
 | Intent | Authority pointers |
 |---|---|
 | First use, source version, installed package or an unresolved entry point | Resolve [version and entry points](README.md#version-and-entry-points); for a first bounded contribution, use [FIRST-WIN.md](FIRST-WIN.md) |
-| `AGENTS.md`, `CONTEXT.md`, Arbeitsschritt prompt, prompt fragment or instruction-debt correction | [Maintain agent instructions](02_protocol/impacts-method.md#maintain-agent-instructions) |
+| `AGENTS.md`, `CONTEXT.md`, step prompt, prompt fragment or instruction-debt correction | [Maintain agent instructions](02_protocol/impacts-method.md#maintain-agent-instructions) |
 | Demonstrated defect or consequential repeated friction in an existing workspace | [Reviewed correction](02_protocol/impacts-method.md#reviewed-correction) and [Architect mode selection](02_protocol/impacts-architect/SKILL.md#choose-a-mode) |
 | Protocol meaning, work design, source binding or a business question | [Protocol task routes](02_protocol/CONTEXT.md#task-routes) |
 | Evaluations and structural limits | [Evaluation routes](06_evaluations/CONTEXT.md) |

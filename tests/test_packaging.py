@@ -55,7 +55,7 @@ def test_wheel_initializes_validates_and_renders_workspace(impacts, tmp_path, la
     impacts("init", workspace, "--language", language)
     assert "[CONTEXT.md](CONTEXT.md)" in (workspace / "AGENTS.md").read_text()
     assert f"Working language: {language}" in (workspace / "CONTEXT.md").read_text()
-    report = json.loads(impacts("validate", workspace, "--json", "--require-judged"))
+    report = json.loads(impacts("validate", workspace, "--json"))
     assert report["valid"] and report["pin"] == report["release"] == f"v{VERSION}"
     subprocess.run(["git", "init", "-q", workspace], check=True)
     impacts("view", workspace, "--out", tmp_path / "view")
@@ -66,7 +66,7 @@ def test_wheel_initializes_validates_and_renders_workspace(impacts, tmp_path, la
 def test_wheel_emits_the_complete_step_and_provenance_templates(impacts, language):
     directory = ROOT / "02_protocol/templates" / ("de" if language == "de" else "")
     flags = () if language == "en" else ("--language", language)
-    for kind in ("arbeitsschritt", "herkunft"):
+    for kind in ("step", "provenance"):
         expected = (directory / f"{kind}.md").read_bytes()
         if language == "de":
             markers = [
@@ -86,7 +86,7 @@ def test_wheel_hashes_a_supplied_input(impacts, tmp_path):
     data = b"Auftrag"
     (attempt / "input/auftrag.md").write_bytes(data)
     assert json.loads(impacts("hash", attempt, "input/auftrag.md")) == [
-        {"pfad": "input/auftrag.md", "sha256": "sha256:" + sha256(data).hexdigest()}
+        {"path": "input/auftrag.md", "sha256": "sha256:" + sha256(data).hexdigest()}
     ]
 
 
@@ -117,8 +117,10 @@ print(json.dumps({
         "validate",
     ]
     assert data["schemas"] == [
-        "arbeitsschritt.schema.json", "hauptprozess.schema.json", "leistung.schema.json",
-        "teilprozess.schema.json", "vorgang.schema.json",
+        "case.schema.json",
+        "process.schema.json",
+        "result.schema.json",
+        "step.schema.json",
     ]
     assert data["version"] == VERSION
     assert "referencing>=0.28.4" in data["requires"]

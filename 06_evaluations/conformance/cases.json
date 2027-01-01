@@ -1,7 +1,7 @@
 {
   "corpus_version": 1,
-  "target": "JSON CLI report_version 3",
-  "hauptprozess_path": "hauptprozesse/approval",
+  "target": "JSON CLI report_version 4",
+  "process_path": "processes/approval",
   "base_fixture": "fixtures/base",
   "cases": [
     {
@@ -19,7 +19,10 @@
         "external_references_not_verified": 1
       },
       "expected_issue_messages": [
-        "declare 'Ablage: synthetic-external-store <location>' in the workspace root router"
+        "declare 'Store: synthetic-external-store <location>' in the workspace root router"
+      ],
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
       ]
     },
     {
@@ -37,7 +40,10 @@
         "external_references_not_verified": 1
       },
       "expected_issue_messages": [
-        "declare 'Ablage: synthetic-external-store <location>' in the workspace root router"
+        "declare 'Store: synthetic-external-store <location>' in the workspace root router"
+      ],
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
       ]
     },
     {
@@ -53,7 +59,10 @@
         ],
         "not_judged": [],
         "external_references_not_verified": 1
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-external-two-unverified",
@@ -98,17 +107,14 @@
         "exit_code": 1,
         "valid": false,
         "issue_codes": [
-          "structure.level",
           "structure.level"
         ],
         "not_judged": []
       },
       "expected_issue_paths": [
-        "hauptprozesse/approval/24-x",
-        "hauptprozesse/approval/24-x/24-x"
+        "processes/approval/24-x"
       ],
       "expected_issue_messages": [
-        "a two-digit first segment is a display prefix; the ID must omit it",
         "a two-digit first segment is a display prefix; the ID must omit it"
       ]
     },
@@ -131,7 +137,7 @@
         "Bad Folder"
       ],
       "expected_issue_paths": [
-        "hauptprozesse/approval/Bad Folder"
+        "processes/approval/Bad Folder"
       ],
       "expected": {
         "exit_code": 1,
@@ -153,7 +159,10 @@
           "schema.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/CONTEXT.md"
+      ]
     },
     {
       "id": "application-wrong-type",
@@ -166,7 +175,10 @@
           "schema.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/start/CONTEXT.md"
+      ]
     },
     {
       "id": "application-missing-routes",
@@ -179,7 +191,10 @@
           "schema.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/start/CONTEXT.md"
+      ]
     },
     {
       "id": "application-missing-routes-independent-defect",
@@ -193,7 +208,11 @@
           "schema.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/pruefen/CONTEXT.md",
+        "processes/approval/start/CONTEXT.md"
+      ]
     },
     {
       "id": "application-case-sensitive-folder",
@@ -206,7 +225,7 @@
         "Produktion"
       ],
       "expected_issue_paths": [
-        "hauptprozesse/approval/Produktion"
+        "processes/approval/Produktion"
       ],
       "expected": {
         "exit_code": 1,
@@ -227,7 +246,7 @@
       },
       "bad_folder_length": 256,
       "expected_issue_paths": [
-        "hauptprozesse/approval/Bad_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        "processes/approval/Bad_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
       ],
       "expected": {
         "exit_code": 1,
@@ -250,8 +269,8 @@
         "café"
       ],
       "expected_issue_paths": [
-        "hauptprozesse/approval/café",
-        "hauptprozesse/approval/café"
+        "processes/approval/café",
+        "processes/approval/café"
       ],
       "expected": {
         "exit_code": 1,
@@ -274,7 +293,10 @@
           "reference.unresolved"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/start/CONTEXT.md"
+      ]
     },
     {
       "id": "application-duplicate-yaml",
@@ -287,7 +309,10 @@
           "format.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/start/CONTEXT.md"
+      ]
     },
     {
       "id": "hash-fixed-vector",
@@ -302,15 +327,15 @@
         "issue_codes": [],
         "references": [
           {
-            "pfad": "input/a.txt",
+            "path": "input/a.txt",
             "sha256": "sha256:87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7"
           },
           {
-            "pfad": "input/z.txt",
+            "path": "input/z.txt",
             "sha256": "sha256:0263829989b6fd954f72baaf2fc64bc2e2f01d692d4de72986ea808f6e99813f"
           },
           {
-            "pfad": "input/ä.txt",
+            "path": "input/ä.txt",
             "sha256": "sha256:eefeabce9a2687ecae740bf791ad4e768b642ec837cc05e9677b25de098e2547"
           }
         ]
@@ -330,7 +355,10 @@
           "binding.reference_missing"
         ],
         "references": null
-      }
+      },
+      "expected_issue_paths": [
+        "hash-attempt/input/missing.txt"
+      ]
     },
     {
       "id": "run-active-gate",
@@ -354,7 +382,8 @@
         "exit_code": 0,
         "valid": true,
         "issue_codes": [],
-        "not_judged": []
+        "not_judged": [],
+        "judged_cases": 1
       }
     },
     {
@@ -381,8 +410,12 @@
         "issue_codes": [
           "trust.invalid"
         ],
-        "not_judged": []
-      }
+        "not_judged": [],
+        "judged_cases": 1
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-input-tampered",
@@ -396,7 +429,10 @@
           "binding.reference_digest"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-output-tampered",
@@ -410,7 +446,10 @@
           "binding.reference_digest"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-orphan-attempt",
@@ -424,7 +463,10 @@
           "execution.attempt"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-duplicate-attempt",
@@ -438,7 +480,10 @@
           "execution.attempt_duplicate"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-historical-application",
@@ -487,7 +532,10 @@
           "format.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/CONTEXT.md"
+      ]
     },
     {
       "id": "hash-invalid-utf8-filename",
@@ -508,7 +556,10 @@
           "binding.reference_missing"
         ],
         "references": null
-      }
+      },
+      "expected_issue_paths": [
+        "hash-attempt"
+      ]
     },
     {
       "id": "run-invalid-utf8-filename",
@@ -516,7 +567,7 @@
       "fixture": "fixtures/cases/run-invalid-utf8-filename",
       "git_binding": true,
       "invalid_utf8_file": {
-        "parent": "vorgaenge/approval-001/start/001/output",
+        "parent": "cases/approval-001/start/001/output",
         "name_hex": "ff2e747874",
         "content_hex": "666978747572650a"
       },
@@ -527,23 +578,32 @@
           "binding.reference_missing"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-not-judged",
       "command": "validate",
       "fixture": "fixtures/cases/run-not-judged",
       "expected": {
-        "exit_code": 0,
-        "valid": true,
-        "issue_codes": [],
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "binding.protocol_mismatch"
+        ],
         "not_judged": [
           {
             "path": "vorgaenge/approval-001/CONTEXT.md",
             "protocol": "v0.3.32"
           }
-        ]
-      }
+        ],
+        "judged_cases": 0
+      },
+      "expected_issue_paths": [
+        "vorgaenge/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-version-missing",
@@ -556,7 +616,10 @@
           "schema.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-predecessor-start",
@@ -564,16 +627,29 @@
       "fixture": "fixtures/cases/run-predecessor-start",
       "git_binding": true,
       "expected": {
-        "exit_code": 0,
-        "valid": true,
-        "issue_codes": [],
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "binding.protocol_mismatch",
+          "binding.reference_missing",
+          "execution.attempt",
+          "execution.attempt",
+          "schema.invalid"
+        ],
         "not_judged": [
           {
             "path": "vorgaenge/approval-001/CONTEXT.md",
             "protocol": "v0.3.31"
           }
         ]
-      }
+      },
+      "expected_issue_paths": [
+        "vorgaenge/approval-001/CONTEXT.md",
+        "cases/restart/CONTEXT.md",
+        "cases/restart/CONTEXT.md",
+        "cases/restart/CONTEXT.md",
+        "cases/restart/CONTEXT.md"
+      ]
     },
     {
       "id": "run-predecessor-wrong-start",
@@ -584,11 +660,9 @@
         "exit_code": 0,
         "valid": true,
         "issue_codes": [],
-        "not_judged": [
-          {
-            "path": "vorgaenge/approval-001/CONTEXT.md",
-            "protocol": "v0.3.31"
-          }
+        "not_judged": [],
+        "superseded": [
+          "cases/approval-001/CONTEXT.md"
         ]
       }
     },
@@ -597,32 +671,42 @@
       "command": "validate",
       "fixture": "fixtures/cases/workspace-pin-v0.3.31",
       "expected": {
-        "exit_code": 0,
-        "valid": true,
-        "issue_codes": [],
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "binding.protocol_mismatch"
+        ],
         "not_judged": [
           {
             "path": "CONTEXT.md",
             "protocol": "v0.3.31"
           }
         ]
-      }
+      },
+      "expected_issue_paths": [
+        "CONTEXT.md"
+      ]
     },
     {
       "id": "workspace-pin-v7.0.0",
       "command": "validate",
       "fixture": "fixtures/cases/workspace-pin-v7.0.0",
       "expected": {
-        "exit_code": 0,
-        "valid": true,
-        "issue_codes": [],
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "binding.protocol_mismatch"
+        ],
         "not_judged": [
           {
             "path": "CONTEXT.md",
             "protocol": "v7.0.0"
           }
         ]
-      }
+      },
+      "expected_issue_paths": [
+        "CONTEXT.md"
+      ]
     },
     {
       "id": "workspace-version-missing",
@@ -635,7 +719,10 @@
           "schema.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "CONTEXT.md"
+      ]
     },
     {
       "id": "run-empty-gelesen",
@@ -649,7 +736,10 @@
           "schema.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-newer-than-pin",
@@ -664,11 +754,14 @@
         ],
         "not_judged": [
           {
-            "path": "vorgaenge/approval-001/CONTEXT.md",
-            "protocol": "v0.14.0"
+            "path": "cases/approval-001/CONTEXT.md",
+            "protocol": "v0.15.0"
           }
         ]
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-input-slot-uncovered",
@@ -682,7 +775,10 @@
           "binding.reference_missing"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-external-capture",
@@ -708,7 +804,10 @@
           "execution.attempt"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-predecessor-live",
@@ -719,7 +818,10 @@
         "exit_code": 0,
         "valid": true,
         "issue_codes": [],
-        "not_judged": []
+        "not_judged": [],
+        "superseded": [
+          "cases/approval-001/CONTEXT.md"
+        ]
       }
     },
     {
@@ -734,13 +836,13 @@
           "execution.attempt",
           "execution.attempt"
         ],
-        "not_judged": [
-          {
-            "path": "vorgaenge/approval-001/CONTEXT.md",
-            "protocol": "v0.3.31"
-          }
-        ]
-      }
+        "not_judged": [],
+        "judged_cases": 3
+      },
+      "expected_issue_paths": [
+        "cases/restart-two/CONTEXT.md",
+        "cases/restart/CONTEXT.md"
+      ]
     },
     {
       "id": "run-predecessor-not-judged-successor",
@@ -751,19 +853,20 @@
         "exit_code": 1,
         "valid": false,
         "issue_codes": [
+          "binding.revision",
           "execution.attempt"
         ],
         "not_judged": [
           {
-            "path": "vorgaenge/approval-001/CONTEXT.md",
-            "protocol": "v0.3.31"
-          },
-          {
-            "path": "vorgaenge/restart/CONTEXT.md",
-            "protocol": "v0.3.31"
+            "path": "cases/restart/CONTEXT.md",
+            "protocol": "v0.15.0"
           }
         ]
-      }
+      },
+      "expected_issue_paths": [
+        "cases/restart/CONTEXT.md",
+        "cases/restart-two/CONTEXT.md"
+      ]
     },
     {
       "id": "run-between-steps",
@@ -801,7 +904,10 @@
           "trust.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-owner-end-route",
@@ -815,7 +921,10 @@
           "execution.attempt"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-owner-end-continues",
@@ -829,7 +938,10 @@
           "execution.attempt"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-selection-decision",
@@ -852,11 +964,13 @@
         "exit_code": 1,
         "valid": false,
         "issue_codes": [
-          "binding.reference_missing",
           "binding.reference_missing"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-protocol-break",
@@ -881,7 +995,10 @@
           "schema.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/CONTEXT.md"
+      ]
     },
     {
       "id": "run-owner-end-no-output",
@@ -895,7 +1012,10 @@
           "execution.attempt"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-owner-end-wait",
@@ -909,7 +1029,10 @@
           "execution.attempt"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-predecessor-owner-stopped",
@@ -920,11 +1043,13 @@
         "exit_code": 1,
         "valid": false,
         "issue_codes": [
-          "execution.attempt",
           "execution.attempt"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/restart/CONTEXT.md"
+      ]
     },
     {
       "id": "run-predecessor-ended",
@@ -935,11 +1060,13 @@
         "exit_code": 1,
         "valid": false,
         "issue_codes": [
-          "execution.attempt",
           "execution.attempt"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/restart/CONTEXT.md"
+      ]
     },
     {
       "id": "run-predecessor-dash-value",
@@ -950,7 +1077,10 @@
         "exit_code": 0,
         "valid": true,
         "issue_codes": [],
-        "not_judged": []
+        "not_judged": [],
+        "superseded": [
+          "cases/approval-001/CONTEXT.md"
+        ]
       }
     },
     {
@@ -965,7 +1095,10 @@
           "binding.reference_missing"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-active-input-slot-uncovered",
@@ -979,7 +1112,10 @@
           "binding.reference_missing"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "run-active-input-slot-covered",
@@ -1008,7 +1144,11 @@
           "binding.reference_missing"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md",
+        "cases/approval-002/CONTEXT.md"
+      ]
     },
     {
       "id": "w6-routing-missing",
@@ -1022,7 +1162,11 @@
           "structure.level"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/missing/CONTEXT.md",
+        "processes/approval/missing/fixture.txt"
+      ]
     },
     {
       "id": "w6-routing-type",
@@ -1035,7 +1179,10 @@
           "routing.type"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "CONTEXT.md"
+      ]
     },
     {
       "id": "w6-no-end",
@@ -1049,7 +1196,11 @@
           "process.no_end"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/pruefen",
+        "processes/approval/start"
+      ]
     },
     {
       "id": "w6-unreachable",
@@ -1062,7 +1213,10 @@
           "process.unreachable"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/pruefen"
+      ]
     },
     {
       "id": "w6-duplicate-id",
@@ -1075,7 +1229,10 @@
           "structure.duplicate_id"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/start"
+      ]
     },
     {
       "id": "w6-second-atomic-error",
@@ -1091,8 +1248,8 @@
         "not_judged": []
       },
       "expected_issue_paths": [
-        "hauptprozesse/approval/produktion/start/CONTEXT.md",
-        "hauptprozesse/approval/produktion/pruefen/CONTEXT.md"
+        "processes/approval/pruefen/CONTEXT.md",
+        "processes/approval/start/CONTEXT.md"
       ]
     },
     {
@@ -1109,7 +1266,12 @@
         ],
         "not_judged": []
       },
-      "git_binding": true
+      "git_binding": true,
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md",
+        "cases/approval-001/CONTEXT.md",
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "w6-unknown-step",
@@ -1120,12 +1282,15 @@
         "valid": false,
         "issue_codes": [
           "execution.attempt",
-          "execution.attempt",
           "execution.unknown_step"
         ],
         "not_judged": []
       },
-      "git_binding": true
+      "git_binding": true,
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md",
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "w6-attempt-sequence",
@@ -1140,7 +1305,11 @@
         ],
         "not_judged": []
       },
-      "git_binding": true
+      "git_binding": true,
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md",
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "w6-attempt-child",
@@ -1154,7 +1323,10 @@
         ],
         "not_judged": []
       },
-      "git_binding": true
+      "git_binding": true,
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md"
+      ]
     },
     {
       "id": "w6-symlink",
@@ -1169,9 +1341,12 @@
         "not_judged": []
       },
       "symlink": {
-        "path": "vorgaenge",
-        "target": "hauptprozesse"
-      }
+        "path": "cases",
+        "target": "processes"
+      },
+      "expected_issue_paths": [
+        "cases"
+      ]
     },
     {
       "id": "run-successor-entry-empty-output",
@@ -1182,7 +1357,10 @@
         "exit_code": 0,
         "valid": true,
         "issue_codes": [],
-        "not_judged": []
+        "not_judged": [],
+        "superseded": [
+          "cases/approval-001/CONTEXT.md"
+        ]
       }
     },
     {
@@ -1194,7 +1372,10 @@
         "exit_code": 0,
         "valid": true,
         "issue_codes": [],
-        "not_judged": []
+        "not_judged": [],
+        "superseded": [
+          "cases/approval-001/CONTEXT.md"
+        ]
       }
     },
     {
@@ -1208,7 +1389,10 @@
           "topology.shape"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "records/table.csv"
+      ]
     },
     {
       "id": "topology-held",
@@ -1239,7 +1423,10 @@
           "topology.form_missing"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "records"
+      ]
     },
     {
       "id": "topology-invalid",
@@ -1252,7 +1439,10 @@
           "topology.form_invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "CONTEXT.md"
+      ]
     },
     {
       "id": "topology-root-unlinked-level",
@@ -1402,7 +1592,7 @@
         "not_judged": []
       },
       "expected_issue_paths": [
-        "grundlagen/CONTEXT.md"
+        "foundations/CONTEXT.md"
       ],
       "expected_issue_messages": [
         "Link '../../topology-root-unlinked-level/CONTEXT.md' leaves the workspace"
@@ -1440,10 +1630,10 @@
         "not_judged": []
       },
       "expected_issue_paths": [
-        "hauptprozesse/approval/produktion/start/CONTEXT.md"
+        "processes/approval/start/CONTEXT.md"
       ],
       "expected_issue_messages": [
-        "Link '../../../../../topology-root-unlinked-level/CONTEXT.md' leaves the workspace"
+        "Link '../../../../topology-root-unlinked-level/CONTEXT.md' leaves the workspace"
       ]
     },
     {
@@ -1559,7 +1749,10 @@
           "binding.reference_missing"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/reader/CONTEXT.md"
+      ]
     },
     {
       "id": "topology-context-map-router-size-exempt",
@@ -1586,12 +1779,12 @@
         "not_judged": []
       },
       "expected_issue_paths": [
-        "grundlagen/CONTEXT.md",
-        "grundlagen/Our Core Rules.md"
+        "foundations/CONTEXT.md",
+        "foundations/Our Core Rules.md"
       ],
       "expected_issue_messages": [
         "Link 'Our Core Rules.md' contains spaces without angle brackets; wrap the path in '<...>' or encode spaces as '%20'",
-        "Our Core Rules.md is not linked from grundlagen/CONTEXT.md; link it"
+        "Our Core Rules.md is not linked from foundations/CONTEXT.md; link it"
       ]
     },
     {
@@ -1607,7 +1800,11 @@
           "execution.attempt"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md",
+        "cases/beta/CONTEXT.md"
+      ]
     },
     {
       "id": "run-cross-case-gelesen-cycle",
@@ -1622,7 +1819,11 @@
           "binding.reference_missing"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "cases/approval-001/CONTEXT.md",
+        "cases/beta/CONTEXT.md"
+      ]
     },
     {
       "id": "plan-review-join",
@@ -1778,7 +1979,10 @@
           "process.gate"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/pruefen/CONTEXT.md"
+      ]
     },
     {
       "id": "application-human-gate-non-human-owner",
@@ -1792,7 +1996,10 @@
           "process.gate"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/pruefen/CONTEXT.md"
+      ]
     },
     {
       "id": "application-undeclared-evidence-output",
@@ -1806,7 +2013,10 @@
           "process.gate"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/pruefen/CONTEXT.md"
+      ]
     },
     {
       "id": "application-multiline-route-injection",
@@ -1820,7 +2030,10 @@
           "schema.invalid"
         ],
         "not_judged": []
-      }
+      },
+      "expected_issue_paths": [
+        "processes/approval/pruefen/CONTEXT.md"
+      ]
     },
     {
       "id": "application-composite-evidence-valid",
@@ -1833,6 +2046,69 @@
         "issue_codes": [],
         "not_judged": []
       }
+    },
+    {
+      "id": "two-digit-slug-after-prefix",
+      "command": "validate",
+      "fixture": "fixtures/cases/two-digit-slug-after-prefix",
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "structure.slug"
+        ],
+        "not_judged": []
+      },
+      "expected_issue_paths": [
+        "processes/approval/01-24-check"
+      ],
+      "expected_issue_messages": [
+        "two-digit numeric segment"
+      ]
+    },
+    {
+      "id": "run-legacy-obligation-open",
+      "command": "validate",
+      "fixture": "fixtures/cases/run-legacy-obligation-open",
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "binding.protocol_mismatch"
+        ],
+        "not_judged": [
+          {
+            "path": "vorgaenge/approval-001/CONTEXT.md",
+            "protocol": "v0.13.1"
+          }
+        ]
+      },
+      "expected_issue_paths": [
+        "vorgaenge/approval-001/CONTEXT.md"
+      ],
+      "expected_issue_messages": [
+        "v0.13.1"
+      ]
+    },
+    {
+      "id": "run-wrong-entry-step",
+      "command": "validate",
+      "fixture": "fixtures/cases/run-wrong-entry-step",
+      "git_binding": true,
+      "expected": {
+        "exit_code": 1,
+        "valid": false,
+        "issue_codes": [
+          "execution.attempt"
+        ],
+        "not_judged": []
+      },
+      "expected_issue_paths": [
+        "cases/approval-start-wrong/CONTEXT.md"
+      ],
+      "expected_issue_messages": [
+        "Attempts start outside permitted positions"
+      ]
     }
   ]
 }

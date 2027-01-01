@@ -117,12 +117,10 @@ def test_capability_and_arbeitsschritt_routers_are_measured_but_hp_and_tp_are_no
     (root / "capabilities" / "rechner" / "deep").mkdir(parents=True)
     (root / "capabilities" / "rechner" / "CONTEXT.md").write_text("z" * 24_001)
     (root / "capabilities" / "rechner" / "deep" / "CONTEXT.md").write_text("z" * 24_001)
-    write_hauptprozess(root / "hauptprozesse" / "video")
-    hp = root / "hauptprozesse" / "video" / "CONTEXT.md"
+    write_hauptprozess(root / "processes" / "video")
+    hp = root / "processes" / "video" / "CONTEXT.md"
     hp.write_text(hp.read_text() + "\n" + "h" * 24_001 + "\n")
-    tp = next((root / "hauptprozesse" / "video").glob("*/CONTEXT.md"))
-    tp.write_text(tp.read_text() + "\n" + "t" * 24_001 + "\n")
-    step = next((root / "hauptprozesse" / "video").rglob("start/CONTEXT.md"))
+    step = root / "processes" / "video" / "start" / "CONTEXT.md"
     step.write_text(step.read_text() + "\n" + "w" * 24_001 + "\n")
     step_rel = step.relative_to(root).as_posix()
     assert codes(root) == [
@@ -240,14 +238,14 @@ def test_root_link_to_unindexed_deeper_folder_fails(tmp_path):
 
 def definition(tmp_path):
     root = workspace(tmp_path)
-    write_hauptprozess(root / "hauptprozesse" / "video")
-    step = next((root / "hauptprozesse" / "video").rglob("start/CONTEXT.md"))
+    write_hauptprozess(root / "processes" / "video")
+    step = next((root / "processes" / "video").rglob("start/CONTEXT.md"))
     return root, step
 
 
 def test_broken_link_in_arbeitsschritt_body_is_a_finding(tmp_path):
     root, step = definition(tmp_path)
-    step.write_text(step.read_text() + "\nSee [the rule](../../../../grundlagen/missing.md) and [here](#nowhere).\n")
+    step.write_text(step.read_text() + "\nSee [the rule](../../../grundlagen/missing.md) and [here](#nowhere).\n")
     found = codes(root)
     path = step.relative_to(root).as_posix()
     assert found == [("topology.link_broken", path), ("topology.link_broken", path)]
@@ -257,7 +255,7 @@ def test_resolving_links_in_definition_bodies_pass(tmp_path):
     root, step = definition(tmp_path)
     (root / "records" / "CONTEXT.md").write_text(f"# Records\n\n{SECTIONS}\n")
     heading = "## Inputs"
-    step.write_text(step.read_text() + f"\n{heading}\n\nSee [records](../../../../records/CONTEXT.md#overview) and [inputs](#inputs).\n")
+    step.write_text(step.read_text() + f"\n{heading}\n\nSee [records](../../../records/CONTEXT.md#overview) and [inputs](#inputs).\n")
     assert validate(root).valid
 
 
@@ -273,7 +271,7 @@ def test_definition_link_to_a_path_git_ignores_is_a_finding(tmp_path):
     root, step = definition(tmp_path)
     ignoring(root, "*.local.md\n")
     (root / "notes.local.md").write_text("synthetic\n")
-    step.write_text(step.read_text() + "\n[notes](../../../../notes.local.md)\n")
+    step.write_text(step.read_text() + "\n[notes](../../../notes.local.md)\n")
     issue, = validate(root).issues
     assert (issue.code, issue.path) == ("topology.link_broken", step.relative_to(root).as_posix())
     assert "Git ignores" in issue.message
@@ -295,10 +293,10 @@ def test_archived_definition_folder_is_not_link_checked(tmp_path):
 
 # Review fixes
 
-@pytest.mark.parametrize("target", ["../hauptprozesse/", "../vorgaenge/", "../vorgaenge/case-1/start/"])
+@pytest.mark.parametrize("target", ["../processes/", "../cases/", "../cases/case-1/start/"])
 def test_links_into_core_folders_are_not_unindexed(tmp_path, target):
     root = workspace(tmp_path)
-    (root / "vorgaenge" / "case-1" / "start").mkdir(parents=True)
+    (root / "cases" / "case-1" / "start").mkdir(parents=True)
     (root / "records" / "CONTEXT.md").write_text(f"# Records\n\n{SECTIONS}\n\n[core]({target})\n")
     assert not [issue for issue in validate(root).issues if issue.code == "topology.link_unindexed"]
 
@@ -368,14 +366,14 @@ def test_sections_match_across_unicode_normal_forms(tmp_path):
 
 def test_one_blocking_rule_for_validator_and_viewer():
     from impacts_protocol.model import Issue
-    from impacts_protocol.topology import blocks_vorgaenge
-    assert blocks_vorgaenge(Issue("format.yaml", "CONTEXT.md", "x"))
-    assert blocks_vorgaenge(Issue("structure.level", "vorgaenge", "x"))
-    assert not blocks_vorgaenge(Issue("topology.shape", "ablauf/erster", "x"))
-    assert not blocks_vorgaenge(Issue("topology.link_missing", "stray.md", "x"))
-    assert not blocks_vorgaenge(Issue("topology.router_size", "CONTEXT.md", "x"))
-    assert not blocks_vorgaenge(Issue("structure.level", "hauptprozesse/video", "x"))
-    assert not blocks_vorgaenge(Issue("binding.revision", "vorgaenge/a/CONTEXT.md", "x"))
+    from impacts_protocol.topology import blocks_cases
+    assert blocks_cases(Issue("format.yaml", "CONTEXT.md", "x"))
+    assert blocks_cases(Issue("structure.level", "cases", "x"))
+    assert not blocks_cases(Issue("topology.shape", "ablauf/erster", "x"))
+    assert not blocks_cases(Issue("topology.link_missing", "stray.md", "x"))
+    assert not blocks_cases(Issue("topology.router_size", "CONTEXT.md", "x"))
+    assert not blocks_cases(Issue("structure.level", "processes/video", "x"))
+    assert not blocks_cases(Issue("binding.revision", "cases/a/CONTEXT.md", "x"))
 
 
 def test_comment_opener_in_inline_code_does_not_hide_the_contract_table(tmp_path):
@@ -415,8 +413,8 @@ def test_escaped_pipe_in_marker_column(tmp_path):
 
 def test_workspace_path_with_dot_dot_gives_the_same_findings(tmp_path):
     root = workspace(tmp_path)
-    (root / "hauptprozesse").mkdir(exist_ok=True)
-    (root / "records" / "CONTEXT.md").write_text(f"# Records\n\n{SECTIONS}\n\n[core](../hauptprozesse/)\n[gone](missing.md)\n")
+    (root / "processes").mkdir(exist_ok=True)
+    (root / "records" / "CONTEXT.md").write_text(f"# Records\n\n{SECTIONS}\n\n[core](../processes/)\n[gone](missing.md)\n")
     (root.parent / "zz").mkdir()
     detour = root.parent / "zz" / ".." / root.name
     assert [(i.code, i.path) for i in validate(detour).issues] == [(i.code, i.path) for i in validate(root).issues] == [("topology.link_broken", "records/CONTEXT.md")]

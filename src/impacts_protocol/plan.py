@@ -4,6 +4,7 @@ A dependency means all inputs are needed. Neither a phase nor a file number
 advances a Vorgang. No commands or checker paths are evaluated here.
 """
 from graphlib import CycleError, TopologicalSorter
+import html
 from pathlib import Path
 import re
 from typing import Callable
@@ -13,7 +14,12 @@ from .io import load_frontmatter_and_body
 
 _NAME = re.compile(r"[0-9]{2}[a-z]?-([a-z0-9]+(?:-[a-z0-9]+)*)")
 _REF = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-_OWNER = re.compile(r"(?:agent|external|human|system)(?::[a-z0-9]+(?:-[a-z0-9]+)*)?")
+OWNER_PATTERN = (
+    r"^(?:agent|external|human|system)"
+    r"(?::[^:\s\x00-\x1f\x7f\u0085\u00ad\u034f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]"
+    r"[^\s\x00-\x1f\x7f\u0085\u00ad\u034f\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]*)?(?![\s\S])"
+)
+_OWNER = re.compile(OWNER_PATTERN)
 
 
 def _identifier(value: object) -> str:
@@ -27,13 +33,22 @@ def _step(slug: str, data: dict) -> dict:
     if extra:
         raise ValueError(f"unexpected fields {sorted(extra)}")
     result = {"id": slug}
-    for key in ("owner", "phase", "check"):
+    raw_owner = data.get("owner")
+    if (
+        not isinstance(raw_owner, str)
+        or not raw_owner
+        or not raw_owner.isprintable()
+        or any(unicodedata.category(c) == "Cf" for c in raw_owner)
+    ):
+        raise ValueError("owner must name one non-empty line")
+    if not _OWNER.fullmatch(raw_owner):
+        raise ValueError("owner must be external, human, agent or system, optionally followed by :role")
+    result["owner"] = raw_owner
+    for key in ("phase", "check"):
         value = data.get(key)
         if not isinstance(value, str) or not value.strip() or not value.isprintable():
             raise ValueError(f"{key} must name one non-empty line")
         result[key] = value.strip()
-    if not _OWNER.fullmatch(result["owner"]):
-        raise ValueError("owner must be external, human, agent or system, optionally followed by :role")
     deps = data.get("depends_on")
     if not isinstance(deps, list):
         raise ValueError("depends_on must be a list (use [] at entry)")
@@ -70,40 +85,139 @@ def _step(slug: str, data: dict) -> dict:
     return result
 
 
-_BLOCKQUOTE_PREFIX = re.compile(r"^(?: {0,3}>[ \t]?)+")
-_SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*$")
-_THEMATIC_BREAK = re.compile(r" {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
-_LINK_REF_LABEL_ONLY = re.compile(r" {0,3}\[[^\]]+\]:[ \t]*$")
+_QUOTE_PREFIX = re.compile(r"^[ \t]*>[ \t]?")
+_LIST_PREFIX = re.compile(r"^[ \t]*(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)")
+_SETEXT_UNDERLINE = re.compile(r"[ \t]*(?:=+|-+)[ \t]*$")
+_THEMATIC_BREAK = re.compile(r"[ \t]*(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$")
+_LINK_REF_LABEL_ONLY = re.compile(r"[ \t]*\[[^\]]+\]:[ \t]*$")
 _LINK_REF_DEF = re.compile(
-    r" {0,3}\[[^\]]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$"
+    r"[ \t]*\[[^\]]+\]:[ \t]*(?:<[^<>\n]*>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$"
 )
 _LINK_REF_DEST = re.compile(
-    r" {0,3}(?:<[^<>\n]*>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$"
+    r"[ \t]*(?:<[^<>\n]*>|[^\s<>]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\)))?[ \t]*$"
 )
-_LINK_REF_TITLE = re.compile(r" {0,3}(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))[ \t]*$")
-_HTML_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?/?>", re.DOTALL)
+_LINK_REF_TITLE = re.compile(r"[ \t]*(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))[ \t]*$")
+_HTML_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9-]*(?:\s(?:\"[^\"]*\"|'[^']*'|[^>\"'])*)?/?>", re.DOTALL)
+_HTML_TOKEN = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)((?:\s(?:\"[^\"]*\"|'[^']*'|[^>\"'])*)?)(/?)>", re.DOTALL)
+_HTML_ATTR = re.compile(r"""([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?""")
+_VOID_HTML_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
 _INLINE_LINK = re.compile(r"!?\[([^\]]*)\]\([^)\n]*\)")
 
 
+_NON_INSTRUCTION_HTML_TAGS = frozenset({
+    "h1", "h2", "h3", "h4", "h5", "h6",
+    "head", "script", "style", "svg", "template", "title",
+})
+
+
+def _strip_non_instruction_html(text: str) -> str:
+    """Mask HTML heading (`h1..h6`), metadata/non-prose containers, and `hidden`-attribute elements while preserving line breaks."""
+    out: list[str] = []
+    pos = 0
+    suppress_tag: str | None = None
+    suppress_depth = 0
+    for match in _HTML_TOKEN.finditer(text):
+        is_close = bool(match.group(1))
+        tag = match.group(2).lower()
+        attrs = match.group(3) or ""
+        self_closing = bool(match.group(4)) or tag in _VOID_HTML_TAGS
+        if suppress_tag is None:
+            out.append(text[pos : match.start()])
+            has_hidden = any(a.group(1).lower() == "hidden" for a in _HTML_ATTR.finditer(attrs))
+            if not is_close and (tag in _NON_INSTRUCTION_HTML_TAGS or has_hidden):
+                out.append("\n" * match.group(0).count("\n") or " ")
+                if not self_closing:
+                    suppress_tag = tag
+                    suppress_depth = 1
+            else:
+                out.append(match.group(0))
+        else:
+            chunk = text[pos : match.end()]
+            out.append("\n" * chunk.count("\n") or " ")
+            if tag == suppress_tag:
+                if is_close:
+                    suppress_depth -= 1
+                    if suppress_depth <= 0:
+                        suppress_tag = None
+                elif not self_closing:
+                    suppress_depth += 1
+        pos = match.end()
+    tail = text[pos:]
+    out.append(("\n" * tail.count("\n") or " ") if suppress_tag is not None else tail)
+    return "".join(out)
+
+
 def _has_words(lines: list[str]) -> bool:
-    """True when `lines` contain at least one word character outside raw HTML tags and link destinations."""
-    text = _HTML_TAG.sub(" ", "\n".join(lines))
-    text = _INLINE_LINK.sub(r"\1", text)
+    """True when `lines` contain at least one word character outside raw HTML tags, entities, and link destinations."""
+    text = _HTML_TAG.sub(" ", _strip_non_instruction_html("\n".join(lines)))
+    text = html.unescape(_INLINE_LINK.sub(r"\1", text))
     return bool(re.search(r"\w", text))
+
+
+def _visible_prose_lines(body: str) -> list[str]:
+    """Visible lines with inline code spans neutralized against HTML/entity/link misparsing."""
+    from .topology import segments
+
+    parts: list[str] = []
+    for kind, seg in segments(body):
+        if kind == "text":
+            parts.append(seg)
+        elif kind == "code":
+            ticks = len(seg) - len(seg.lstrip("`"))
+            inner = seg[ticks : len(seg) - ticks] if ticks and len(seg) >= 2 * ticks else seg
+            parts.append("`" + re.sub(r"[<>&\[\]()]", " ", inner) + "`")
+        elif kind in ("comment", "html_raw"):
+            parts.append("\n" * seg.count("\n") or " ")
+    return "".join(parts).split("\n")
+
+
+def _peel_containers(raw_line: str) -> tuple[str, int, bool]:
+    """Peel alternating list and blockquote markers; return `(rest, quote_depth, opened_list)`."""
+    line = raw_line
+    quote_depth = 0
+    opened_list = False
+    while line:
+        if match := _QUOTE_PREFIX.match(line):
+            quote_depth += 1
+            line = line[match.end() :]
+            continue
+        if not _THEMATIC_BREAK.fullmatch(line) and not _SETEXT_UNDERLINE.fullmatch(line) and (
+            item := _LIST_PREFIX.match(line)
+        ) is not None:
+            opened_list = True
+            line = line[item.end() :]
+            continue
+        break
+    return line, quote_depth, opened_list
 
 
 def _has_instruction_body(body: str) -> bool:
     """True when visible Markdown outside comments/code has substantive text beyond headings."""
-    from .topology import _heading, visible_lines
+    from .topology import _heading
 
+    peeled_rows: list[tuple[str, int, bool]] = [
+        _peel_containers(raw_line) for raw_line in _visible_prose_lines(body)
+    ]
+    cleaned_lines = _strip_non_instruction_html("\n".join(row[0] for row in peeled_rows)).split("\n")
     pending: list[str] = []
     link_ref_state = 0  # 0: normal, 1: expecting destination, 2: expecting optional next-line title
-    for raw_line in visible_lines(body):
-        line = _BLOCKQUOTE_PREFIX.sub("", raw_line)
-        if not line.strip():
+    prev_quote_depth: int | None = None
+    for idx, line in enumerate(cleaned_lines):
+        _, quote_depth, opened_list = peeled_rows[idx] if idx < len(peeled_rows) else ("", 0, False)
+        if prev_quote_depth is not None and quote_depth != prev_quote_depth:
             link_ref_state = 0
             if _has_words(pending):
                 return True
+            pending.clear()
+        prev_quote_depth = quote_depth
+        if not line.strip():
+            if not opened_list:
+                link_ref_state = 0
+                if _has_words(pending):
+                    return True
+                pending.clear()
+            continue
+        if pending and not opened_list and _SETEXT_UNDERLINE.fullmatch(line):
             pending.clear()
             continue
         if link_ref_state == 1:
@@ -116,18 +230,21 @@ def _has_instruction_body(body: str) -> bool:
             link_ref_state = 0
             if _LINK_REF_TITLE.fullmatch(line):
                 continue
-        if pending and _SETEXT_UNDERLINE.fullmatch(line):
-            pending.clear()
-            continue
-        if _heading(line) is not None or _THEMATIC_BREAK.fullmatch(line):
+        if _heading(line.lstrip()) is not None or _THEMATIC_BREAK.fullmatch(line):
             if _has_words(pending):
                 return True
             pending.clear()
             continue
-        if not pending and _LINK_REF_LABEL_ONLY.fullmatch(line):
+        if (not pending or opened_list) and _LINK_REF_LABEL_ONLY.fullmatch(line):
+            if _has_words(pending):
+                return True
+            pending.clear()
             link_ref_state = 1
             continue
-        if not pending and _LINK_REF_DEF.fullmatch(line):
+        if (not pending or opened_list) and _LINK_REF_DEF.fullmatch(line):
+            if _has_words(pending):
+                return True
+            pending.clear()
             has_title = bool(re.search(r"[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'|\([^()\n]*\))[ \t]*$", line))
             link_ref_state = 0 if has_title else 2
             continue
@@ -153,7 +270,7 @@ def read_plan(folder: Path, *, skip: Callable[[Path], bool] = lambda _: False,
     if folder.is_symlink():
         raise ValueError("a symlink cannot supply a plan")
     header, _ = read(folder / "CONTEXT.md")
-    if "type" not in header or header["type"] == "hauptprozess":
+    if "type" not in header or header["type"] in ("process", "hauptprozess"):
         return None
     if header != {"type": "pipeline"}:
         raise ValueError("only type: pipeline belongs in the plan header")

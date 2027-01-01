@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:impacts:schema:process:v1",
+  "title": "Process",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "type": {"const": "process"},
+    "id": {"type": "string", "pattern": "^process:[a-z0-9]+(?:-[a-z0-9]+)*(?![\\s\\S])"},
+    "result": {"$ref": "urn:impacts:schema:result:v1"},
+    "entry_ref": {"type": "string", "pattern": "^step:[a-z0-9]+(?:-[a-z0-9]+)*(?![\\s\\S])"}
+  },
+  "required": ["type", "id", "result", "entry_ref"]
+}

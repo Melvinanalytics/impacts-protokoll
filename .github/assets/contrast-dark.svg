@@ -64,10 +64,10 @@
   <line x1="70" y1="336" x2="560" y2="336" stroke="#34332e"/>
   <line x1="640" y1="336" x2="1130" y2="336" stroke="#34332e"/>
   <text x="70" y="362" class="mono" font-size="14" font-weight="700" fill="#fb923c">×</text>
-  <text x="90" y="362" class="sans" font-size="14" font-weight="700" fill="#f4f3ef">Frontier model spend on every routine step</text>
-  <text x="90" y="382" class="sans" font-size="12.5" fill="#a6a59d">No retained check cases to downgrade routine work safely</text>
+  <text x="90" y="362" class="sans" font-size="14" font-weight="700" fill="#f4f3ef">One giant model on every contribution</text>
+  <text x="90" y="382" class="sans" font-size="12.5" fill="#a6a59d">Known math guessed by chat; no check cases to right-size execution</text>
 
   <text x="640" y="362" class="mono" font-size="14" font-weight="700" fill="#63d468">✓</text>
-  <text x="660" y="362" class="sans" font-size="14" font-weight="700" fill="#f4f3ef">Cost-to-outcome difficulty routing</text>
-  <text x="660" y="382" class="sans" font-size="12.5" fill="#a6a59d">Frontier explores, check cases lock quality, smaller models or code scale cheap</text>
+  <text x="660" y="362" class="sans" font-size="14" font-weight="700" fill="#f4f3ef">Bidirectional executor choice</text>
+  <text x="660" y="382" class="sans" font-size="12.5" fill="#a6a59d">Code for rules &amp; math, right-sized classifiers or models, paired checks</text>
 </svg>

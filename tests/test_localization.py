@@ -78,18 +78,22 @@ def test_invalid_or_missing_mirror_fails_suite_and_release(tmp_path, monkeypatch
         guard.verify_translations(tmp_path)
 
 
-@pytest.mark.parametrize("kind", ["hauptprozess", "teilprozess", "arbeitsschritt", "vorgang"])
+@pytest.mark.parametrize("kind", ["process", "step", "case"])
 def test_localized_templates_have_identical_machine_contracts(kind):
     en, _ = load_frontmatter_and_body(ROOT / f"02_protocol/templates/{kind}.md")
     de, _ = load_frontmatter_and_body(ROOT / f"02_protocol/templates/de/{kind}.md")
     assert list(SCHEMA_REGISTRY.errors(kind, en)) == []
     assert list(SCHEMA_REGISTRY.errors(kind, de)) == []
     assert set(en) == set(de)
-    for key in set(en) - {"leistung", "ergebnis", "pruefung"}:
+    for key in set(en) - {"result", "summary", "check", "attempts"}:
         assert en[key] == de[key], key
-    if "leistung" in en:
-        assert set(en["leistung"]) == set(de["leistung"])
-        assert len(en["leistung"]["abnahme"]) == len(de["leistung"]["abnahme"])
+    if "result" in en:
+        assert set(en["result"]) == set(de["result"])
+        assert len(en["result"]["acceptance"]) == len(de["result"]["acceptance"])
+    if "attempts" in en:
+        assert len(en["attempts"]) == len(de["attempts"])
+        for en_att, de_att in zip(en["attempts"], de["attempts"]):
+            assert set(en_att) == set(de_att)
 
 
 @pytest.mark.parametrize("language,heading", [("en", "# Decide"), ("de", "# Entscheiden")])
@@ -102,10 +106,10 @@ def test_cli_language_selection_persists_and_prints_matching_template(tmp_path, 
     init_output = capsys.readouterr().out
     assert "impacts validate" in init_output
     assert ("Nächster Schritt" if language == "de" else "Next:") in init_output
-    assert main(["template", "arbeitsschritt", "--language", language]) == 0
+    assert main(["template", "step", "--language", language]) == 0
     output = capsys.readouterr().out
-    assert heading in output and "type: arbeitsschritt" in output
-    assert output == template_text("arbeitsschritt", language=language)
+    assert heading in output and "type: step" in output
+    assert output == template_text("step", language=language)
 
 
 def test_unknown_language_fails_before_creating_workspace(tmp_path):
@@ -121,7 +125,7 @@ def test_unknown_language_fails_before_creating_workspace(tmp_path):
 def test_german_template_commands_select_german_instead_of_default_english():
     for _, target in PAIRS:
         text = (ROOT / target).read_text()
-        for match in re.finditer(r"impacts template (?:hauptprozess|teilprozess|arbeitsschritt|vorgang|herkunft|<art>)", text):
+        for match in re.finditer(r"impacts template (?:process|step|case|provenance|level|<art>)", text):
             assert text[match.end():].startswith(" --language de"), target
 
 
@@ -129,7 +133,7 @@ def test_german_template_commands_select_german_instead_of_default_english():
     "kind,headings",
     [
         (
-            "hauptprozess",
+            "process",
             (
                 "Ergebnis und Geltungsbereich",
                 "Relevantes Umfeld",
@@ -137,12 +141,11 @@ def test_german_template_commands_select_german_instead_of_default_english():
                 "Zielgröße und Leitplanken",
                 "Kundenkontaktpunkte",
                 "Automationsgrenze",
-                "Weg zur Leistung",
+                "Weg zum Ergebnis",
                 "Einrichtungsabschluss",
             ),
         ),
-        ("teilprozess", ("Beitrag zur Leistung", "Eingaben und Grenzen", "Zusammenspiel der Arbeitsschritte", "Einrichtungsabschluss")),
-        ("arbeitsschritt", ("Ein Job", "Eingaben", "Nicht laden", "Verarbeitung", "Ausgaben und Eingriffe", "Prüfung", "Befugnis", "Ablauf", "Einrichtungsabschluss")),
+        ("step", ("Ein Job", "Eingaben", "Nicht laden", "Verarbeitung", "Ausgaben und Eingriffe", "Prüfung", "Befugnis", "Ablauf", "Einrichtungsabschluss")),
     ],
 )
 def test_german_generated_definitions_keep_role_specific_setup_sections(kind, headings):
@@ -154,30 +157,27 @@ def test_german_generated_definitions_keep_role_specific_setup_sections(kind, he
     assert re.search(r"fehlend(?:e|er) oder widersprüchlich(?:e|er) Voraussetzung", body)
     assert re.search(r"plausibl(?:e|er) unzulässige", body)
     assert "Die Prüfevidenz nach `02_protocol/impacts-method.md#maintain-agent-instructions` verlinken" in body
-    if kind != "arbeitsschritt":
+    if kind != "step":
         assert "Die Definitionseinrichtung ist abgeschlossen" in body
 
 
-def test_german_subprocess_preserves_terminal_and_negative_case_meaning():
-    body = template_text("teilprozess", language="de")
+def test_german_hauptprozess_traces_sub_results_and_joint_deliveries():
+    body = template_text("process", language="de")
 
-    assert "Bei einer internen Übergabe auf die vom Producer deklarierte Übergabe" in body
-    assert "An einer terminalen Grenze" in body
-    assert "fehlender oder widersprüchlicher Voraussetzung" in body
-    assert "plausibler unzulässiger Schlussfolgerung" in body
-    assert "voraussetzungsarmen" not in body
+    assert "Schritte, die das jeweilige Teilergebnis einzeln oder gemeinsam erzeugen oder vollenden" in body
+    assert "gewählte Entscheidung und Begründung" in template_text("step", language="de")
 
 
 def test_german_workstep_keeps_waiting_separate_from_completed_routes():
-    body = template_text("arbeitsschritt", language="de")
+    body = template_text("step", language="de")
 
-    assert "„Ablauf“ erklärt die Route je `pruefung`-Ergebnis" in body
-    assert "Ursache jedes Wartens, jeden anwendbaren `ausloeser` und die Bedingung für die Fortsetzung des wartenden Versuchs benennen" in body
+    assert "„Ablauf“ erklärt die Route je `check`-Ergebnis" in body
+    assert "Ursache jedes Wartens, jeden anwendbaren `trigger` und die Bedingung für die Fortsetzung des wartenden Versuchs benennen" in body
 
 
 def test_gate_expiry_table_is_reachable_from_workstep_templates():
     """Both languages preserve gate expiry limits at the linked Waits home."""
-    gate_transition = "| Human gate, check finds no decision | Apply declared escalation within its authority | Remain `wartend`, escalate and record the next `faellig`; expiry supplies no `freigabe` and selects neither `freigegeben` nor `abgelehnt` |"
+    gate_transition = "| Human gate, check finds no decision | Apply declared escalation within its authority | Remain `waiting`, escalate and record the next `due`; expiry supplies no `approval` and selects neither `approved` nor `rejected` |"
     assert gate_transition in (ROOT / "02_protocol/binding.md").read_text(encoding="utf-8")
-    for template in ("02_protocol/templates/arbeitsschritt.md", "02_protocol/templates/de/arbeitsschritt.md"):
+    for template in ("02_protocol/templates/step.md", "02_protocol/templates/de/step.md"):
         assert "`02_protocol/binding.md#waits`" in (ROOT / template).read_text(encoding="utf-8"), template

@@ -24,7 +24,7 @@
   <!-- Backward pull indicator -->
   <line x1="1152" y1="88" x2="58" y2="88" stroke="#e6c86c" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#arrow-muted)"/>
   <rect x="380" y="73" width="440" height="28" rx="14" fill="#26200f" stroke="#52441e"/>
-  <text x="600" y="92" text-anchor="middle" class="sans" font-size="12.5" font-weight="700" fill="#e6c86c">← Trace backwards from the target result (Leistung)</text>
+  <text x="600" y="92" text-anchor="middle" class="sans" font-size="12.5" font-weight="700" fill="#e6c86c">← Trace backwards from the target result</text>
   <rect x="48" y="120" width="144" height="114" rx="10" fill="#1a1a18" stroke="#34332e" stroke-width="1.1"/>
   <rect x="60" y="132" width="28" height="28" rx="6" fill="#f4f3ef"/>
   <text x="74" y="151" text-anchor="middle" class="mono" font-size="14" font-weight="800" fill="#111110">I</text>
@@ -34,7 +34,7 @@
   <line x1="194" y1="177" x2="205" y2="177" stroke="#a6a59d" stroke-width="1.5" marker-end="url(#arrow-muted)"/>
   <rect x="208" y="120" width="144" height="114" rx="10" fill="#2b170d" stroke="#fb923c" stroke-width="1.6"/>
   <rect x="220" y="132" width="28" height="28" rx="6" fill="#fb923c"/>
-  <text x="234" y="151" text-anchor="middle" class="mono" font-size="14" font-weight="800" fill="#ffffff">M</text>
+  <text x="234" y="151" text-anchor="middle" class="mono" font-size="14" font-weight="800" fill="#111110">M</text>
   <text x="256" y="151" class="sans" font-size="15" font-weight="700" fill="#f4f3ef">Minimize</text>
   <text x="220" y="188" class="sans" font-size="13" fill="#fb923c">Cut unneeded</text>
   <text x="220" y="208" class="sans" font-size="13" fill="#fb923c">steps first</text>

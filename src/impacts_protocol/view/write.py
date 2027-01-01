@@ -20,10 +20,40 @@ import os
 import re
 from pathlib import Path
 
-from .project import PAGE_HEADINGS, EXECUTION, OWNER_LABELS
+from ..version import protocol_line
+from .project import EXECUTION, PAGE_HEADINGS
 
 TEMPLATE = Path(__file__).with_name("page.html")
+GUIDE = Path(__file__).with_name("guide.html")
+GUIDE_FRAGMENT = GUIDE.read_text(encoding="utf-8").strip()
 NAME = re.compile(r"(index|[aivs]-[a-z0-9-]+)\.html|model\.json")
+
+NOSCRIPT_PHASES = {
+    "en": {
+        "current": "active in history",
+        "next": "next (derived)",
+        "waiting": "waiting",
+        "done": "done",
+        "looped": "case went back after it",
+        "future": "not reached yet",
+        "possible": "possible under routes",
+        "stopped": "stopped by owner",
+        "superseded": "superseded",
+        "reached": "end reached",
+    },
+    "de": {
+        "current": "aktiv laut Verlauf",
+        "next": "als Nächstes (abgeleitet)",
+        "waiting": "wartend",
+        "done": "erledigt",
+        "looped": "Vorgang ging danach zurück",
+        "future": "noch nicht erreicht",
+        "possible": "laut Routen möglich",
+        "stopped": "durch Eigentümer abgebrochen",
+        "superseded": "abgelöst",
+        "reached": "Ende erreicht",
+    },
+}
 
 
 def embed(model: dict) -> str:
@@ -42,17 +72,40 @@ def exactly_one(template: str, pattern: str, what: str) -> re.Match:
     return found[0]
 
 
+def _has_protocol_pin(model: dict) -> bool:
+    proto = model.get("protocol")
+    pin = proto.get("pin") if isinstance(proto, dict) else proto
+    return isinstance(pin, str) and protocol_line(pin) is not None
+
+
+def _noscript_incomplete_banner(inc: dict, de: bool, esc) -> str:
+    lead = (
+        "Bestandsaufnahme unvollständig: diesen Vorgang mit dem gebundenen Leser prüfen"
+        if de
+        else "Inventory incomplete: inspect this case with its pinned reader"
+    )
+    bits = [esc(inc.get("path") or inc.get("id") or "case")]
+    if inc.get("protocol"):
+        bits.append(f"pin: {esc(inc['protocol'])}")
+    if inc.get("superseded"):
+        bits.append("abgelöst" if de else "superseded")
+    if inc.get("reason"):
+        bits.append(esc(inc["reason"]))
+    return f"{esc(lead)} ({' · '.join(bits)})"
+
+
 def _noscript_summary(model: dict) -> str:
     """Minimal static HTML summary for non-JS/offline readers; every value is HTML-escaped."""
     esc = lambda value: html.escape(str(value), quote=True)
+    de = model.get("language") == "de"
     kind = str(model.get("kind") or "view")
     sel = model.get("selection") if isinstance(model.get("selection"), dict) else {}
     title = (
         sel.get("workspace")
         or sel.get("title")
-        or sel.get("vorgang")
-        or sel.get("hauptprozess")
-        or sel.get("ist_prozess")
+        or sel.get("case")
+        or sel.get("process")
+        or sel.get("as_is_process")
         or sel.get("view")
         or kind
     )
@@ -70,6 +123,17 @@ def _noscript_summary(model: dict) -> str:
         nj = model["not_judged"]
         if isinstance(nj, dict) and nj.get("message"):
             parts.append(f'<p class="warnline">{esc(nj["message"])}</p>')
+    inc_self = model.get("incomplete_inventory")
+    if isinstance(inc_self, dict):
+        parts.append(f'<p class="warnline">{_noscript_incomplete_banner(inc_self, de, esc)}</p>')
+    elif isinstance(inc_self, list) and inc_self:
+        inc_items = "".join(
+            f'<li class="warnline">{_noscript_incomplete_banner(item, de, esc)}</li>'
+            for item in inc_self
+            if isinstance(item, dict)
+        )
+        if inc_items:
+            parts.append(f"<ul>{inc_items}</ul>")
     issues = model.get("issues") if isinstance(model.get("issues"), list) else []
     status_bits.append(f"issues: {len(issues)}")
     parts.append(f"<p>{' · '.join(status_bits)}</p>")
@@ -82,21 +146,25 @@ def _noscript_summary(model: dict) -> str:
     links: list[str] = []
     site = model.get("site") if isinstance(model.get("site"), dict) else {}
     if kind != "overview" and isinstance(site.get("index"), str):
-        links.append(f'<li><a href="{esc(site["index"])}">Workspace overview</a></li>')
-    for hp in model.get("hauptprozesse") or []:
-        if isinstance(hp, dict) and isinstance(hp.get("page"), str):
-            label = hp.get("title") or hp.get("id") or hp.get("folder") or hp["page"]
-            links.append(f'<li><a href="{esc(hp["page"])}">{esc(label)}</a></li>')
-            for vg in hp.get("vorgaenge") or []:
-                if isinstance(vg, dict) and isinstance(vg.get("page"), str):
-                    vlabel = vg.get("title") or vg.get("id") or vg["page"]
-                    links.append(f'<li><a href="{esc(vg["page"])}">{esc(vlabel)}</a></li>')
-    for vg in model.get("unassigned") or []:
-        if isinstance(vg, dict) and isinstance(vg.get("page"), str):
-            vlabel = vg.get("title") or vg.get("id") or vg["page"]
-            links.append(f'<li><a href="{esc(vg["page"])}">{esc(vlabel)}</a></li>')
-    ist = model.get("ist") if isinstance(model.get("ist"), dict) else {}
-    for entry in ist.get("pages") or []:
+        overview_label = "Workspace-Übersicht" if de else "Workspace overview"
+        links.append(f'<li><a href="{esc(site["index"])}">{esc(overview_label)}</a></li>')
+    processes = model.get("processes")
+    for proc in processes or []:
+        if isinstance(proc, dict) and isinstance(proc.get("page"), str):
+            label = proc.get("title") or proc.get("id") or proc.get("folder") or proc["page"]
+            links.append(f'<li><a href="{esc(proc["page"])}">{esc(label)}</a></li>')
+            cases = proc.get("cases")
+            for case in cases or []:
+                if isinstance(case, dict) and isinstance(case.get("page"), str):
+                    clabel = case.get("title") or case.get("id") or case["page"]
+                    links.append(f'<li><a href="{esc(case["page"])}">{esc(clabel)}</a></li>')
+    for case in model.get("unassigned") or []:
+        if isinstance(case, dict) and isinstance(case.get("page"), str):
+            clabel = case.get("title") or case.get("id") or case["page"]
+            links.append(f'<li><a href="{esc(case["page"])}">{esc(clabel)}</a></li>')
+    as_is = model.get("as_is")
+    as_is_dict = as_is if isinstance(as_is, dict) else {}
+    for entry in as_is_dict.get("pages") or []:
         if isinstance(entry, dict) and isinstance(entry.get("page"), str):
             elabel = entry.get("title") or entry.get("file") or entry["page"]
             links.append(f'<li><a href="{esc(entry["page"])}">{esc(elabel)}</a></li>')
@@ -111,14 +179,55 @@ def _noscript_summary(model: dict) -> str:
             links.append(f"<li>Plan: {esc(plabel)}" + (f" (<code>{esc(ppath)}</code>)" if ppath else "") + "</li>")
     if links:
         parts.append(f"<ul>{''.join(links)}</ul>")
+    matrix = model.get("matrix")
+    if isinstance(matrix, dict) and isinstance(matrix.get("rows"), list):
+        phase_words = NOSCRIPT_PHASES["de" if de else "en"]
+        corner = "Ausführung ↓ · Phase →" if de else "Executing role ↓ · Phase →"
+        unassigned = "nicht angegeben" if de else "unassigned"
+        attempt_word = "Versuch" if de else "Attempt"
+        phase_headers = "".join(
+            f'<th scope="col">{esc(unassigned if p is None else p)}</th>'
+            for p in (matrix.get("phases") or [])
+        )
+        body_rows = []
+        for row in matrix["rows"]:
+            owner_text = unassigned if row.get("owner") is None else row["owner"]
+            tds = []
+            for cell in row.get("cells") or []:
+                step_chunks = []
+                for step in cell.get("steps") or []:
+                    ep = step.get("execution_phase") or ""
+                    ep_label = phase_words.get(ep, ep)
+                    ep_text = f" ({esc(ep_label)})" if ep_label else ""
+                    attempts = ", ".join(
+                        f"#{a['entry']} {attempt_word} {a['number']}"
+                        + (f" ({esc(a['route'])})" if a.get("route") else "")
+                        for a in (step.get("attempts") or [])
+                    )
+                    att_text = f" [{attempts}]" if attempts else ""
+                    step_chunks.append(f"<div>{esc(step.get('title') or step.get('id'))}{ep_text}{att_text}</div>")
+                tds.append(f"<td>{''.join(step_chunks)}</td>")
+            body_rows.append(f'<tr><th scope="row">{esc(owner_text)}</th>{"".join(tds)}</tr>')
+        parts.append(f'<table class="t plan"><thead><tr><th scope="col">{esc(corner)}</th>{phase_headers}</tr></thead><tbody>{"".join(body_rows)}</tbody></table>')
     return "".join(parts)
 
 
 def page_html(model: dict) -> str:
     template = TEMPLATE.read_text(encoding="utf-8")
+    exactly_one(template, r"<html>", "<html> root element")
+    raw_lang = model.get("language")
+    if raw_lang in ("en", "de"):
+        template = template.replace("<html>", f'<html lang="{raw_lang}">', 1)
+    exactly_one(template, "__GUIDE__", "__GUIDE__ marker")
+    guide = (
+        GUIDE_FRAGMENT
+        if model.get("kind") == "overview" and model.get("workspace_judged") is True and _has_protocol_pin(model)
+        else ""
+    )
+    template = template.replace("__GUIDE__", guide)
     exactly_one(template, "__VOCABULARY__", "__VOCABULARY__ marker")
     template = template.replace("__VOCABULARY__", embed({
-        "headings": PAGE_HEADINGS, "execution": EXECUTION, "owners": OWNER_LABELS}))
+        "headings": PAGE_HEADINGS, "execution": EXECUTION}))
     script = exactly_one(template, r"<script>(.*?)</script>", "plain <script> element").group(1)
     style = exactly_one(template, r"<style>(.*?)</style>", "<style> element").group(1)
     exactly_one(template, r'http-equiv="Content-Security-Policy" content="__POLICY__"', "CSP marker")

@@ -12,22 +12,18 @@ from tests import PIN
 
 def _make_workspace(tmp_path: Path, step_frontmatter: str) -> Path:
     root = tmp_path / "ws"
-    (root / "hauptprozesse/demo/part/01-step").mkdir(parents=True)
+    (root / "processes/demo/01-step").mkdir(parents=True)
     (root / "CONTEXT.md").write_text(
         f"---\ntype: workspace\nprotocol: {PIN}\n---\n",
         encoding="utf-8",
     )
-    (root / "hauptprozesse/demo/CONTEXT.md").write_text(
-        "---\ntype: hauptprozess\nid: hauptprozess:demo\nleistung:\n"
-        "  ergebnis: Demo result\n  kennzahl: Lead time\n  abnahme:\n    - Checked\n"
-        "einstieg_ref: arbeitsschritt:step\n---\n",
+    (root / "processes/demo/CONTEXT.md").write_text(
+        "---\ntype: process\nid: process:demo\nresult:\n"
+        "  summary: Demo result\n  metric: Lead time\n  acceptance:\n    - Checked\n"
+        "entry_ref: step:step\n---\n",
         encoding="utf-8",
     )
-    (root / "hauptprozesse/demo/part/CONTEXT.md").write_text(
-        "---\ntype: teilprozess\nid: teilprozess:part\nergebnis: Part result\n---\n",
-        encoding="utf-8",
-    )
-    (root / "hauptprozesse/demo/part/01-step/CONTEXT.md").write_text(
+    (root / "processes/demo/01-step/CONTEXT.md").write_text(
         f"---\n{step_frontmatter.strip()}\n---\nBody\n",
         encoding="utf-8",
     )
@@ -42,13 +38,13 @@ def test_authority_bound_evidence_scalar_and_array_require_human_gate(tmp_path: 
         root = _make_workspace(
             tmp_path / label,
             f"""
-type: arbeitsschritt
-id: arbeitsschritt:step
-eingaben: [material/in.md]
-ausgaben: [output/decision.md]
-pruefung: Checked
+type: step
+id: step:step
+inputs: [material/in.md]
+outputs: [output/decision.md]
+check: Checked
 {evidence_yaml}
-routen:
+routes:
   done: end:done
 """,
         )
@@ -61,20 +57,20 @@ def test_composite_evidence_with_human_gate_and_human_owner_passes(tmp_path: Pat
     root = _make_workspace(
         tmp_path,
         """
-type: arbeitsschritt
-id: arbeitsschritt:step
-eingaben: [material/in.md]
-ausgaben: [output/decision.md]
-pruefung: Checked
+type: step
+id: step:step
+inputs: [material/in.md]
+outputs: [output/decision.md]
+check: Checked
 owner: human:release-lead
 evidence:
   output/decision.md:
     - Environment-bound
     - Authority-bound
 gate: human
-routen:
-  freigegeben: end:done
-  abgelehnt: end:rejected
+routes:
+  approved: end:done
+  rejected: end:rejected
 """,
     )
     report = validate(root)
@@ -86,16 +82,16 @@ def test_human_owner_without_gate_and_sacred_preparation_remain_valid(tmp_path: 
     root = _make_workspace(
         tmp_path,
         """
-type: arbeitsschritt
-id: arbeitsschritt:step
-eingaben: [material/in.md]
-ausgaben: [output/brief.md]
-pruefung: Checked
+type: step
+id: step:step
+inputs: [material/in.md]
+outputs: [output/brief.md]
+check: Checked
 owner: human:advisor
 evidence:
   output/brief.md: Artifact-bound
 customer_touchpoint: sacred
-routen:
+routes:
   fertig: end:done
 """,
     )
@@ -111,16 +107,16 @@ def test_human_gate_rejects_non_human_owner(tmp_path: Path, bad_owner: str):
     root = _make_workspace(
         tmp_path,
         f"""
-type: arbeitsschritt
-id: arbeitsschritt:step
-eingaben: [material/in.md]
-ausgaben: [output/decision.md]
-pruefung: Checked
+type: step
+id: step:step
+inputs: [material/in.md]
+outputs: [output/decision.md]
+check: Checked
 owner: "{bad_owner}"
 gate: human
-routen:
-  freigegeben: end:done
-  abgelehnt: end:rejected
+routes:
+  approved: end:done
+  rejected: end:rejected
 """,
     )
     report = validate(root)
@@ -132,14 +128,14 @@ def test_undeclared_evidence_output_path_is_rejected(tmp_path: Path):
     root = _make_workspace(
         tmp_path,
         """
-type: arbeitsschritt
-id: arbeitsschritt:step
-eingaben: [material/in.md]
-ausgaben: [output/actual.md]
-pruefung: Checked
+type: step
+id: step:step
+inputs: [material/in.md]
+outputs: [output/actual.md]
+check: Checked
 evidence:
   output/ghost.md: Artifact-bound
-routen:
+routes:
   done: end:done
 """,
     )
@@ -153,35 +149,35 @@ routen:
     [
         (
             "id-newline",
-            'type: arbeitsschritt\nid: "arbeitsschritt:step\\n"\neingaben: [material/in.md]\nausgaben: [output/a.md]\npruefung: ok\nrouten:\n  done: end:done',
+            'type: step\nid: "step:step\\n"\ninputs: [material/in.md]\noutputs: [output/a.md]\ncheck: ok\nroutes:\n  done: end:done',
         ),
         (
-            "ausgaben-newline",
-            'type: arbeitsschritt\nid: arbeitsschritt:step\neingaben: [material/in.md]\nausgaben:\n  - "output/a.md\\n"\npruefung: ok\nrouten:\n  done: end:done',
+            "outputs-newline",
+            'type: step\nid: step:step\ninputs: [material/in.md]\noutputs:\n  - "output/a.md\\n"\ncheck: ok\nroutes:\n  done: end:done',
         ),
         (
             "route-key-newline",
-            'type: arbeitsschritt\nid: arbeitsschritt:step\neingaben: [material/in.md]\nausgaben: [output/a.md]\npruefung: ok\nrouten:\n  "done\\n": end:done',
+            'type: step\nid: step:step\ninputs: [material/in.md]\noutputs: [output/a.md]\ncheck: ok\nroutes:\n  "done\\n": end:done',
         ),
         (
             "route-target-newline",
-            'type: arbeitsschritt\nid: arbeitsschritt:step\neingaben: [material/in.md]\nausgaben: [output/a.md]\npruefung: ok\nrouten:\n  done: "end:done\\n"',
+            'type: step\nid: step:step\ninputs: [material/in.md]\noutputs: [output/a.md]\ncheck: ok\nroutes:\n  done: "end:done\\n"',
         ),
         (
-            "ausgaben-unicode-line-sep",
-            'type: arbeitsschritt\nid: arbeitsschritt:step\neingaben: [material/in.md]\nausgaben:\n  - "output/a.md\\u2028"\npruefung: ok\nrouten:\n  done: end:done',
+            "outputs-unicode-line-sep",
+            'type: step\nid: step:step\ninputs: [material/in.md]\noutputs:\n  - "output/a.md\\u2028"\ncheck: ok\nroutes:\n  done: end:done',
         ),
         (
             "owner-newline",
-            'type: arbeitsschritt\nid: arbeitsschritt:step\neingaben: [material/in.md]\nausgaben: [output/a.md]\npruefung: ok\nowner: "human\\nagent"\nrouten:\n  done: end:done',
+            'type: step\nid: step:step\ninputs: [material/in.md]\noutputs: [output/a.md]\ncheck: ok\nowner: "human\\nagent"\nroutes:\n  done: end:done',
         ),
         (
             "owner-embedded-nul",
-            'type: arbeitsschritt\nid: arbeitsschritt:step\neingaben: [material/in.md]\nausgaben: [output/a.md]\npruefung: ok\nowner: "human:a\\u0000b"\ngate: human\nrouten:\n  freigegeben: end:done\n  abgelehnt: end:rejected',
+            'type: step\nid: step:step\ninputs: [material/in.md]\noutputs: [output/a.md]\ncheck: ok\nowner: "human:a\\u0000b"\ngate: human\nroutes:\n  approved: end:done\n  rejected: end:rejected',
         ),
         (
             "owner-embedded-del",
-            'type: arbeitsschritt\nid: arbeitsschritt:step\neingaben: [material/in.md]\nausgaben: [output/a.md]\npruefung: ok\nowner: "human:a\\u007fb"\ngate: human\nrouten:\n  freigegeben: end:done\n  abgelehnt: end:rejected',
+            'type: step\nid: step:step\ninputs: [material/in.md]\noutputs: [output/a.md]\ncheck: ok\nowner: "human:a\\u007fb"\ngate: human\nroutes:\n  approved: end:done\n  rejected: end:rejected',
         ),
     ],
 )
@@ -196,13 +192,13 @@ def test_valid_accented_and_supplementary_unicode_paths_remain_accepted(tmp_path
     root = _make_workspace(
         tmp_path,
         """
-type: arbeitsschritt
-id: arbeitsschritt:step
-eingaben: ["material/café.md"]
-ausgaben: ["output/über-😀.md"]
-pruefung: Checked
+type: step
+id: step:step
+inputs: ["material/café.md"]
+outputs: ["output/über-😀.md"]
+check: Checked
 owner: human:müller
-routen:
+routes:
   done: end:done
 """,
     )
@@ -214,15 +210,15 @@ def test_opposing_gate_routes_sharing_terminal_pass_structure_only(tmp_path: Pat
     root = _make_workspace(
         tmp_path,
         """
-type: arbeitsschritt
-id: arbeitsschritt:step
-eingaben: [material/in.md]
-ausgaben: [output/decision.md]
-pruefung: Checked
+type: step
+id: step:step
+inputs: [material/in.md]
+outputs: [output/decision.md]
+check: Checked
 gate: human
-routen:
-  freigegeben: end:logged
-  abgelehnt: end:logged
+routes:
+  approved: end:logged
+  rejected: end:logged
 """,
     )
     report = validate(root)
@@ -230,7 +226,7 @@ routen:
 
 
 def test_german_templates_strip_internal_translation_marker_on_emit(tmp_path: Path):
-    for kind in ("hauptprozess", "teilprozess", "arbeitsschritt", "vorgang", "herkunft", "ebene"):
+    for kind in ("process", "step", "case", "provenance", "level"):
         rendered = template_text(kind, language="de")
         assert "<!-- Translation source:" not in rendered
     ws = init_workspace(tmp_path / "de-ws", language="de")
@@ -239,18 +235,18 @@ def test_german_templates_strip_internal_translation_marker_on_emit(tmp_path: Pa
 
 
 @pytest.mark.parametrize("line", [
-    r'pruefung: "\uD800"',
-    r'pruefung: "\uDC00"',
-    r'eingaben: ["material/\uD800.md"]',
-    r'ausgaben: ["output/\uD800.md"]',
+    r'check: "\uD800"',
+    r'check: "\uDC00"',
+    r'inputs: ["material/\uD800.md"]',
+    r'outputs: ["output/\uD800.md"]',
     r'owner: "human:\uDC00"',
     r'evidence: {"output/\uD800.md": Artifact-bound}',
 ])
 def test_unencodable_frontmatter_is_rejected_at_decode(tmp_path, line):
     fields = {
-        "type": "arbeitsschritt", "id": "arbeitsschritt:step",
-        "eingaben": "[material/in.md]", "ausgaben": "[output/a.md]",
-        "pruefung": "ok", "routen": "{done: end:done}",
+        "type": "step", "id": "step:step",
+        "inputs": "[material/in.md]", "outputs": "[output/a.md]",
+        "check": "ok", "routes": "{done: end:done}",
     }
     key, value = line.split(": ", 1)
     fields[key] = value

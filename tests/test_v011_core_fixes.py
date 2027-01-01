@@ -51,9 +51,10 @@ def test_viewer_version_mismatch_surfaces_unjudged_in_json_ui_and_noscript(tmp_p
 
     out = tmp_path / "out"
     rc = main(["view", str(root), "--out", str(out), "--json"])
-    assert rc == 0
+    assert rc == 1
+    assert (out / "index.html").is_file() and (out / "model.json").is_file()
     captured = capsys.readouterr()
-    assert "workspace not judged" in captured.err
+    assert "workspace not judged" in captured.err and "binding.protocol_mismatch" in captured.err
 
 
 def test_noscript_fallback_escapes_hostile_strings_and_lists_links(tmp_path):
@@ -70,42 +71,39 @@ def test_noscript_fallback_escapes_hostile_strings_and_lists_links(tmp_path):
 
 
 def test_superseded_achievement_is_none_and_rendered_as_no_claim(tmp_path):
-    steps = {"arbeitsschritt:a": {"routen": {"done": "end:ok"}}}
-    entry = {"arbeitsschritt_ref": "arbeitsschritt:a", "nummer": 1, "status": "aktiv"}
-    progress = derive_progress([entry], steps, {"erreicht": ["end:ok"]}, superseded=True)
+    steps = {"step:a": {"routes": {"done": "end:ok"}}}
+    entry = {"step_ref": "step:a", "number": 1, "status": "active", "status_since": "2026-08-30T08:00:00+02:00"}
+    progress = derive_progress([entry], steps, {"achieved": ["end:ok"]}, superseded=True)
     assert progress["status"] == "superseded"
-    assert progress["erreicht"] is None
+    assert progress["achieves_result"] is None
 
-    # Render a superseded Vorgang page model in EN and DE
+    # Render a superseded case page model in EN and DE
     model = {
-        "format": "impacts-view/5",
-        "kind": "vorgang",
+        "format": "impacts-view/6",
+        "kind": "case",
         "language": "en",
-        "selection": {"hauptprozess": "hauptprozess:p", "revision": "git-tree:" + "0" * 40, "vorgang": "vorgaenge/v1"},
+        "selection": {"process": "process:p", "revision": "git-tree:" + "0" * 40, "case": "cases/v1"},
         "issues": [],
         "nodes": [
-            {"id": "hauptprozess:p", "kind": "hauptprozess", "title": "P", "parent": None, "children": ["teilprozess:t"],
-             "path": "hauptprozesse/p/CONTEXT.md", "path_in_revision": "CONTEXT.md", "sha256": "a" * 64,
-             "meta": {"id": "hauptprozess:p", "leistung": {"ergebnis": "Out", "kennzahl": "k", "abnahme": ["a"], "erreicht": ["end:ok"]}},
+            {"id": "process:p", "kind": "process", "title": "P", "parent": None, "children": ["step:a"],
+             "path": "processes/p/CONTEXT.md", "path_in_revision": "CONTEXT.md", "sha256": "a" * 64,
+             "meta": {"id": "process:p", "result": {"summary": "Out", "metric": "k", "acceptance": ["a"], "achieved": ["end:ok"]}},
              "sections": []},
-            {"id": "teilprozess:t", "kind": "teilprozess", "title": "T", "parent": "hauptprozess:p", "children": ["arbeitsschritt:a"],
-             "path": "hauptprozesse/p/t/CONTEXT.md", "path_in_revision": "t/CONTEXT.md", "sha256": "b" * 64,
-             "meta": {"id": "teilprozess:t"}, "sections": []},
-            {"id": "arbeitsschritt:a", "kind": "arbeitsschritt", "title": "A", "parent": "teilprozess:t", "children": [],
-             "path": "hauptprozesse/p/t/a/CONTEXT.md", "path_in_revision": "t/a/CONTEXT.md", "sha256": "c" * 64,
-             "meta": {"id": "arbeitsschritt:a", "routen": {"done": "end:ok"}}, "routes": [["done", "end:ok", "ok", "end"]],
+            {"id": "step:a", "kind": "step", "title": "A", "parent": "process:p", "children": [],
+             "path": "processes/p/a/CONTEXT.md", "path_in_revision": "a/CONTEXT.md", "sha256": "c" * 64,
+             "meta": {"id": "step:a", "routes": {"done": "end:ok"}}, "routes": [["done", "end:ok", "ok", "end"]],
              "sections": []},
         ],
-        "vorgang": {
-            "id": "vorgang:v1", "kind": "vorgang", "title": "V1", "parent": None, "children": [],
-            "path": "vorgaenge/v1/CONTEXT.md", "sha256": "d" * 64,
-            "meta": {"id": "vorgang:v1", "hauptprozess_revision": "git-tree:" + "0" * 40, "laufpfad": [entry]},
+        "case": {
+            "id": "case:v1", "kind": "case", "title": "V1", "parent": None, "children": [],
+            "path": "cases/v1/CONTEXT.md", "sha256": "d" * 64,
+            "meta": {"id": "case:v1", "process_revision": "git-tree:" + "0" * 40, "attempts": [entry]},
             "sections": [],
         },
         "attempt_phases": ["current"],
         "view": progress,
-        "stand": {"kind": "superseded", "entry": 1, "entries": 1, "stufe": "open", "erreicht": None},
-        "map": {"label": "P", "kind": "hp", "phase": "", "ref": "hauptprozess:p", "children": []},
+        "stand": {"kind": "superseded", "entry": 1, "entries": 1, "stage": "open", "achieves_result": None},
+        "map": {"label": "P", "kind": "hp", "phase": "", "ref": "process:p", "children": []},
     }
     rendered_en = text_content(render_page(tmp_path, write.page_html(model))["head"])
     assert "No achievement claim / Superseded" in rendered_en
@@ -135,27 +133,27 @@ def test_leaf_protocol_citations_checked_in_declared_levels_respecting_gitignore
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     with (root / "CONTEXT.md").open("a", encoding="utf-8") as out:
         out.write(
-            "\nForm: grundlagen/ Knowledge Bundle per topic\n[Foundations](grundlagen/CONTEXT.md)\n"
-            "Form: analyse/ Context Map per topic\n[Analysis](analyse/CONTEXT.md)\n"
+            "\nForm: foundations/ Knowledge Bundle per topic\n[Foundations](foundations/CONTEXT.md)\n"
+            "Form: analysis/ Context Map per topic\n[Analysis](analysis/CONTEXT.md)\n"
             "Form: records/ Record Library per record\n[Records](records/CONTEXT.md)\n"
         )
     baseline = validate(root, protocol_source=ROOT).protocol_citations_checked or 0
-    write_file(root, ".gitignore", "grundlagen/ignored.md\n")
-    write_file(root, "grundlagen/CONTEXT.md", "# Foundations\n\n## Overview\n\n## What to load\n\n[Ops](ops.md)\n")
-    write_file(root, "grundlagen/ops.md", "# Ops\n\nValid: `02_protocol/binding.md#execution`\n")
-    write_file(root, "grundlagen/ignored.md", "# Ignored\n\nBroken: `02_protocol/does-not-exist.md`\n")
-    write_file(root, "grundlagen/.hidden.md", "# Hidden\n\nBroken: `02_protocol/does-not-exist.md`\n")
-    write_file(root, "analyse/CONTEXT.md", "# Analysis\n\n## Overview\n\n## What to load\n\n[Pilot](pilot.md)\n")
-    write_file(root, "analyse/pilot.md", "# Pilot\n\nBroken: `02_protocol/missing-active-doc.md`\n")
+    write_file(root, ".gitignore", "foundations/ignored.md\n")
+    write_file(root, "foundations/CONTEXT.md", "# Foundations\n\n## Overview\n\n## What to load\n\n[Ops](ops.md)\n")
+    write_file(root, "foundations/ops.md", "# Ops\n\nValid: `02_protocol/binding.md#execution`\n")
+    write_file(root, "foundations/ignored.md", "# Ignored\n\nBroken: `02_protocol/does-not-exist.md`\n")
+    write_file(root, "foundations/.hidden.md", "# Hidden\n\nBroken: `02_protocol/does-not-exist.md`\n")
+    write_file(root, "analysis/CONTEXT.md", "# Analysis\n\n## Overview\n\n## What to load\n\n[Pilot](pilot.md)\n")
+    write_file(root, "analysis/pilot.md", "# Pilot\n\nBroken: `02_protocol/missing-active-doc.md`\n")
     write_file(root, "records/CONTEXT.md", "# Records\n\n## Overview\n\n## What to load\n\n[R1](r1.md)\n")
     write_file(root, "records/r1.md", "# R1\n\nBroken anchor: `02_protocol/binding.md#no-such-anchor`\n")
 
     report = validate(root, protocol_source=ROOT)
     assert report.protocol_citations_checked == baseline + 3
     broken = {(i.path, i.code) for i in report.issues}
-    assert ("analyse/pilot.md", "topology.link_broken") in broken
+    assert ("analysis/pilot.md", "topology.link_broken") in broken
     assert ("records/r1.md", "topology.link_broken") in broken
-    assert not any(i.path in ("grundlagen/ignored.md", "grundlagen/.hidden.md") for i in report.issues)
+    assert not any(i.path in ("foundations/ignored.md", "foundations/.hidden.md") for i in report.issues)
 
 
 def test_navigation_handles_malformed_frontmatter_and_validates_fragments():
@@ -211,7 +209,7 @@ def test_view_selection_catches_toctou_mutations_with_pipeline_and_check_forms(t
     (root / "delivery" / "site").mkdir(parents=True)
     (root / "checks").mkdir()
     (root / "records").mkdir()
-    (root / "hauptprozesse" / "demo").mkdir(parents=True)
+    (root / "processes" / "demo").mkdir(parents=True)
     subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
     (root / "CONTEXT.md").write_text(
         f"---\ntype: workspace\nprotocol: {PIN}\n---\n# Demo\n\n"
@@ -239,11 +237,11 @@ def test_view_selection_catches_toctou_mutations_with_pipeline_and_check_forms(t
     )
     (root / "records" / "case.md").write_text("# Case\n\nStage: draft\n", encoding="utf-8")
     (root / "records" / "board.md").write_text("# Board\n\nBEFORE_EDIT\n", encoding="utf-8")
-    hp_context = root / "hauptprozesse" / "demo" / "CONTEXT.md"
+    hp_context = root / "processes" / "demo" / "CONTEXT.md"
     hp_context.write_text(
-        "---\ntype: hauptprozess\nid: hauptprozess:demo\n"
-        "leistung:\n  ergebnis: Demo\n  kennzahl: count\n  abnahme: [done]\n"
-        "einstieg_ref: arbeitsschritt:do\n---\n# Demo\n\nOriginal description.\n",
+        "---\ntype: process\nid: process:demo\n"
+        "result:\n  summary: Demo\n  metric: count\n  acceptance: [done]\n"
+        "entry_ref: step:do\n---\n# Demo\n\nOriginal description.\n",
         encoding="utf-8",
     )
     assert selection._declared_top_level_forms(root) == {

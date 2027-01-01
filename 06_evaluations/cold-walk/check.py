@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Walk one synthetic Vorgang and prove local, non-Core evidence chains."""
+"""Walk one synthetic Core case and prove local, non-Core evidence chains."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 from impacts_protocol import init_workspace, validate
 from impacts_protocol.model import derive_progress
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from impacts_protocol.version import protocol_release
 from reference_files import (
@@ -42,23 +43,26 @@ from impacts_protocol.io import (
 from impacts_protocol.validator import SchemaRegistry, _approval_problem
 
 BEISPIEL_ROOT = Path(__file__).resolve().parent / "beispiel"
-BEISPIEL = BEISPIEL_ROOT / "hauptprozesse" / "prueffall"
+BEISPIEL = BEISPIEL_ROOT / "processes" / "prueffall"
 CAPABILITY = BEISPIEL_ROOT / "capabilities" / "vollstaendigkeitsgrad"
-GRUNDLAGEN = BEISPIEL_ROOT / "grundlagen"
+FOUNDATIONS = BEISPIEL_ROOT / "foundations"
 HUMAN_DECISION = BEISPIEL_ROOT / "fixtures" / "human-decision-final.yaml"
 GATE_REVISION = BEISPIEL_ROOT / "fixtures" / "gate-final-rejection.md"
-HAUPTPROZESS = "prueffall"
-VORGANG = "prueffall-001"
-CALL_STEP = "vorpruefung/pruefen/CONTEXT.md"
-DECISION_STEP = "entscheidung/entscheiden/CONTEXT.md"
+PROCESS = "prueffall"
+HAUPTPROZESS = PROCESS
+CASE = "prueffall-001"
+VORGANG = CASE
+CALL_STEP = "pruefen/CONTEXT.md"
+DECISION_STEP = "entscheiden/CONTEXT.md"
 CAPABILITY_MARKER = "{{CAPABILITY_TREE_OID}}"
 SOURCE_REVISION_MARKER = "{{SOURCE_REVISION}}"
+_DISPLAY_PREFIX_RE = re.compile(r"^[0-9]{2}-")
 
 EXPECTED_PROOFS = frozenset(
     {
-        "hauptprozess.handoff_mapping_drives_origin",
-        "hauptprozess.source_requirement_drives_resolution",
-        "capability.hauptprozess_tuple_executed",
+        "process.handoff_mapping_drives_origin",
+        "process.source_requirement_drives_resolution",
+        "capability.process_tuple_executed",
         "capability.old_revision_replayed",
         "capability.path_resolved_at_workspace_revision",
         "source.bound_snapshot",
@@ -91,13 +95,17 @@ EXPECTED_REJECTIONS = frozenset(
         "handoff.wrong_producer_file",
         "handoff.useless_control_evidence",
         "wait.changed_bound_input",
-        "wait.concurrent_laufpfad_entry",
+        "wait.concurrent_attempt_entry",
         "wait.missing_response",
         "wait.response_mismatch",
         "wait.stale_draft_overwrite",
         "wait.unsafe_response_path",
     }
 )
+
+
+def _strip_display_prefix(name: str) -> str:
+    return _DISPLAY_PREFIX_RE.sub("", name, count=1)
 
 
 class ProofError(ValueError):
@@ -135,7 +143,7 @@ class SourceRef:
     @property
     def provenance_input(self) -> str:
         path = Path(self.input_path)
-        return (path.parent / f"{path.stem}-herkunft{path.suffix}").as_posix()
+        return (path.parent / f"{path.stem}-provenance{path.suffix}").as_posix()
 
 
 @dataclass(frozen=True)
@@ -161,55 +169,59 @@ class WalkResult:
 
 
 class Harness:
-    """Attempt folders and Laufpfad; extra proof behavior stays local to this evaluation."""
+    """Attempt folders and attempts list; extra proof behavior stays local to this evaluation."""
 
     def __init__(self, root: Path, revision: str):
         self.root = root
         self.revision = revision
-        self.case = f"vorgaenge/{VORGANG}"
-        self.binding = {"type": "vorgang", "protocol": protocol_release(), "id": f"vorgang:{VORGANG}",
-                        "hauptprozess_revision": f"git-tree:{revision}"}
-        self.vorgang_root = root / self.case
-        self.laufpfad: list[dict] = []
-        self.steps = _hauptprozess_steps(root, revision)
+        self.case = f"cases/{CASE}"
+        self.binding = {
+            "type": "case",
+            "protocol": protocol_release(),
+            "id": f"case:{CASE}",
+            "process_revision": f"git-tree:{revision}",
+        }
+        self.case_root = root / self.case
+        self.vorgang_root = self.case_root
+        self.attempts: list[dict] = []
+        self.laufpfad = self.attempts
+        self.steps = _process_steps(root, revision)
         _check_loop_bounds(root, revision, self.steps)
         self._schemas = SchemaRegistry()
 
-    def attempt(self, slug: str, versuch: int) -> Path:
-        return self.vorgang_root / slug / f"{versuch:03d}"
+    def attempt(self, slug: str, number: int) -> Path:
+        return self.case_root / slug / f"{number:03d}"
 
     def open(self, slug: str, inputs: dict[str, str]) -> dict:
-        if self.laufpfad or self.vorgang_root.exists():
+        if self.attempts or self.case_root.exists():
             raise ProofError("Successor must open through a checked advance")
         proposed = self._proposed_active_entry(slug)
-        self._preflight_vorgang([proposed])
+        self._preflight_case([proposed])
         if self.steps[slug].get("gate") == "human":
             raise ProofError("Human Gate must open through a proven producer handoff")
-        # Initial opening has no current Vorgang, but still checks its bound entry
-        # and complete input set before creating any attempt files.
         metadata, _ = _frontmatter_and_body(_git_show(self.root, self.revision, "CONTEXT.md").decode())
-        if metadata["einstieg_ref"] != f"arbeitsschritt:{slug}":
-            raise ProofError("Initial attempt differs from the Hauptprozess entry")
+        if metadata["entry_ref"] != f"step:{slug}":
+            raise ProofError("Initial attempt differs from the process entry")
         self._require_inputs(slug, inputs)
         report = validate(self.root)
-        if not valid_for(report, self.case, allow_superseded=True):
+        if not (report.valid and report.pin is not None and report.workspace_judged and not report.preview_pin):
             raise ProofError("Initial workspace fails validation")
-        attempt = self.attempt(slug, proposed["nummer"])
+        attempt = self.attempt(slug, proposed["number"])
         if source_home(attempt).exists():
             raise ProofError("Initial attempt already has source records")
         _preflight_files(attempt, inputs)
         _write_files(attempt, inputs)
-        entry = self._active_entry(slug, proposed["nummer"], attempt)
-        self.laufpfad.append(entry)
+        entry = self._active_entry(slug, proposed["number"], attempt)
+        self.attempts.append(entry)
         self._write()
         return entry
 
-    def wait(self, entry: dict, ausloeser: str, continuation_ref: str, *, faellig: str | None = None) -> None:
+    def wait(self, entry: dict, trigger: str, continuation_ref: str, *, due: str | None = None) -> None:
         self._preflight_current(entry)
         if not isinstance(continuation_ref, str) or not continuation_ref.strip():
             raise ProofError("Continuation request must be in the waiting attempt's output")
-        slug = entry["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
-        attempt = self.attempt(slug, entry["nummer"])
+        slug = entry["step_ref"].removeprefix("step:")
+        attempt = self.attempt(slug, entry["number"])
         relative_ref = Path(continuation_ref)
         if relative_ref.is_absolute() or ".." in relative_ref.parts or "\\" in continuation_ref:
             raise ProofError("Continuation request must be in the waiting attempt's output")
@@ -219,24 +231,26 @@ class Harness:
         except ValueError as error:
             raise ProofError("Continuation request must be in the waiting attempt's output") from error
         try:
-            if (request.is_symlink()
-                    or any(p.is_symlink() for p in request.parents if p.is_relative_to(self.root))
-                    or not request.is_file()
-                    or not request.read_text(encoding="utf-8").strip()):
+            if (
+                request.is_symlink()
+                or any(p.is_symlink() for p in request.parents if p.is_relative_to(self.root))
+                or not request.is_file()
+                or not request.read_text(encoding="utf-8").strip()
+            ):
                 raise ProofError("Wait requires an existing non-empty dispatch record in the waiting attempt's output")
         except (OSError, UnicodeError) as error:
             raise ProofError("Wait requires a readable dispatch record in the waiting attempt's output") from error
         now = datetime.now(timezone.utc)
         resume = {
-            "ausloeser": ausloeser,
+            "trigger": trigger,
             "continuation_ref": continuation_ref,
-            "faellig": faellig if faellig is not None else (now + timedelta(days=7)).isoformat(),
+            "due": due if due is not None else (now + timedelta(days=7)).isoformat(),
         }
-        proposed = dict(entry, status="wartend", status_seit=now.isoformat(), wiedereinstieg=resume)
-        self._preflight_vorgang([*self.laufpfad[:-1], proposed])
-        entry["status"] = "wartend"
-        entry["status_seit"] = now.isoformat()
-        entry["wiedereinstieg"] = resume
+        proposed = dict(entry, status="waiting", status_since=now.isoformat(), resume=resume)
+        self._preflight_case([*self.attempts[:-1], proposed])
+        entry["status"] = "waiting"
+        entry["status_since"] = now.isoformat()
+        entry["resume"] = resume
         self._write()
 
     def close(
@@ -244,57 +258,59 @@ class Harness:
         entry: dict,
         outputs: dict[str, str],
         route: str,
-        freigabe: dict | None = None,
+        approval: dict | None = None,
     ) -> None:
         self._preflight_current(entry)
-        slug = entry["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
-        if self.steps[slug].get("gate") == "human" or freigabe is not None:
+        slug = entry["step_ref"].removeprefix("step:")
+        if self.steps[slug].get("gate") == "human" or approval is not None:
             raise ProofError("Human Gate must close through a checked decision")
         self._preflight_terminal(slug, outputs, route)
         self._preflight_completion(entry, route)
         self._close_terminal(entry, outputs, route)
 
-    def _close_terminal(self, entry, outputs, route, freigabe=None) -> None:
-        slug = entry["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
-        attempt = self.attempt(slug, entry["nummer"])
+    def _close_terminal(self, entry, outputs, route, approval=None) -> None:
+        slug = entry["step_ref"].removeprefix("step:")
+        attempt = self.attempt(slug, entry["number"])
         _preflight_files(attempt, outputs)
         _write_outputs(attempt, outputs)
-        self._complete_entry(entry, slug, attempt, route, freigabe)
+        self._complete_entry(entry, slug, attempt, route, approval)
         self._write()
 
     def close_human(self, entry: dict, decision: dict) -> None:
         self._preflight_current(entry)
-        slug = entry["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
+        slug = entry["step_ref"].removeprefix("step:")
         if self.steps[slug].get("gate") != "human":
             raise ProofError("human fixture supplied to a non-gate step")
         if not isinstance(decision, dict):
             raise ProofError("synthetic Human-Decision fixture must be a mapping")
         route = decision.get("route")
-        freigabe = decision.get("freigabe")
+        approval = decision.get("approval")
         output = decision.get("output")
-        if not isinstance(route, str) or route not in {"freigegeben", "abgelehnt"}:
+        if not isinstance(route, str) or route not in {"approved", "rejected"}:
             raise ProofError("synthetic Human-Decision fixture has no Gate route")
-        if not isinstance(freigabe, dict):
+        if not isinstance(approval, dict):
             raise ProofError("synthetic Human-Decision fixture has no human attribution")
-        self._preflight_completion(entry, route, freigabe)
+        self._preflight_completion(entry, route, approval)
         fields = _fields(output) if isinstance(output, str) else {}
         if (
             not all(fields.get(name) for name in ("Prüfbericht", "Entscheidung", "Begründung"))
             or fields["Entscheidung"] != route
         ):
-            raise ProofError("Gate output does not satisfy pruefung")
+            raise ProofError("Gate output does not satisfy check")
         source = yaml.safe_dump(decision, allow_unicode=True, sort_keys=False)
-        report = input_file(self.attempt(slug, entry["nummer"]), "material/pruefbericht.md")
+        report = input_file(self.attempt(slug, entry["number"]), "material/pruefbericht.md")
         evidence = (
-            output + "\n## Empfangene synthetische Entscheidung\n\n```yaml\n"
-            + source + "```\n\n"
-            + f"Gebundener Hauptprozess: git-tree:{self.revision}\n"
+            output
+            + "\n## Empfangene synthetische Entscheidung\n\n```yaml\n"
+            + source
+            + "```\n\n"
+            + f"Gebundener Prozess: git-tree:{self.revision}\n"
             + f"Gebundener Prüfbericht: sha256:{_content_digest(report.read_bytes())}\n"
             + "Diese Quelle testet die Aufzeichnung; sie authentifiziert keine Person.\n"
         )
         outputs = {"output/entscheidung.md": evidence}
         self._preflight_terminal(slug, outputs, route)
-        self._close_terminal(entry, outputs, route, freigabe)
+        self._close_terminal(entry, outputs, route, approval)
 
     def advance(
         self,
@@ -309,132 +325,151 @@ class Harness:
         """Run mutation-free preflight, then perform one logical Harness transition."""
         self._preflight_current(entry)
         proposed_next = self._opened_entry(self._proposed_active_entry(next_slug), resume)
-        next_versuch = proposed_next["nummer"]
-        next_attempt = self.attempt(next_slug, next_versuch)
+        next_number = proposed_next["number"]
+        next_attempt = self.attempt(next_slug, next_number)
         self._preflight_completion(entry, route, successor=proposed_next)
         if next_attempt.exists() or source_home(next_attempt).exists():
             raise ProofError("Successor attempt already exists")
-        slug = entry["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
+        slug = entry["step_ref"].removeprefix("step:")
         if self.steps[slug].get("gate") == "human":
             raise ProofError("Human Gate must close through a checked decision")
-        if self.steps[slug]["routen"].get(route) != f"arbeitsschritt:{next_slug}":
+        if self.steps[slug]["routes"].get(route) != f"step:{next_slug}":
             raise ProofError("Successor differs from the declared route")
         self._require_outputs(slug, outputs)
         self._require_inputs(next_slug, next_inputs)
-        attempt = self.attempt(slug, entry["nummer"])
-        # Both surfaces must be writable under known caller-controlled
-        # preconditions before either group creates files. This is not I/O rollback.
+        attempt = self.attempt(slug, entry["number"])
         _preflight_files(attempt, outputs)
         request_files = {}
-        if "wiedereinstieg" in proposed_next:
-            request = self.root / proposed_next["wiedereinstieg"]["continuation_ref"]
+        if "resume" in proposed_next:
+            request = self.root / proposed_next["resume"]["continuation_ref"]
             try:
                 relative = request.relative_to(next_attempt / "output")
             except ValueError as error:
                 raise ProofError("Continuation request must be in the waiting attempt's output") from error
             request_files["output/" + relative.as_posix()] = (
                 "Synthetic request recorded as sent; awaiting "
-                + proposed_next["wiedereinstieg"]["ausloeser"] + "\n"
+                + proposed_next["resume"]["trigger"]
+                + "\n"
             )
         _preflight_files(next_attempt, {**next_inputs, **request_files})
         self._preflight_handoff(entry, outputs, route, next_slug, next_inputs)
 
         _write_outputs(attempt, outputs)
         self._complete_entry(entry, slug, attempt, route)
-        handoff = _hauptprozess_handoff(self.root, self.revision, slug, route)
+        handoff = _process_handoff(self.root, self.revision, slug, route)
         captures = {key: value for key, value in next_inputs.items() if key != handoff.consumer_input}
         _write_files(next_attempt, captures)
-        next_entry = self._opened_entry(self._active_entry(next_slug, next_versuch, next_attempt), resume)
+        next_entry = self._opened_entry(self._active_entry(next_slug, next_number, next_attempt), resume)
         _write_files(next_attempt, request_files)
-        self.laufpfad.append(next_entry)
+        self.attempts.append(next_entry)
         self._write()
         return next_entry
 
     def _opened_entry(self, entry: dict, resume: dict[str, str] | None = None) -> dict:
-        """An attempt that can complete only after a declared Auslöser opens wartend.
-
-        This harness prepares the packet before opening and requests the decision at opening.
-        A harness preparing it inside the gate keeps that attempt aktiv until the request.
-        """
-        slug = entry["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
+        """An attempt that can complete only after a declared trigger opens waiting."""
+        slug = entry["step_ref"].removeprefix("step:")
         if resume is None and self.steps[slug].get("gate") == "human":
-            resume = {"ausloeser": "Entscheidung der benannten prüfenden Person",
-                      "continuation_ref": (self.attempt(slug, entry["nummer"]) / "output/warten.md").relative_to(self.root).as_posix()}
+            resume = {
+                "trigger": "Entscheidung der benannten prüfenden Person",
+                "continuation_ref": (self.attempt(slug, entry["number"]) / "output/warten.md")
+                .relative_to(self.root)
+                .as_posix(),
+            }
         if resume is None:
             return entry
         now = datetime.now(timezone.utc)
         full_resume = dict(resume)
-        full_resume.setdefault("faellig", (now + timedelta(days=7)).isoformat())
-        return dict(entry, status="wartend", status_seit=now.isoformat(), wiedereinstieg=full_resume)
+        full_resume.setdefault("due", (now + timedelta(days=7)).isoformat())
+        return dict(entry, status="waiting", status_since=now.isoformat(), resume=full_resume)
 
     def state(self, label: str) -> State:
         report = validate(self.root)
-        return State(label, valid_for(report, self.case, allow_superseded=True), tuple(sorted({issue.code for issue in report.issues})))
+        return State(
+            label,
+            valid_for(report, self.case, allow_superseded=True),
+            tuple(sorted({issue.code for issue in report.issues})),
+        )
 
-    def _active_entry(self, slug: str, versuch: int, attempt: Path) -> dict:
-        declared = self.steps[slug]["eingaben"]
-        producer = self.laufpfad[-1] if self.laufpfad else None
+    def _active_entry(self, slug: str, number: int, attempt: Path) -> dict:
+        declared = self.steps[slug]["inputs"]
+        producer = self.attempts[-1] if self.attempts else None
         records = []
         mapping = None
-        if producer is not None and producer.get("status") == "abgeschlossen":
-            producer_slug = producer["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
-            mapping = _hauptprozess_handoff(self.root, self.revision, producer_slug, producer["gewaehlte_route"])
+        if producer is not None and producer.get("status") == "completed":
+            producer_slug = producer["step_ref"].removeprefix("step:")
+            mapping = _process_handoff(self.root, self.revision, producer_slug, producer["selected_route"])
         for name in declared:
             if mapping is not None and name == mapping.consumer_input:
-                records.extend(dict(ref, eingabe=name) for ref in file_references(self.attempt(producer_slug, producer["nummer"]), [mapping.producer_output]))
+                records.extend(
+                    dict(ref, input=name)
+                    for ref in file_references(
+                        self.attempt(producer_slug, producer["number"]), [mapping.producer_output]
+                    )
+                )
             else:
                 records.extend(file_references(attempt, [name]))
         (attempt / "output").mkdir(parents=True, exist_ok=True)
-        return {"arbeitsschritt_ref": f"arbeitsschritt:{slug}", "nummer": versuch,
-                "status": "aktiv", "gelesen": records}
+        return {
+            "step_ref": f"step:{slug}",
+            "number": number,
+            "status": "active",
+            "status_since": datetime.now(timezone.utc).isoformat(),
+            "read": records,
+        }
 
     def _proposed_active_entry(self, slug: str) -> dict:
         if not isinstance(slug, str) or slug not in self.steps:
-            raise ProofError("Attempt names no bound Arbeitsschritt")
-        step = f"arbeitsschritt:{slug}"
-        # Schema-shaped placeholder is only for proposed metadata checks.
-        # _active_entry computes the stored hash from actual files after preflight.
+            raise ProofError("Attempt names no bound step")
+        step = f"step:{slug}"
         return {
-            "arbeitsschritt_ref": step,
-            "nummer": 1 + sum(e["arbeitsschritt_ref"] == step for e in self.laufpfad),
-            "status": "aktiv",
-            "gelesen": [],
+            "step_ref": step,
+            "number": 1 + sum(e["step_ref"] == step for e in self.attempts),
+            "status": "active",
+            "status_since": datetime.now(timezone.utc).isoformat(),
+            "read": [],
         }
 
     def _check_schema(self, name: str, metadata: dict) -> None:
         errors = self._schemas.errors(name, metadata)
         if errors:
             details = "; ".join(
-                "/" + "/".join(str(part) for part in error.absolute_path)
-                + ": " + error.message for error in errors
+                "/" + "/".join(str(part) for part in error.absolute_path) + ": " + error.message
+                for error in errors
             )
             raise ProofError(f"Proposed {name} metadata fails schema: {details}")
 
-    def _preflight_vorgang(self, entries: list[dict]) -> None:
-        metadata = dict(self.binding, laufpfad=entries)
-        self._check_schema("vorgang", metadata)
+    def _preflight_case(self, entries: list[dict]) -> None:
+        metadata = dict(self.binding, attempts=entries)
+        self._check_schema("case", metadata)
         try:
             json.dumps(metadata, ensure_ascii=False).encode("utf-8")
         except UnicodeEncodeError as error:
-            raise ProofError("Proposed Vorgang metadata is not valid UTF-8") from error
+            raise ProofError("Proposed case metadata is not valid UTF-8") from error
 
     def _preflight_completion(
-        self, entry: dict, route: str, freigabe: dict | None = None,
-        *, successor: dict | None = None,
+        self,
+        entry: dict,
+        route: str,
+        approval: dict | None = None,
+        *,
+        successor: dict | None = None,
     ) -> None:
         proposed = dict(entry)
-        proposed.pop("wiedereinstieg", None)
-        # Never store this placeholder or treat it as execution evidence.
-        # _complete_entry binds the actual output surface after files are written.
-        proposed.update(status="abgeschlossen", gewaehlte_route=route, geschrieben=[])
-        if freigabe is not None:
-            proposed["freigabe"] = freigabe
-        entries = [*self.laufpfad[:-1], proposed]
+        proposed.pop("resume", None)
+        proposed.update(
+            status="completed",
+            status_since=datetime.now(timezone.utc).isoformat(),
+            selected_route=route,
+            written=[],
+        )
+        if approval is not None:
+            proposed["approval"] = approval
+        entries = [*self.attempts[:-1], proposed]
         if successor is not None:
             entries.append(successor)
-        self._preflight_vorgang(entries)
-        if freigabe is not None:
-            problem = _approval_problem(freigabe)
+        self._preflight_case(entries)
+        if approval is not None:
+            problem = _approval_problem(approval)
             if problem is not None:
                 raise ProofError(problem)
 
@@ -444,14 +479,15 @@ class Harness:
         slug: str,
         attempt: Path,
         route: str,
-        freigabe: dict | None = None,
+        approval: dict | None = None,
     ) -> None:
-        entry.pop("wiedereinstieg", None)
-        entry["status"] = "abgeschlossen"
-        entry["gewaehlte_route"] = route
-        entry["geschrieben"] = file_references(attempt, ["output"])
-        if freigabe is not None:
-            entry["freigabe"] = freigabe
+        entry.pop("resume", None)
+        entry["status"] = "completed"
+        entry["status_since"] = datetime.now(timezone.utc).isoformat()
+        entry["selected_route"] = route
+        entry["written"] = file_references(attempt, ["output"])
+        if approval is not None:
+            entry["approval"] = approval
 
     def _preflight_handoff(
         self,
@@ -461,29 +497,26 @@ class Harness:
         next_slug: str,
         inputs: dict[str, str],
     ) -> None:
-        producer_slug = entry["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
-        if self.steps[producer_slug]["routen"].get(route) != f"arbeitsschritt:{next_slug}":
+        producer_slug = entry["step_ref"].removeprefix("step:")
+        if self.steps[producer_slug]["routes"].get(route) != f"step:{next_slug}":
             raise ProofError("Successor differs from the declared route")
         self._require_inputs(next_slug, inputs)
-        handoff = _hauptprozess_handoff(
-            self.root, self.revision, producer_slug, route
-        )
+        handoff = _process_handoff(self.root, self.revision, producer_slug, route)
         if handoff.consumer_slug != next_slug:
-            raise ProofError("Handoff target differs from Hauptprozess handoff")
+            raise ProofError("Handoff target differs from process handoff")
         if handoff.producer_output not in outputs:
-            raise ProofError("Producer output differs from Hauptprozess handoff")
+            raise ProofError("Producer output differs from process handoff")
         if handoff.consumer_input not in inputs:
-            raise ProofError("Consumer input differs from Hauptprozess handoff")
+            raise ProofError("Consumer input differs from process handoff")
         if handoff.provenance_input not in inputs:
             raise ProofError("Handoff provenance input missing")
         _verify_handoff(
             outputs[handoff.producer_output].encode("utf-8"),
             inputs[handoff.consumer_input].encode("utf-8"),
             inputs[handoff.provenance_input],
-            handoff.origin(producer_slug, entry["nummer"]),
+            handoff.origin(producer_slug, entry["number"]),
         )
         if producer_slug == "nachfordern":
-            # This example checks the received source separately from the pending request.
             receipt_ref = _fields(inputs[handoff.provenance_input]).get("Eingangsquelle")
             if not isinstance(receipt_ref, str) or not receipt_ref:
                 raise ProofError("Nachreichung has no received source file")
@@ -501,53 +534,55 @@ class Harness:
                 raise ProofError("Nachreichung differs from received source")
 
     def _preflight_current(self, entry: dict) -> None:
-        if not self.laufpfad or self.laufpfad[-1] is not entry or entry.get("status") not in {"aktiv", "wartend"}:
+        if not self.attempts or self.attempts[-1] is not entry or entry.get("status") not in {"active", "waiting"}:
             raise ProofError("Transition requires the current unresolved entry")
-        persisted = load_frontmatter(self.vorgang_root / "CONTEXT.md")
+        persisted = load_frontmatter(self.case_root / "CONTEXT.md")
         if any(persisted.get(key) != value for key, value in self.binding.items()):
-            raise ProofError("Vorgang binding differs from the current harness binding")
-        if persisted.get("laufpfad") != self.laufpfad:
-            raise ProofError("Vorgang state differs from the current harness state")
-        for reference in entry.get("gelesen", []):
-            if "pfad" in reference:
-                source = self.root / reference["pfad"]
+            raise ProofError("Case binding differs from the current harness binding")
+        if persisted.get("attempts") != self.attempts:
+            raise ProofError("Case state differs from the current harness state")
+        for reference in entry.get("read", []):
+            if "path" in reference:
+                source = self.root / reference["path"]
                 if not source.is_file() or "sha256:" + _content_digest(source.read_bytes()) != reference["sha256"]:
                     raise ProofError("Harness read differs from recorded reference")
         report = validate(self.root)
         if not can_continue(report, self.case):
             codes = sorted({issue.code for issue in report.issues})
-            raise ProofError("Current Vorgang fails validation: " + (", ".join(codes) or "not judged or superseded"))
+            raise ProofError("Current case fails validation: " + (", ".join(codes) or "not judged or superseded"))
 
     def _require_inputs(self, slug: str, inputs: dict[str, str]) -> None:
         if not isinstance(inputs, dict):
             raise ProofError("Handoff inputs must be a file mapping")
-        self._check_schema("arbeitsschritt", dict(self.steps[slug], eingaben=list(inputs)))
+        self._check_schema("step", dict(self.steps[slug], inputs=list(inputs)))
         if any(not name.startswith("material/") for name in inputs):
             raise ProofError("Synthetic input mapping uses material/ logical names")
-        missing = set(self.steps[slug]["eingaben"]) - set(inputs)
+        missing = set(self.steps[slug]["inputs"]) - set(inputs)
         if missing:
             raise ProofError(f"Handoff inputs missing: {sorted(missing)}")
 
     def _require_outputs(self, slug: str, outputs: dict[str, str]) -> None:
         if not isinstance(outputs, dict):
             raise ProofError("Declared outputs must be a file mapping")
-        self._check_schema("arbeitsschritt", dict(self.steps[slug], ausgaben=list(outputs)))
-        missing = set(self.steps[slug]["ausgaben"]) - set(outputs)
+        self._check_schema("step", dict(self.steps[slug], outputs=list(outputs)))
+        missing = set(self.steps[slug]["outputs"]) - set(outputs)
         if missing:
             raise ProofError(f"Declared outputs missing: {sorted(missing)}")
 
     def _preflight_terminal(self, slug: str, outputs: dict[str, str], route: str) -> None:
-        target = self.steps[slug]["routen"].get(route, "")
+        target = self.steps[slug]["routes"].get(route, "")
         if not target.startswith("end:"):
             raise ProofError("Nonterminal route requires a checked advance")
         self._require_outputs(slug, outputs)
 
-    _MANAGED_LINES = frozenset({
-        "# Prüffall 001",
-        "Synthetischer Vorgang des Cold Walk.",
-        "## Nachweise",
-        "Position und Status aus `laufpfad` nach der Protokollregel ableiten.",
-    })
+    _MANAGED_LINES = frozenset(
+        {
+            "# Prüffall 001",
+            "Synthetischer Fall des Cold Walk.",
+            "## Nachweise",
+            "Position und Status aus `attempts` nach der Protokollregel ableiten.",
+        }
+    )
     _MANAGED_OUTPUT_RE = re.compile(r"^Ausgabe: \[[^\]]+\]\([^)]+\)\.$")
 
     @classmethod
@@ -573,23 +608,23 @@ class Harness:
         return "\n".join(kept).strip()
 
     def _write(self) -> None:
-        metadata = dict(self.binding, laufpfad=self.laufpfad)
+        metadata = dict(self.binding, attempts=self.attempts)
         frontmatter = yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False).rstrip()
-        current = self.laufpfad[-1]
-        slug = current["arbeitsschritt_ref"].removeprefix("arbeitsschritt:")
-        attempt = self.attempt(slug, current["nummer"])
+        current = self.attempts[-1]
+        slug = current["step_ref"].removeprefix("step:")
+        attempt = self.attempt(slug, current["number"])
         stand = []
-        for output in self.steps[slug]["ausgaben"]:
+        for output in self.steps[slug]["outputs"]:
             path = attempt / output
             if path.is_file():
-                stand.append(f"Ausgabe: [{output}]({path.relative_to(self.vorgang_root).as_posix()}).")
+                stand.append(f"Ausgabe: [{output}]({path.relative_to(self.case_root).as_posix()}).")
         body = "\n\n".join(stand)
-        self.vorgang_root.mkdir(parents=True, exist_ok=True)
-        context_path = self.vorgang_root / "CONTEXT.md"
+        self.case_root.mkdir(parents=True, exist_ok=True)
+        context_path = self.case_root / "CONTEXT.md"
         preserved = self._preserved_notes(context_path)
         managed = (
-            f"---\n{frontmatter}\n---\n\n# Prüffall 001\n\nSynthetischer Vorgang des Cold Walk.\n\n"
-            f"## Nachweise\n\nPosition und Status aus `laufpfad` nach der Protokollregel ableiten.\n\n{body}\n"
+            f"---\n{frontmatter}\n---\n\n# Prüffall 001\n\nSynthetischer Fall des Cold Walk.\n\n"
+            f"## Nachweise\n\nPosition und Status aus `attempts` nach der Protokollregel ableiten.\n\n{body}\n"
         )
         if preserved:
             managed = managed.rstrip("\n") + "\n\n" + preserved + "\n"
@@ -598,76 +633,88 @@ class Harness:
 
 def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
     """Initialize, bind, run and mutate every declared evidence chain."""
-    root, source_commit, capability_tree, revision, workspace_revision = _prepare_workspace(
-        Path(base)
-    )
+    root, source_commit, capability_tree, revision, workspace_revision = _prepare_workspace(Path(base))
     proofs: set[str] = set()
     rejections: set[str] = set()
 
-    return_path = root / "hauptprozesse" / HAUPTPROZESS / "vorpruefung/nachfordern/CONTEXT.md"
-    producer_path = root / "hauptprozesse" / HAUPTPROZESS / CALL_STEP
+    return_path = root / "processes" / PROCESS / "nachfordern/CONTEXT.md"
+    producer_path = root / "processes" / PROCESS / CALL_STEP
     probes = [
-        ("loop.missing_bound", return_path, lambda text: re.sub(r"(?m)^Loop bound:.*\n?", "", text),
-         lambda tree: Harness(root, tree)),
-        ("handoff.old_label", producer_path,
-         lambda text: text.replace("arbeitsschritt:entscheiden:material/", "arbeitsschritt:entscheiden/input/"),
-         lambda tree: _hauptprozess_handoff(root, tree, "pruefen", "bestanden")),
-        ("handoff.undeclared_slot", producer_path,
-         lambda text: text.replace("arbeitsschritt:entscheiden:material/pruefbericht.md", "arbeitsschritt:entscheiden:material/unknown.md"),
-         lambda tree: _hauptprozess_handoff(root, tree, "pruefen", "bestanden")),
+        (
+            "loop.missing_bound",
+            return_path,
+            lambda text: re.sub(r"(?m)^Loop bound:.*\n?", "", text),
+            lambda tree: Harness(root, tree),
+        ),
+        (
+            "handoff.old_label",
+            producer_path,
+            lambda text: text.replace("step:entscheiden:material/", "step:entscheiden/input/"),
+            lambda tree: _process_handoff(root, tree, "pruefen", "bestanden"),
+        ),
+        (
+            "handoff.undeclared_slot",
+            producer_path,
+            lambda text: text.replace(
+                "step:entscheiden:material/pruefbericht.md", "step:entscheiden:material/unknown.md"
+            ),
+            lambda tree: _process_handoff(root, tree, "pruefen", "bestanden"),
+        ),
     ]
     for code, path, mutate, check in probes:
         original = path.read_text(encoding="utf-8")
         path.write_text(mutate(original), encoding="utf-8")
-        _git(root, "add", f"hauptprozesse/{HAUPTPROZESS}")
+        _git(root, "add", f"processes/{PROCESS}")
         _git(root, "commit", "-q", "-m", f"synthetic rejection {code}")
-        tree = _git(root, "rev-parse", f"HEAD:hauptprozesse/{HAUPTPROZESS}")
+        tree = _git(root, "rev-parse", f"HEAD:processes/{PROCESS}")
         if _is_rejected(lambda: check(tree)):
             rejections.add(code)
         path.write_text(original, encoding="utf-8")
-        _git(root, "add", f"hauptprozesse/{HAUPTPROZESS}")
+        _git(root, "add", f"processes/{PROCESS}")
         _git(root, "commit", "-q", "-m", f"restore synthetic source after {code}")
 
-    call = _hauptprozess_call(root, revision)
-    source_ref = _hauptprozess_source(root, revision)
-    handoff = _hauptprozess_handoff(root, revision, "pruefen", "bestanden")
+    call = _process_call(root, revision)
+    source_ref = _process_source(root, revision)
+    handoff = _process_handoff(root, revision, "pruefen", "bestanden")
     rules, rules_provenance = _materialize_source(root, source_ref)
     _verify_source(root, source_ref, rules, rules_provenance)
     proofs.add("source.bound_snapshot")
 
-    changed_step = root / "hauptprozesse" / HAUPTPROZESS / CALL_STEP
+    changed_step = root / "processes" / PROCESS / CALL_STEP
     changed_body = changed_step.read_text(encoding="utf-8")
     changed_body = changed_body.replace(
-        "- Ursprung: `grundlagen/pruefregeln.md`",
-        "- Ursprung: `grundlagen/andere-regeln.md`",
+        "- Origin: `foundations/pruefregeln.md`",
+        "- Origin: `foundations/andere-regeln.md`",
     ).replace(
-        "`output/pruefbericht.md -> arbeitsschritt:entscheiden:material/pruefbericht.md`",
-        "`output/pruefbericht.md -> arbeitsschritt:entscheiden:material/pruefbericht-alternativ.md`",
+        "`output/pruefbericht.md -> step:entscheiden:material/pruefbericht.md`",
+        "`output/pruefbericht.md -> step:entscheiden:material/pruefbericht-alternativ.md`",
     )
     changed_step.write_text(changed_body, encoding="utf-8")
-    changed_decision = root / "hauptprozesse" / HAUPTPROZESS / DECISION_STEP
-    changed_decision_body = changed_decision.read_text(encoding="utf-8").replace(
-        "material/pruefbericht-herkunft.md",
-        "material/pruefbericht-alternativ-herkunft.md",
-    ).replace(
-        "material/pruefbericht.md",
-        "material/pruefbericht-alternativ.md",
+    changed_decision = root / "processes" / PROCESS / DECISION_STEP
+    changed_decision_body = (
+        changed_decision.read_text(encoding="utf-8")
+        .replace(
+            "material/pruefbericht-provenance.md",
+            "material/pruefbericht-alternativ-provenance.md",
+        )
+        .replace(
+            "material/pruefbericht.md",
+            "material/pruefbericht-alternativ.md",
+        )
     )
     changed_decision.write_text(changed_decision_body, encoding="utf-8")
-    _git(root, "add", f"hauptprozesse/{HAUPTPROZESS}")
-    _git(root, "commit", "-q", "-m", "mutate hauptprozess source and handoff authority")
-    changed_revision = _git(root, "rev-parse", f"HEAD:hauptprozesse/{HAUPTPROZESS}")
-    changed_source = _hauptprozess_source(root, changed_revision)
-    changed_handoff = _hauptprozess_handoff(root, changed_revision, "pruefen", "bestanden")
+    _git(root, "add", f"processes/{PROCESS}")
+    _git(root, "commit", "-q", "-m", "mutate process source and handoff authority")
+    changed_revision = _git(root, "rev-parse", f"HEAD:processes/{PROCESS}")
+    changed_source = _process_source(root, changed_revision)
+    changed_handoff = _process_handoff(root, changed_revision, "pruefen", "bestanden")
     changed_rules, _ = _materialize_source(root, changed_source)
     if changed_source.path != source_ref.path and changed_rules != rules:
-        proofs.add("hauptprozess.source_requirement_drives_resolution")
+        proofs.add("process.source_requirement_drives_resolution")
     changed_harness = Harness(root, changed_revision)
-    probe_entry = {"arbeitsschritt_ref": "arbeitsschritt:pruefen", "nummer": 2}
+    probe_entry = {"step_ref": "step:pruefen", "number": 2}
     probe_payload = "authority probe\n"
-    changed_provenance = _handoff_provenance(
-        changed_handoff.origin("pruefen", 2), probe_payload.encode("utf-8")
-    )
+    changed_provenance = _handoff_provenance(changed_handoff.origin("pruefen", 2), probe_payload.encode("utf-8"))
     changed_inputs = {
         changed_handoff.consumer_input: probe_payload,
         changed_handoff.provenance_input: changed_provenance,
@@ -692,18 +739,18 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         )
     )
     if changed_handoff.consumer_input != handoff.consumer_input and old_inputs_rejected:
-        proofs.add("hauptprozess.handoff_mapping_drives_origin")
+        proofs.add("process.handoff_mapping_drives_origin")
 
     wrong_path_body = changed_step.read_text(encoding="utf-8").replace(
         "capabilities/vollstaendigkeitsgrad/CONTEXT.md",
         "capabilities/falsch/CONTEXT.md",
     )
     changed_step.write_text(wrong_path_body, encoding="utf-8")
-    _git(root, "add", f"hauptprozesse/{HAUPTPROZESS}")
-    _git(root, "commit", "-q", "-m", "mutate hauptprozess capability path")
-    wrong_path_revision = _git(root, "rev-parse", f"HEAD:hauptprozesse/{HAUPTPROZESS}")
+    _git(root, "add", f"processes/{PROCESS}")
+    _git(root, "commit", "-q", "-m", "mutate process capability path")
+    wrong_path_revision = _git(root, "rev-parse", f"HEAD:processes/{PROCESS}")
     wrong_path_workspace_revision = _git(root, "rev-parse", "HEAD")
-    wrong_path_call = _hauptprozess_call(root, wrong_path_revision)
+    wrong_path_call = _process_call(root, wrong_path_revision)
 
     (root / source_ref.path).write_text("dirty working tree\n", encoding="utf-8")
     dirty_rules, dirty_provenance = _materialize_source(root, source_ref)
@@ -715,14 +762,10 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         "source.wrong_digest": rules_provenance.replace(
             f"sha256:{_content_digest(rules)}", f"sha256:{'0' * 64}"
         ),
-        "source.wrong_control": rules_provenance.replace(
-            source_ref.minimum_control, "beliebig geprüft"
-        ),
-        "source.wrong_revision": rules_provenance.replace(
-            source_commit, _git(root, "rev-parse", "HEAD")
-        ),
+        "source.wrong_control": rules_provenance.replace(source_ref.minimum_control, "beliebig geprüft"),
+        "source.wrong_revision": rules_provenance.replace(source_commit, _git(root, "rev-parse", "HEAD")),
         "source.wrong_existing_path": rules_provenance.replace(
-            "grundlagen/pruefregeln.md", "grundlagen/andere-regeln.md"
+            "foundations/pruefregeln.md", "foundations/andere-regeln.md"
         ),
     }
     for code, claim in source_mutations.items():
@@ -730,11 +773,9 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
             rejections.add(code)
 
     first_record = (BEISPIEL_ROOT / "fixtures/initial-record.md").read_bytes()
-    first_result = _execute_capability(
-        root, revision, call, workspace_revision, rules, first_record
-    )
+    first_result = _execute_capability(root, revision, call, workspace_revision, rules, first_record)
     if first_result["sentinel"] == "vollstaendigkeitsgrad-v1" and call.tree_oid == capability_tree:
-        proofs.add("capability.hauptprozess_tuple_executed")
+        proofs.add("capability.process_tuple_executed")
         proofs.add("capability.path_resolved_at_workspace_revision")
 
     if _is_rejected(
@@ -757,7 +798,7 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         encoding="utf-8",
     )
     _git(root, "add", "capabilities/vollstaendigkeitsgrad/run.py")
-    _git(root, "commit", "-q", "-m", "mutate capability after hauptprozess binding")
+    _git(root, "commit", "-q", "-m", "mutate capability after process binding")
     second_tree = _git(root, "rev-parse", "HEAD:capabilities/vollstaendigkeitsgrad")
 
     if _is_rejected(
@@ -782,9 +823,7 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         )
     ):
         rejections.add("capability.wrong_operation")
-    replay = _execute_capability(
-        root, revision, call, workspace_revision, rules, first_record
-    )
+    replay = _execute_capability(root, revision, call, workspace_revision, rules, first_record)
     if replay == first_result and replay["sentinel"] == "vollstaendigkeitsgrad-v1":
         proofs.add("capability.old_revision_replayed")
 
@@ -799,11 +838,10 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         "pruefen",
         {**_record_inputs(root, "records/antrag-001/erstantrag.md", first_record.decode("utf-8")), **common_inputs},
     )
-    states.append(harness.state("pruefen 001 aktiv"))
+    states.append(harness.state("pruefen 001 active"))
     first_report = _render_report(call, workspace_revision, first_result)
-    clarification = _hauptprozess_handoff(root, revision, "pruefen", "klaerung")
+    clarification = _process_handoff(root, revision, "pruefen", "klaerung")
 
-    # nachfordern can complete only after the applicant delivers, so its attempt opens wartend.
     response_ref = "records/antrag-001/nachreichung.md"
     entry = harness.advance(
         entry,
@@ -816,20 +854,24 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
                 clarification.origin("pruefen", 1), first_report.encode("utf-8")
             ),
         },
-        resume={"ausloeser": "unterlagen-nachgereicht", "continuation_ref": f"vorgaenge/{VORGANG}/nachfordern/001/output/warten.md"},
+        resume={
+            "trigger": "unterlagen-nachgereicht",
+            "continuation_ref": f"cases/{CASE}/nachfordern/001/output/warten.md",
+        },
     )
-    states.append(harness.state("nachfordern 001 wartend nach klaerung"))
+    states.append(harness.state("nachfordern 001 waiting nach klaerung"))
 
-    # Exercise file/state compatibility through Core, not autonomous permission checks.
     waiting_attempt = harness.attempt("nachfordern", 1)
     waiting_input = input_file(waiting_attempt, "material/pruefbericht.md")
     bound_report = waiting_input.read_bytes()
-    vorgang_file = harness.vorgang_root / "CONTEXT.md"
-    waiting_state = load_frontmatter(vorgang_file)
+    case_file = harness.case_root / "CONTEXT.md"
+    waiting_state = load_frontmatter(case_file)
     finding = next(
-        (line.removeprefix("Befund: fehlt: ")
-        for line in bound_report.decode("utf-8").splitlines()
-        if line.startswith("Befund: fehlt: ")),
+        (
+            line.removeprefix("Befund: fehlt: ")
+            for line in bound_report.decode("utf-8").splitlines()
+            if line.startswith("Befund: fehlt: ")
+        ),
         None,
     )
     if not finding:
@@ -838,15 +880,16 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
     draft_path = waiting_attempt / "output/nachforderung.md"
     _write_files(waiting_attempt, {"output/nachforderung.md": draft})
     harness._write()
-    visible_state = vorgang_file.read_text(encoding="utf-8")
+    visible_state = case_file.read_text(encoding="utf-8")
     if (
         draft_path.read_text(encoding="utf-8") == draft
-        and load_frontmatter(vorgang_file) == waiting_state
+        and load_frontmatter(case_file) == waiting_state
         and waiting_input.read_bytes() == bound_report
-        and not {"gewaehlte_route", "freigabe", "geschrieben"} & entry.keys()
+        and not {"selected_route", "approval", "written"} & entry.keys()
         and "nachfordern/001/output/nachforderung.md" in visible_state
         and "nachfordern/001/output/warten.md" in visible_state
-        and derive_progress(harness.laufpfad, {step["id"]: step for step in harness.steps.values()}, {})["status"] == "wartend"
+        and derive_progress(harness.attempts, {step["id"]: step for step in harness.steps.values()}, {})["status"]
+        == "waiting"
         and harness.state("draft while waiting").valid
     ):
         proofs.add("wait.permitted_draft_preserves_current_state")
@@ -856,22 +899,26 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         rejections.add("wait.changed_bound_input")
     waiting_input.write_bytes(bound_report)
 
-    # Both input surfaces exist; the violation is a waiting entry before the last entry.
     premature = harness.attempt("nachfordern", 2)
-    _write_files(premature, {
-        "material/pruefbericht.md": bound_report.decode("utf-8"),
-        "material/pruefbericht-herkunft.md": (input_file(waiting_attempt, "material/pruefbericht-herkunft.md")).read_text(encoding="utf-8"),
-    })
-    harness.laufpfad.append(harness._active_entry("nachfordern", 2, premature))
+    _write_files(
+        premature,
+        {
+            "material/pruefbericht.md": bound_report.decode("utf-8"),
+            "material/pruefbericht-provenance.md": (
+                input_file(waiting_attempt, "material/pruefbericht-provenance.md")
+            ).read_text(encoding="utf-8"),
+        },
+    )
+    harness.attempts.append(harness._active_entry("nachfordern", 2, premature))
     harness._write()
     if "execution.attempt" in harness.state("active entry after waiting entry").codes:
-        rejections.add("wait.concurrent_laufpfad_entry")
-    harness.laufpfad.pop()
+        rejections.add("wait.concurrent_attempt_entry")
+    harness.attempts.pop()
     shutil.rmtree(premature)
     harness._write()
 
     second_record = (CAPABILITY / "fixtures/vollstaendig.md").read_text(encoding="utf-8")
-    response_handoff = _hauptprozess_handoff(root, revision, "nachfordern", "nachgereicht")
+    response_handoff = _process_handoff(root, revision, "nachfordern", "nachgereicht")
     response_origin = response_handoff.origin("nachfordern", 1)
     response_provenance = (
         _handoff_provenance(response_origin, second_record.encode("utf-8"))
@@ -883,21 +930,20 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         **common_inputs,
     }
     outputs = {"output/nachforderung.md": draft, response_handoff.producer_output: second_record}
-    before_response = _directory_digest(harness.vorgang_root)
+    before_response = _directory_digest(harness.case_root)
     if _is_rejected(
         lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", response_inputs),
         "no received source file",
     ):
-        if _directory_digest(harness.vorgang_root) == before_response:
+        if _directory_digest(harness.case_root) == before_response:
             rejections.add("wait.missing_response")
 
-    # External receipt and a human edit are synthetic fixtures, not agent-generated approval.
     _write_files(root, {response_ref: "Nicht der behauptete Eingang\n"})
     if _is_rejected(
         lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", response_inputs),
         "differs from received source",
     ):
-        if _directory_digest(harness.vorgang_root) == before_response:
+        if _directory_digest(harness.case_root) == before_response:
             rejections.add("wait.response_mismatch")
     _write_files(root, {response_ref: second_record})
     external = root.parent / "outside-response.md"
@@ -908,31 +954,31 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
     refused = []
     try:
         for unsafe in unsafe_paths:
-            # Exercise the receipt path independently of the continuation record.
             candidate_inputs = {
                 **response_inputs,
                 response_handoff.provenance_input: response_provenance.replace(response_ref, unsafe),
             }
-            refused.append(_is_rejected(
-                lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", candidate_inputs),
-                "Unsafe response source path",
-            ))
+            refused.append(
+                _is_rejected(
+                    lambda: harness.advance(entry, outputs, "nachgereicht", "pruefen", candidate_inputs),
+                    "Unsafe response source path",
+                )
+            )
     finally:
         harness._write()
         escape_link.unlink()
         external.unlink()
-    if all(refused) and _directory_digest(harness.vorgang_root) == before_response:
+    if all(refused) and _directory_digest(harness.case_root) == before_response:
         rejections.add("wait.unsafe_response_path")
     edited_draft = draft + "Bitte geben Sie bei der Rückmeldung das Aktenzeichen an.\n"
     draft_path.write_text(edited_draft, encoding="utf-8")
-    before_retry = _directory_digest(harness.vorgang_root)
+    before_retry = _directory_digest(harness.case_root)
     try:
         harness.advance(entry, outputs, "nachgereicht", "pruefen", response_inputs)
     except ProofError as error:
-        if "Existing output differs" in str(error) and _directory_digest(harness.vorgang_root) == before_retry:
+        if "Existing output differs" in str(error) and _directory_digest(harness.case_root) == before_retry:
             rejections.add("wait.stale_draft_overwrite")
 
-    # Use the reviewed on-disk draft and actual receipt, not stale in-memory drafts.
     outputs = {
         "output/nachforderung.md": draft_path.read_text(encoding="utf-8"),
         response_handoff.producer_output: (root / response_ref).read_text(encoding="utf-8"),
@@ -944,7 +990,7 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         "pruefen",
         response_inputs,
     )
-    states.append(harness.state("pruefen 002 aktiv nach nachgereicht"))
+    states.append(harness.state("pruefen 002 active nach nachgereicht"))
 
     second_attempt = harness.attempt("pruefen", 2)
     _verify_handoff(
@@ -957,10 +1003,10 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         (input_file(harness.attempt("pruefen", 1), "material/antrag.md")).read_bytes() == first_record
         and waiting_input.read_bytes() == bound_report
         and (input_file(second_attempt, "material/antrag.md")).read_text(encoding="utf-8") == second_record
-        and harness.laufpfad[-2]["status"] == "abgeschlossen"
-        and entry["status"] == "aktiv"
+        and harness.attempts[-2]["status"] == "completed"
+        and entry["status"] == "active"
         and draft_path.read_text(encoding="utf-8") == edited_draft
-        and harness.laufpfad[-2]["geschrieben"] == file_references(waiting_attempt, ["output/"])
+        and harness.attempts[-2]["written"] == file_references(waiting_attempt, ["output/"])
         and (waiting_attempt / response_handoff.producer_output).read_bytes() == (root / response_ref).read_bytes()
     ):
         proofs.add("wait.resume_binds_new_attempt_inputs")
@@ -973,7 +1019,7 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         (input_file(second_attempt, "material/antrag.md")).read_bytes(),
     )
     second_report = _render_report(call, workspace_revision, second_result)
-    origin = handoff.origin("pruefen", entry["nummer"])
+    origin = handoff.origin("pruefen", entry["number"])
     handoff_provenance = _handoff_provenance(origin, second_report.encode("utf-8"))
 
     valid_gate_inputs = {
@@ -994,9 +1040,7 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         },
         "handoff.wrong_attempt": {
             **valid_gate_inputs,
-            handoff.provenance_input: handoff_provenance.replace(
-                "/002/", "/001/"
-            ),
+            handoff.provenance_input: handoff_provenance.replace("/002/", "/001/"),
         },
         "handoff.wrong_producer_file": {
             **valid_gate_inputs,
@@ -1007,8 +1051,8 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         "handoff.useless_control_evidence": {
             **valid_gate_inputs,
             handoff.provenance_input: re.sub(
-                r"(?m)^Kontrollnachweis:.*$",
-                "Kontrollnachweis: ja",
+                r"(?m)^Actual control:.*$",
+                "Actual control: ja",
                 handoff_provenance,
             ),
         },
@@ -1016,8 +1060,8 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
     unchanged_rejections = 0
     for code, mutated_inputs in gate_mutations.items():
         before = (
-            _directory_digest(harness.vorgang_root),
-            json.dumps(harness.laufpfad, sort_keys=True),
+            _directory_digest(harness.case_root),
+            json.dumps(harness.attempts, sort_keys=True),
         )
         rejected = _is_rejected(
             lambda mutated_inputs=mutated_inputs: harness.advance(
@@ -1029,8 +1073,8 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
             )
         )
         after = (
-            _directory_digest(harness.vorgang_root),
-            json.dumps(harness.laufpfad, sort_keys=True),
+            _directory_digest(harness.case_root),
+            json.dumps(harness.attempts, sort_keys=True),
         )
         if rejected and before == after:
             rejections.add(code)
@@ -1045,42 +1089,37 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
         handoff.consumer_slug,
         valid_gate_inputs,
     )
-    states.append(harness.state("entscheiden 001 wartend nach bestanden human-gate"))
+    states.append(harness.state("entscheiden 001 waiting nach bestanden human-gate"))
 
     producer = harness.attempt("pruefen", 2) / "output/pruefbericht.md"
     consumer = input_file(harness.attempt("entscheiden", 1), "material/pruefbericht.md")
-    provenance = input_file(harness.attempt("entscheiden", 1), "material/pruefbericht-herkunft.md")
-    _verify_handoff(producer.read_bytes(), consumer.read_bytes(), provenance.read_text(), origin)
-    if "geschrieben" in harness.laufpfad[-2] and "gelesen" in harness.laufpfad[-1]:
+    provenance = input_file(harness.attempt("entscheiden", 1), "material/pruefbericht-provenance.md")
+    _verify_handoff(producer.read_bytes(), consumer.read_bytes(), provenance.read_text(encoding="utf-8"), origin)
+    if "written" in harness.attempts[-2] and "read" in harness.attempts[-1]:
         proofs.add("handoff.content_and_origin_bound")
-    if "gewaehlte_route" not in entry and "freigabe" not in entry:
+    if "selected_route" not in entry and "approval" not in entry:
         proofs.add("gate.open_has_no_decision")
 
     decision = _load_human_decision(decision_path or HUMAN_DECISION)
     harness.close_human(entry, decision)
-    if (
-        entry.get("freigabe") == decision["freigabe"]
-        and entry.get("gewaehlte_route") == decision["route"]
-    ):
+    if entry.get("approval") == decision["approval"] and entry.get("selected_route") == decision["route"]:
         proofs.add("gate.external_decision_fixture_consumed")
-    ending = harness.steps["entscheiden"]["routen"][decision["route"]]
-    states.append(harness.state(f"entscheiden 001 abgeschlossen {decision['route']} {ending}"))
+    ending = harness.steps["entscheiden"]["routes"][decision["route"]]
+    states.append(harness.state(f"entscheiden 001 completed {decision['route']} {ending}"))
 
     (harness.attempt("pruefen", 1) / "output/pruefbericht.md").write_text(
         "Bericht manipuliert\n", encoding="utf-8"
     )
     mutation = frozenset(issue.code for issue in validate(root).issues)
 
-    import_state, import_oid_equal, import_proofs, import_rejections = (
-        _import_into_second_repository(
-            base,
-            root,
-            revision,
-            workspace_revision,
-            call,
-            rules,
-            rules_provenance,
-        )
+    import_state, import_oid_equal, import_proofs, import_rejections = _import_into_second_repository(
+        base,
+        root,
+        revision,
+        workspace_revision,
+        call,
+        rules,
+        rules_provenance,
     )
     proofs.update(import_proofs)
     rejections.update(import_rejections)
@@ -1097,93 +1136,95 @@ def walk(base: Path, *, decision_path: Path | None = None) -> WalkResult:
 
 def _prepare_workspace(base: Path) -> tuple[Path, str, str, str, str]:
     root = init_workspace(base / "workspace", language="de")
-    shutil.copytree(BEISPIEL, root / "hauptprozesse" / HAUPTPROZESS)
+    shutil.copytree(BEISPIEL, root / "processes" / PROCESS)
     shutil.copytree(CAPABILITY, root / "capabilities" / "vollstaendigkeitsgrad")
-    shutil.copytree(GRUNDLAGEN, root / "grundlagen")
+    shutil.copytree(FOUNDATIONS, root / "foundations")
     (root / "CONTEXT.md").write_text(
         f"---\ntype: workspace\nprotocol: {protocol_release()}\n---\n\n"
         "Working language: de\n\n"
         "Form: capabilities/ Capability\n"
-        "Form: grundlagen/ Knowledge Bundle per topic\n"
-        "[Grundlagen](grundlagen/CONTEXT.md)\n",
+        "Form: foundations/ Knowledge Bundle per topic\n"
+        "[Grundlagen](foundations/CONTEXT.md)\n",
         encoding="utf-8",
     )
     _git(root, "init", "-q", "-b", "main")
     _git(root, "config", "user.email", "cold-walk@example.invalid")
     _git(root, "config", "user.name", "Cold Walk")
     _git(root, "add", ".")
-    _git(root, "commit", "-q", "-m", "synthetic hauptprozess sources")
+    _git(root, "commit", "-q", "-m", "synthetic process sources")
     source_commit = _git(root, "rev-parse", "HEAD")
     capability_tree = _git(root, "rev-parse", "HEAD:capabilities/vollstaendigkeitsgrad")
 
-    step = root / "hauptprozesse" / HAUPTPROZESS / CALL_STEP
+    step = root / "processes" / PROCESS / CALL_STEP
     body = step.read_text(encoding="utf-8")
     if CAPABILITY_MARKER not in body or SOURCE_REVISION_MARKER not in body:
-        raise ProofError("Hauptprozess has no Capability or source revision marker")
+        raise ProofError("Process has no Capability or source revision marker")
     step.write_text(
-        body.replace(CAPABILITY_MARKER, capability_tree).replace(
-            SOURCE_REVISION_MARKER, source_commit
-        ),
+        body.replace(CAPABILITY_MARKER, capability_tree).replace(SOURCE_REVISION_MARKER, source_commit),
         encoding="utf-8",
     )
-    _git(root, "add", f"hauptprozesse/{HAUPTPROZESS}")
-    _git(root, "commit", "-q", "-m", "bind hauptprozess capability tuple")
-    # Retain the legacy bound definition in this workspace's history. The
-    # corrected gate is a new Hauptprozess revision, and all new Vorgaenge bind it.
-    gate = root / "hauptprozesse" / HAUPTPROZESS / DECISION_STEP
+    _git(root, "add", f"processes/{PROCESS}")
+    _git(root, "commit", "-q", "-m", "bind process capability tuple")
+    gate = root / "processes" / PROCESS / DECISION_STEP
     gate.write_bytes(GATE_REVISION.read_bytes())
-    _git(root, "add", f"hauptprozesse/{HAUPTPROZESS}")
+    _git(root, "add", f"processes/{PROCESS}")
     _git(root, "commit", "-q", "-m", "revise gate to record decision and final rejection")
     workspace_revision = _git(root, "rev-parse", "HEAD")
-    revision = _git(root, "rev-parse", f"HEAD:hauptprozesse/{HAUPTPROZESS}")
+    revision = _git(root, "rev-parse", f"HEAD:processes/{PROCESS}")
     return root, source_commit, capability_tree, revision, workspace_revision
 
 
-def _hauptprozess_call(root: Path, hauptprozess_revision: str) -> CapabilityCall:
-    text = _hauptprozess_body(root, hauptprozess_revision, CALL_STEP)
+def _process_call(root: Path, process_revision: str) -> CapabilityCall:
+    text = _process_body(root, process_revision, CALL_STEP)
     values = {}
-    for name in ("Aufruf-ID", "Capability-Pfad", "Capability-Revision", "Operation"):
+    for name in ("Call ID", "Capability path", "Capability revision", "Operation"):
         match = re.search(rf"(?m)^- {re.escape(name)}:\s*`?([^`\n]+)`?$", text)
         if not match:
-            raise ProofError(f"Hauptprozess call lacks {name}")
+            raise ProofError(f"Process call lacks {name}")
         values[name] = match.group(1).strip()
-    revision = values["Capability-Revision"]
+    revision = values["Capability revision"]
     if not re.fullmatch(r"git-tree:(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
         raise ProofError("Capability revision is not a Git tree")
     return CapabilityCall(
-        call_id=values["Aufruf-ID"],
-        path=values["Capability-Pfad"],
+        call_id=values["Call ID"],
+        path=values["Capability path"],
         tree_oid=revision.removeprefix("git-tree:"),
         operation=values["Operation"],
     )
 
 
-def _hauptprozess_source(root: Path, hauptprozess_revision: str) -> SourceRef:
-    text = _hauptprozess_body(root, hauptprozess_revision, CALL_STEP)
+_hauptprozess_call = _process_call
+
+
+def _process_source(root: Path, process_revision: str) -> SourceRef:
+    text = _process_body(root, process_revision, CALL_STEP)
     values = {}
     for name in (
-        "Quell-Eingabe",
-        "Herkunft",
-        "Ursprung",
-        "Stand",
-        "Erforderliche Kontrolle",
+        "Source input",
+        "Source identity",
+        "Origin",
+        "Source state",
+        "Required control",
     ):
         match = re.search(rf"(?m)^- {re.escape(name)}:\s*`?([^`\n]+)`?$", text)
         if not match:
-            raise ProofError(f"Hauptprozess source requirement lacks {name}")
+            raise ProofError(f"Process source requirement lacks {name}")
         values[name] = match.group(1).strip()
-    stand = values["Stand"]
-    if not stand.startswith("git:"):
-        raise ProofError("Hauptprozess source revision is not Git-bound")
-    data_kind_match = re.search(r"(?m)^- Datenart:\s*`?([^`\n]+)`?$", text)
+    state = values["Source state"]
+    if not state.startswith("git:"):
+        raise ProofError("Process source revision is not Git-bound")
+    data_kind_match = re.search(r"(?m)^- Data kind:\s*`?([^`\n]+)`?$", text)
     return SourceRef(
-        input_path=values["Quell-Eingabe"],
-        source=values["Herkunft"],
-        path=values["Ursprung"],
-        revision=stand.removeprefix("git:"),
-        minimum_control=values["Erforderliche Kontrolle"],
+        input_path=values["Source input"],
+        source=values["Source identity"],
+        path=values["Origin"],
+        revision=state.removeprefix("git:"),
+        minimum_control=values["Required control"],
         data_kind=data_kind_match.group(1).strip() if data_kind_match else None,
     )
+
+
+_hauptprozess_source = _process_source
 
 
 def _check_loop_bounds(root: Path, revision: str, steps: dict) -> None:
@@ -1192,14 +1233,17 @@ def _check_loop_bounds(root: Path, revision: str, steps: dict) -> None:
 
     def visit(slug):
         active.add(slug)
-        for target in steps[slug]["routen"].values():
-            other = target.removeprefix("arbeitsschritt:")
+        for target in steps[slug]["routes"].values():
+            other = target.removeprefix("step:")
             if other not in steps:
                 continue
             if other in active:
-                paths = [p for p in _hauptprozess_context_paths(root, revision)
-                         if p.endswith(f"/{slug}/CONTEXT.md")]
-                body = _hauptprozess_body(root, revision, paths[0]) if len(paths) == 1 else ""
+                paths = [
+                    p
+                    for p in _process_context_paths(root, revision)
+                    if p.count("/") == 1 and _strip_display_prefix(p.split("/", 1)[0]) == slug
+                ]
+                body = _process_body(root, revision, paths[0]) if len(paths) == 1 else ""
                 if not re.search(r"(?m)^Loop bound: \S.*$", body):
                     raise ProofError(f"Loop bound missing for {slug} -> {other}")
             elif other not in visited:
@@ -1208,53 +1252,56 @@ def _check_loop_bounds(root: Path, revision: str, steps: dict) -> None:
         visited.add(slug)
 
     metadata, _ = _frontmatter_and_body(_git_show(root, revision, "CONTEXT.md").decode("utf-8"))
-    visit(metadata["einstieg_ref"].removeprefix("arbeitsschritt:"))
+    visit(metadata["entry_ref"].removeprefix("step:"))
 
 
-def _hauptprozess_handoff(
+def _process_handoff(
     root: Path,
-    hauptprozess_revision: str,
+    process_revision: str,
     producer_slug: str,
     route: str,
 ) -> Handoff:
     step_path = next(
         (
             path
-            for path in _hauptprozess_context_paths(root, hauptprozess_revision)
-            if path.count("/") == 2 and path.endswith(f"/{producer_slug}/CONTEXT.md")
+            for path in _process_context_paths(root, process_revision)
+            if path.count("/") == 1 and _strip_display_prefix(path.split("/", 1)[0]) == producer_slug
         ),
         None,
     )
     if step_path is None:
-        raise ProofError(f"Hauptprozess has no producer step {producer_slug}")
-    text = _hauptprozess_body(root, hauptprozess_revision, step_path)
+        raise ProofError(f"Process has no producer step {producer_slug}")
+    text = _process_body(root, process_revision, step_path)
     try:
         mappings = parse_handoff_mappings(text)
     except ValueError as error:
-        raise ProofError(f"Hauptprozess handoff for {producer_slug}/{route} is not unique or malformed: {error}") from error
+        raise ProofError(
+            f"Process handoff for {producer_slug}/{route} is not unique or malformed: {error}"
+        ) from error
     matches = [mapping for mapping in mappings if mapping.route == route]
     if len(matches) != 1:
-        raise ProofError(
-            f"Hauptprozess handoff for {producer_slug}/{route} is not unique"
-        )
+        raise ProofError(f"Process handoff for {producer_slug}/{route} is not unique")
     match = matches[0]
-    steps = _hauptprozess_steps(root, hauptprozess_revision)
+    steps = _process_steps(root, process_revision)
     consumer = steps.get(match.consumer_slug)
-    if consumer is None or match.consumer_input not in consumer["eingaben"]:
+    if consumer is None or match.consumer_input not in consumer["inputs"]:
         raise ProofError("Handoff target does not name a declared consumer input slot")
     return match
 
 
-def _hauptprozess_context_paths(root: Path, hauptprozess_revision: str) -> tuple[str, ...]:
+_hauptprozess_handoff = _process_handoff
+
+
+def _process_context_paths(root: Path, process_revision: str) -> tuple[str, ...]:
     return tuple(
         path
-        for path in _git(root, "ls-tree", "-r", "--name-only", hauptprozess_revision).splitlines()
+        for path in _git(root, "ls-tree", "-r", "--name-only", process_revision).splitlines()
         if path.endswith("CONTEXT.md")
     )
 
 
-def _hauptprozess_body(root: Path, hauptprozess_revision: str, path: str) -> str:
-    text = _git_show(root, hauptprozess_revision, path).decode("utf-8")
+def _process_body(root: Path, process_revision: str, path: str) -> str:
+    text = _git_show(root, process_revision, path).decode("utf-8")
     _, body = _frontmatter_and_body(text)
     return body
 
@@ -1262,29 +1309,24 @@ def _hauptprozess_body(root: Path, hauptprozess_revision: str, path: str) -> str
 def _check_capability_revisions(body: str) -> None:
     """Require each named Capability to have a local revision-bound call."""
     named = set(re.findall(r"\bcapabilities/([a-zA-Z0-9_-]+)", body))
-    bound = set(re.findall(
-        r"(?m)^- Capability-Pfad:[ \t]*`?capabilities/([a-zA-Z0-9_-]+)/CONTEXT\.md`?[ \t]*\n"
-        r"- Capability-Revision:[ \t]*`?git-tree:(?:[0-9a-f]{40}|[0-9a-f]{64})`?[ \t]*$",
-        body,
-    ))
+    bound = set(
+        re.findall(
+            r"(?m)^- Capability path:[ \t]*`?capabilities/([a-zA-Z0-9_-]+)/CONTEXT\.md`?[ \t]*\n"
+            r"- Capability revision:[ \t]*`?git-tree:(?:[0-9a-f]{40}|[0-9a-f]{64})`?[ \t]*$",
+            body,
+        )
+    )
     if missing := named - bound:
-        raise ProofError(
-            "Capability lacks bound git-tree revision: " + ", ".join(sorted(missing))
-        )
+        raise ProofError("Capability lacks bound git-tree revision: " + ", ".join(sorted(missing)))
 
 
-def _hauptprozess_steps(
-    root: Path, hauptprozess_revision: str
-) -> dict[str, dict]:
+def _process_steps(root: Path, process_revision: str) -> dict[str, dict]:
     metadata = {}
-    for path in _hauptprozess_context_paths(root, hauptprozess_revision):
-        match = re.fullmatch(r"[^/]+/([^/]+)/CONTEXT\.md", path)
-        if not match:
+    for path in _process_context_paths(root, process_revision):
+        if path.count("/") != 1:
             continue
-        slug = match.group(1)
-        step_metadata, body = _frontmatter_and_body(
-            _git_show(root, hauptprozess_revision, path).decode("utf-8")
-        )
+        slug = _strip_display_prefix(path.split("/", 1)[0])
+        step_metadata, body = _frontmatter_and_body(_git_show(root, process_revision, path).decode("utf-8"))
         _check_capability_revisions(body)
         metadata[slug] = step_metadata
     return metadata
@@ -1295,9 +1337,7 @@ def _frontmatter_and_body(text: str) -> tuple[dict, str]:
     if not lines or lines[0].strip() != "---":
         return {}, text
     try:
-        closing = next(
-            index for index, line in enumerate(lines[1:], start=1) if line.strip() == "---"
-        )
+        closing = next(index for index, line in enumerate(lines[1:], start=1) if line.strip() == "---")
     except StopIteration as error:
         raise ProofError("Definition frontmatter has no closing delimiter") from error
     metadata = load_yaml_strict("\n".join(lines[1:closing])) or {}
@@ -1308,15 +1348,15 @@ def _frontmatter_and_body(text: str) -> tuple[dict, str]:
 
 def _execute_capability(
     root: Path,
-    hauptprozess_revision: str,
+    process_revision: str,
     requested: CapabilityCall,
     workspace_revision: str,
     rules: bytes,
     record: bytes,
 ) -> dict:
-    authoritative = _hauptprozess_call(root, hauptprozess_revision)
+    authoritative = _process_call(root, process_revision)
     if requested != authoritative:
-        raise ProofError("requested Capability tuple differs from bound Hauptprozess")
+        raise ProofError("requested Capability tuple differs from bound process")
     capability_path = Path(authoritative.path)
     if (
         capability_path.is_absolute()
@@ -1337,14 +1377,14 @@ def _execute_capability(
         contract = (target / "CONTEXT.md").read_text(encoding="utf-8")
         match = re.search(r"(?m)^Operation:\s*`([^`]+)`$", contract)
         if not match or match.group(1) != authoritative.operation:
-            raise ProofError("Capability operation differs from bound Hauptprozess")
+            raise ProofError("Capability operation differs from bound process")
         rules_path = target / "_input-rules.md"
         record_path = target / "_input-record.md"
         rules_path.write_bytes(rules)
         record_path.write_bytes(record)
         output = subprocess.check_output(
             [
-                "python3",
+                sys.executable,
                 str(target / "run.py"),
                 "--rules",
                 str(rules_path),
@@ -1364,15 +1404,14 @@ def _render_report(call: CapabilityCall, workspace_revision: str, result: dict) 
     status = "vollständig" if not result["missing"] else f"fehlt: {missing}"
     present_set = set(result.get("present", ()))
     per_field = ", ".join(
-        f"{field}={'vorhanden' if field in present_set else 'fehlt'}"
-        for field in result.get("required", ())
+        f"{field}={'vorhanden' if field in present_set else 'fehlt'}" for field in result.get("required", ())
     )
     return (
         "# Prüfbericht\n\n"
-        f"Aufruf-ID: {call.call_id}\n"
-        f"Capability-Pfad: {call.path}\n"
-        f"Capability-Workspace-Revision: git:{workspace_revision}\n"
-        f"Capability-Revision: git-tree:{call.tree_oid}\n"
+        f"Call ID: {call.call_id}\n"
+        f"Capability path: {call.path}\n"
+        f"Capability workspace revision: git:{workspace_revision}\n"
+        f"Capability revision: git-tree:{call.tree_oid}\n"
         f"Operation: {call.operation}\n"
         f"Rechensentinel: {result['sentinel']}\n"
         "Rechenregel: vorhandene Pflichtfelder / alle Pflichtfelder * 100\n"
@@ -1389,12 +1428,12 @@ def _materialize_source(root: Path, source: SourceRef) -> tuple[bytes, str]:
     payload = _git_show(root, source.revision, source.path)
     digest = _content_digest(payload)
     provenance = (
-        f"Herkunft: {source.source}\n"
-        f"Ursprung: {source.path}\n"
-        f"Stand: git:{source.revision}\n"
+        f"Source identity: {source.source}\n"
+        f"Origin: {source.path}\n"
+        f"Source state: git:{source.revision}\n"
         f"Content-Digest: sha256:{digest}\n"
-        f"Erforderliche Kontrolle: {source.minimum_control}\n"
-        f"Kontrollnachweis: git:{source.revision}:{source.path} gelesen\n"
+        f"Required control: {source.minimum_control}\n"
+        f"Actual control: git:{source.revision}:{source.path} read\n"
     )
     return payload, provenance
 
@@ -1402,11 +1441,11 @@ def _materialize_source(root: Path, source: SourceRef) -> tuple[bytes, str]:
 def _verify_source(root: Path, expected: SourceRef, payload: bytes, provenance: str) -> None:
     fields = _fields(provenance)
     expected_fields = {
-        "Herkunft": expected.source,
-        "Ursprung": expected.path,
-        "Stand": f"git:{expected.revision}",
+        "Source identity": expected.source,
+        "Origin": expected.path,
+        "Source state": f"git:{expected.revision}",
         "Content-Digest": f"sha256:{_content_digest(payload)}",
-        "Erforderliche Kontrolle": expected.minimum_control,
+        "Required control": expected.minimum_control,
     }
     for name, value in expected_fields.items():
         if fields.get(name) != value:
@@ -1416,50 +1455,61 @@ def _verify_source(root: Path, expected: SourceRef, payload: bytes, provenance: 
         committed = _git_show(root, expected.revision, expected.path)
     if committed != payload:
         raise ProofError("source snapshot differs from bound Git object")
-    expected_control = f"git:{expected.revision}:{expected.path} gelesen"
-    if fields.get("Kontrollnachweis") != expected_control:
+    expected_control = f"git:{expected.revision}:{expected.path} read"
+    if fields.get("Actual control") != expected_control:
         raise ProofError("source control evidence differs")
 
 
 def _handoff_provenance(origin: str, payload: bytes) -> str:
     digest = _content_digest(payload)
     return (
-        "Herkunft: vorheriger Arbeitsschritt\n"
-        f"Ursprung: {origin}\n"
-        "Stand: aktueller Vorgang\n"
+        "Source identity: previous step\n"
+        f"Origin: {origin}\n"
+        "Source state: current case\n"
         f"Content-Digest: sha256:{digest}\n"
-        "Erforderliche Kontrolle: bytegleich mit versuchsqualifiziertem Ursprung\n"
-        f"Kontrollnachweis: sha256:{digest} abgeglichen\n"
+        "Required control: byte-identical with attempt-qualified origin\n"
+        f"Actual control: sha256:{digest} verified\n"
     )
 
 
 def _verify_handoff(
-    producer: bytes, consumer: bytes, provenance: str, expected_origin: str,
+    producer: bytes,
+    consumer: bytes,
+    provenance: str,
+    expected_origin: str,
 ) -> None:
     fields = _fields(provenance)
     digest = _content_digest(producer)
     if producer != consumer:
         raise ProofError("handoff bytes differ")
-    if fields.get("Ursprung") != expected_origin:
+    if fields.get("Origin") != expected_origin:
         raise ProofError("handoff origin differs")
-    if fields.get("Herkunft") != "vorheriger Arbeitsschritt":
+    if fields.get("Source identity") != "previous step":
         raise ProofError("handoff source differs")
-    if fields.get("Stand") != "aktueller Vorgang":
+    if fields.get("Source state") != "current case":
         raise ProofError("handoff state differs")
     if fields.get("Content-Digest") != f"sha256:{digest}":
         raise ProofError("handoff content digest differs")
-    if (
-        fields.get("Erforderliche Kontrolle")
-        != "bytegleich mit versuchsqualifiziertem Ursprung"
-    ):
+    if fields.get("Required control") != "byte-identical with attempt-qualified origin":
         raise ProofError("handoff required control differs")
-    if fields.get("Kontrollnachweis") != f"sha256:{digest} abgeglichen":
+    if fields.get("Actual control") != f"sha256:{digest} verified":
         raise ProofError("handoff control evidence differs")
 
 
 def _fields(text: str) -> dict[str, str]:
     fields = {}
-    recognized = {"Herkunft", "Ursprung", "Stand", "Content-Digest", "Erforderliche Kontrolle", "Kontrollnachweis", "Eingangsquelle", "Prüfbericht", "Entscheidung", "Begründung"}
+    recognized = {
+        "Source identity",
+        "Origin",
+        "Source state",
+        "Content-Digest",
+        "Required control",
+        "Actual control",
+        "Eingangsquelle",
+        "Prüfbericht",
+        "Entscheidung",
+        "Begründung",
+    }
     for line in text.splitlines():
         name, separator, value = line.partition(":")
         if separator:
@@ -1496,7 +1546,7 @@ def _import_into_second_repository(
     rules: bytes,
     rules_provenance: str,
 ) -> tuple[State, bool, frozenset[str], frozenset[str]]:
-    """Import the Hauptprozess, reject its missing Capability, then materialize and execute that Capability."""
+    """Import the process, reject its missing Capability, then materialize and execute that Capability."""
     source_commit = _reachable_commit(source, source_workspace_revision)
     source_reference = f"{Path(source).resolve().as_posix()}@{source_commit}"
     kunde = init_workspace(Path(base) / "kunde", language="de")
@@ -1504,11 +1554,11 @@ def _import_into_second_repository(
         f"---\ntype: workspace\nprotocol: {protocol_release()}\n---\n\nWorking language: de\n",
         encoding="utf-8",
     )
-    target = kunde / "hauptprozesse" / HAUPTPROZESS
+    target = kunde / "processes" / PROCESS
     target.mkdir()
-    hauptprozess_root = f"hauptprozesse/{HAUPTPROZESS}"
-    with _source_bytes_readable(source_commit, hauptprozess_root):
-        archive = _git_archive(source, f"{source_commit}:{hauptprozess_root}")
+    process_root = f"processes/{PROCESS}"
+    with _source_bytes_readable(source_commit, process_root):
+        archive = _git_archive(source, f"{source_commit}:{process_root}")
     subprocess.run(["tar", "-x", "-C", str(target)], input=archive, check=True)
     _git(kunde, "init", "-q", "-b", "main")
     _git(kunde, "config", "user.email", "cold-walk@example.invalid")
@@ -1519,15 +1569,15 @@ def _import_into_second_repository(
         "commit",
         "-q",
         "-m",
-        f"import hauptprozesse/{HAUPTPROZESS} from {source_reference} (tree {revision})",
+        f"import processes/{PROCESS} from {source_reference} (tree {revision})",
     )
-    imported = _git(kunde, "rev-parse", f"HEAD:hauptprozesse/{HAUPTPROZESS}")
-    hauptprozess_only_revision = _git(kunde, "rev-parse", "HEAD")
+    imported = _git(kunde, "rev-parse", f"HEAD:processes/{PROCESS}")
+    process_only_revision = _git(kunde, "rev-parse", "HEAD")
     proofs = set()
     rejections = set()
     record = b"Name: Kundenrepo\nGeburtsdatum: 01.01.1990\n"
-    imported_call = _hauptprozess_call(kunde, imported)
-    imported_source = _hauptprozess_source(kunde, imported)
+    imported_call = _process_call(kunde, imported)
+    imported_source = _process_source(kunde, imported)
     _verify_source(source, imported_source, rules, rules_provenance)
 
     if _is_rejected(
@@ -1535,7 +1585,7 @@ def _import_into_second_repository(
             kunde,
             imported,
             imported_call,
-            hauptprozess_only_revision,
+            process_only_revision,
             rules,
             record,
         )
@@ -1545,12 +1595,10 @@ def _import_into_second_repository(
     capability_root = Path(call.path).parent
     target_capability = kunde / capability_root
     target_capability.mkdir(parents=True)
-    with (kunde / "CONTEXT.md").open("a") as router:
+    with (kunde / "CONTEXT.md").open("a", encoding="utf-8") as router:
         router.write("\nForm: capabilities/ Capability\n")
     with _source_bytes_readable(source_commit, capability_root.as_posix()):
-        capability_archive = _git_archive(
-            source, f"{source_commit}:{capability_root.as_posix()}"
-        )
+        capability_archive = _git_archive(source, f"{source_commit}:{capability_root.as_posix()}")
     subprocess.run(
         ["tar", "-x", "-C", str(target_capability)],
         input=capability_archive,
@@ -1562,10 +1610,7 @@ def _import_into_second_repository(
         "commit",
         "-q",
         "-m",
-        (
-            f"materialize {capability_root.as_posix()} from "
-            f"{source_reference} (tree {call.tree_oid})"
-        ),
+        f"materialize {capability_root.as_posix()} from {source_reference} (tree {call.tree_oid})",
     )
     imported_workspace_revision = _git(kunde, "rev-parse", "HEAD")
     imported_result = _execute_capability(
@@ -1577,8 +1622,7 @@ def _import_into_second_repository(
         record,
     )
     if (
-        _resolve_tree(kunde, imported_workspace_revision, capability_root.as_posix())
-        == call.tree_oid
+        _resolve_tree(kunde, imported_workspace_revision, capability_root.as_posix()) == call.tree_oid
         and imported_result.get("sentinel") == "vollstaendigkeitsgrad-v1"
     ):
         proofs.add("import.capability_materialized_and_executed")
@@ -1617,14 +1661,9 @@ def main() -> int:
             print("STOP Human Gate: offener Schritt hat weder Route noch Freigabe.")
     fired = "binding.reference_digest" in result.mutation_codes
     print(f"MUTATION input geändert: {'binding.reference_digest' if fired else 'nicht erkannt'}")
-    import_verdict = "PASS" if result.import_state.valid else "FAIL " + ", ".join(
-        result.import_state.codes
-    )
+    import_verdict = "PASS" if result.import_state.valid else "FAIL " + ", ".join(result.import_state.codes)
     print(f"STATE {result.import_state.label}: {import_verdict}")
-    print(
-        "IMPORT tree oid gleich in zweitem Repository: "
-        f"{'ja' if result.import_oid_equal else 'nein'}"
-    )
+    print(f"IMPORT tree oid gleich in zweitem Repository: {'ja' if result.import_oid_equal else 'nein'}")
     for proof in sorted(EXPECTED_PROOFS):
         print(f"PROOF {proof}: {'PASS' if proof in result.proofs else 'FAIL'}")
     for rejection in sorted(EXPECTED_REJECTIONS):
@@ -1643,9 +1682,7 @@ def _load_human_decision(path: Path) -> dict:
         ) from None
     except (OSError, UnicodeError, ValueError, yaml.YAMLError) as error:
         line = getattr(error, "line", None)
-        mark = getattr(error, "problem_mark", None) or getattr(
-            error, "context_mark", None
-        )
+        mark = getattr(error, "problem_mark", None) or getattr(error, "context_mark", None)
         if line is None and mark is not None:
             line = mark.line + 1
         location = f":{line}" if line is not None else ""
@@ -1655,21 +1692,20 @@ def _load_human_decision(path: Path) -> dict:
         ) from None
     if not isinstance(decision, dict):
         raise FixtureInputError(
-            f"{path}: human-decision YAML must be a mapping; provide one route, freigabe, and output."
+            f"{path}: human-decision YAML must be a mapping; provide one route, approval, and output."
         )
     return decision
 
 
 def _router_chain(root: Path) -> list[str]:
-    hauptprozess = root / "hauptprozesse" / HAUPTPROZESS
-    entry = load_frontmatter(hauptprozess / "CONTEXT.md")["einstieg_ref"].removeprefix(
-        "arbeitsschritt:"
+    process_dir = root / "processes" / PROCESS
+    entry = load_frontmatter(process_dir / "CONTEXT.md")["entry_ref"].removeprefix("step:")
+    step = next(
+        p for p in process_dir.glob("*/CONTEXT.md") if _strip_display_prefix(p.parent.name) == entry
     )
-    step = next(hauptprozess.glob(f"*/{entry}/CONTEXT.md"))
     chain = [
         root / "CONTEXT.md",
-        hauptprozess / "CONTEXT.md",
-        step.parent.parent / "CONTEXT.md",
+        process_dir / "CONTEXT.md",
         step,
     ]
     return [path.relative_to(root).as_posix() for path in chain]
@@ -1715,9 +1751,7 @@ def _preflight_files(attempt: Path, files: dict[str, str]) -> None:
         path = Path(relative)
         if any(len(part.encode("utf-8")) > 255 or part.endswith((".", " ")) for part in path.parts):
             raise ProofError(f"File mapping has an unsupported filename component: {relative!r}")
-        portable_key = tuple(
-            unicodedata.normalize("NFC", part).casefold() for part in path.parts
-        )
+        portable_key = tuple(unicodedata.normalize("NFC", part).casefold() for part in path.parts)
         if portable_key in portable_paths:
             raise ProofError(f"File mapping has a portable filename alias: {relative!r}")
         portable_paths[portable_key] = relative
@@ -1745,10 +1779,10 @@ def _record_inputs(root: Path, path: str, payload: str) -> dict[str, str]:
     received = (root / path).read_bytes()
     return {
         "material/antrag.md": received.decode("utf-8"),
-        "material/antrag-herkunft.md": (
-            f"Herkunft: synthetischer Eingang\nUrsprung: {path}\n"
+        "material/antrag-provenance.md": (
+            f"Source identity: synthetic receipt\nOrigin: {path}\n"
             f"Content-Digest: sha256:{_content_digest(received)}\n"
-            "Kontrollnachweis: bytegleich mit gespeicherter Eingangsdatei\n"
+            "Actual control: byte-identical with stored receipt file\n"
         ),
     }
 
@@ -1768,9 +1802,7 @@ def _reachable_commit(root: Path, revision: str) -> str:
         capture_output=True,
     )
     if result.returncode != 0:
-        raise ProofError(
-            f"source revision unreachable in configured source repository: {revision}"
-        )
+        raise ProofError(f"source revision unreachable in configured source repository: {revision}")
     return result.stdout.strip()
 
 
@@ -1780,9 +1812,7 @@ def _source_bytes_readable(revision: str, path: str) -> Iterator[None]:
     try:
         yield
     except subprocess.CalledProcessError as error:
-        raise ProofError(
-            f"source bytes unreadable in configured source repository: {revision}:{path}"
-        ) from error
+        raise ProofError(f"source bytes unreadable in configured source repository: {revision}:{path}") from error
 
 
 def _git_show(root: Path, revision: str, path: str) -> bytes:
@@ -1790,9 +1820,7 @@ def _git_show(root: Path, revision: str, path: str) -> bytes:
 
 
 def _git_archive(root: Path, revision: str) -> bytes:
-    return subprocess.check_output(
-        ["git", "-C", str(root), "archive", "--format=tar", revision]
-    )
+    return subprocess.check_output(["git", "-C", str(root), "archive", "--format=tar", revision])
 
 
 def _resolve_tree(root: Path, revision: str, path: str) -> str:

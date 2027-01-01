@@ -1,16 +1,16 @@
 ---
-type: arbeitsschritt
-id: arbeitsschritt:entscheiden
-eingaben:
+type: step
+id: step:entscheiden
+inputs:
   - material/pruefbericht.md
-  - material/pruefbericht-herkunft.md
-ausgaben:
+  - material/pruefbericht-provenance.md
+outputs:
   - output/entscheidung.md
-pruefung: Entscheidung nennt Prüfbericht, tatsächliche Gate-Entscheidung und Begründung
+check: Entscheidung nennt Prüfbericht, tatsächliche Gate-Entscheidung und Begründung
 gate: human
-routen:
-  freigegeben: end:entschieden
-  abgelehnt: end:abgelehnt
+routes:
+  approved: end:entschieden
+  rejected: end:abgelehnt
 customer_touchpoint: sacred
 ---
 
@@ -18,11 +18,11 @@ customer_touchpoint: sacred
 
 ## Ein Job
 
-Die tatsächliche menschliche Entscheidung zum gebundenen Prüfbericht mit Begründung festhalten. Diese Fixture ersetzt den Gate-Schritt erst in einer neuen Hauptprozess-Revision; der historische Baum bleibt erhalten.
+Die tatsächliche menschliche Entscheidung zum gebundenen Prüfbericht mit Begründung festhalten. Diese Fixture ersetzt den Gate-Schritt erst in einer neuen Prozess-Revision; der historische Baum bleibt erhalten.
 
 ## Eingaben
 
-`material/pruefbericht.md` und `material/pruefbericht-herkunft.md`. Das Producer-Mapping steht im erzeugenden Schritt `arbeitsschritt:pruefen`; der Vorgang belegt den versuchsqualifizierten Ursprung.
+`material/pruefbericht.md` und `material/pruefbericht-provenance.md`. Das Producer-Mapping steht im erzeugenden Schritt `step:pruefen`; der Fall belegt den versuchsqualifizierten Ursprung.
 
 ## Nicht laden
 
@@ -34,7 +34,7 @@ Vor Gate-Öffnung prüft das Harness Bericht, versuchsqualifizierten Ursprung, C
 
 ## Ausgaben und Wirkungen
 
-`output/entscheidung.md` nennt `Prüfbericht`, `Entscheidung` (`freigegeben` oder `abgelehnt`) und `Begründung` mit nicht leeren Werten. Das Harness erhält darin die empfangenen synthetischen Entscheidungsfelder einschließlich Inhaber und Entscheidungszeit sowie die gebundene Hauptprozess-Revision und den Digest des entschiedenen Berichts. Keine externe Wirkung ist erlaubt.
+`output/entscheidung.md` nennt `Prüfbericht`, `Entscheidung` (`approved` oder `rejected`) und `Begründung` mit nicht leeren Werten. Das Harness erhält darin die empfangenen synthetischen Entscheidungsfelder einschließlich Inhaber und Entscheidungszeit sowie die gebundene Prozess-Revision und den Digest des entschiedenen Berichts. Keine externe Wirkung ist erlaubt.
 
 ## Prüfung
 
@@ -46,8 +46,8 @@ Die positive Fixture nennt `human:beispiel-pruefer` als gesetzten Entscheidungsi
 
 ## Ablauf
 
-Der offene Gate-Schritt besitzt weder Route noch `freigabe`. Die Freigabe hält tatsächlichen Inhaber und Entscheidungszeit fest. `freigegeben` endet bei `end:entschieden`; die endgültige Ablehnung endet negativ bei `end:abgelehnt`. Eine neue Prüfung benötigt einen neuen, vollständig gebundenen Vorgang und liefert keine rückwirkende Freigabe.
+Der offene Gate-Schritt besitzt weder Route noch `approval`. Die Freigabe hält tatsächlichen Inhaber und Entscheidungszeit fest. `approved` endet bei `end:entschieden`; die endgültige Ablehnung endet negativ bei `end:abgelehnt`. Eine neue Prüfung benötigt einen neuen, vollständig gebundenen Fall und liefert keine rückwirkende Freigabe.
 
 ## Einrichtungsabschluss
 
-Synthetische erwartete Fälle: Eine belegte `freigegeben`-Entscheidung mit Bericht und Begründung endet positiv; eine belegte endgültige `abgelehnt`-Entscheidung endet negativ. Fehlende Entscheidung oder eine Entscheidung, die der Route widerspricht, hält das Gate offen. Ein `human:<id>`-Text authentifiziert keine Person. Die ausgeführten Tests in `tests/test_cold_walk.py` liefern ihre beobachteten Ergebnisse getrennt von diesen Erwartungen.
+Synthetische erwartete Fälle: Eine belegte `approved`-Entscheidung mit Bericht und Begründung endet positiv; eine belegte endgültige `rejected`-Entscheidung endet negativ. Fehlende Entscheidung oder eine Entscheidung, die der Route widerspricht, hält das Gate offen. Ein `human:<id>`-Text authentifiziert keine Person. Die ausgeführten Tests in `tests/test_cold_walk.py` liefern ihre beobachteten Ergebnisse getrennt von diesen Erwartungen.

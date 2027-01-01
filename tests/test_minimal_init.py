@@ -20,8 +20,8 @@ def test_init_creates_only_minimal_workspace(tmp_path):
         ".gitignore",
         "AGENTS.md",
         "CONTEXT.md",
-        "hauptprozesse",
-        "vorgaenge",
+        "cases",
+        "processes",
     ]
     assert (root / ".gitattributes").read_bytes() == b"* -text\n"
     assert (root / ".gitignore").read_text().split() == ["Thumbs.db", "desktop.ini", "~$*"]
@@ -63,8 +63,8 @@ def test_execution_procedure_names_the_hash_command_where_outputs_are_recorded()
 
 
 def test_vorgang_template_names_the_revision_command_where_it_is_filled():
-    template = ROOT / "02_protocol" / "templates" / "vorgang.md"
-    assert "git rev-parse HEAD:hauptprozesse/" in template.read_text(encoding="utf-8")
+    template = ROOT / "02_protocol" / "templates" / "case.md"
+    assert "git rev-parse HEAD:processes/" in template.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("language", ["en", "de"])
@@ -76,7 +76,7 @@ def test_generated_agent_entry_routes_to_workspace_authorities(tmp_path, languag
     for target in (
         "02_protocol/impacts-architect/references/formwahl.md#folder-structure-by-form",
         "02_protocol/impacts-architect/references/zuschnitt.md#naming",
-        "02_protocol/binding.md#hauptprozess-tree-rules",
+        "02_protocol/binding.md#process-tree-rules",
         "02_protocol/impacts-method.md#maintain-agent-instructions",
         "02_protocol/impacts-method.md#reviewed-correction",
     ):
@@ -119,7 +119,7 @@ def test_first_win_prompts_preserve_holds_and_link_their_sources():
         "version or validity date",
         "calculated totals visibly `open`",
         "Copy every hold",
-        "<grundlagen/Price list 2026.md>",
+        "<foundations/Price list 2026.md>",
     ):
         assert required in starter, required
     for required in (

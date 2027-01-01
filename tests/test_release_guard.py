@@ -67,12 +67,16 @@ def _release_source(tmp_path, notes):
         path.write_text("<svg>pin: v0.9.1</svg>\n")
     for source, target in guard.PAIRS:
         (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
-        if source in ("02_protocol/templates/workspace.md", "02_protocol/templates/vorgang.md"):
+        pinned = source in ("02_protocol/templates/workspace.md", "02_protocol/templates/case.md")
+        if pinned:
             (tmp_path / source).write_text("---\nprotocol: v0.9.1\n---\nSynthetic source\n")
         else:
             (tmp_path / source).write_text("Synthetic source\n")
         (tmp_path / target).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / target).write_text(f"<!-- Translation source: {source}; sha256: {guard.file_sha256(tmp_path / source)} -->\n")
+        mirror_head = "---\nprotocol: v0.9.1\n---\n\n" if pinned else ""
+        (tmp_path / target).write_text(
+            f"{mirror_head}<!-- Translation source: {source}; sha256: {guard.file_sha256(tmp_path / source)} -->\n"
+        )
     (tmp_path / "CONTRIBUTING.md").write_text(notes)
 
 
@@ -81,7 +85,9 @@ def _release_source(tmp_path, notes):
     [
         ("FIRST-WIN.md", "protocol: v0.9.1", "protocol: v0.9.0"),
         ("02_protocol/templates/workspace.md", "protocol: v0.9.1", "protocol: v0.9.0"),
-        ("02_protocol/templates/vorgang.md", "protocol: v0.9.1", "protocol: v0.9.0"),
+        ("02_protocol/templates/de/workspace.md", "protocol: v0.9.1", "protocol: v0.9.0"),
+        ("02_protocol/templates/case.md", "protocol: v0.9.1", "protocol: v0.9.0"),
+        ("02_protocol/templates/de/case.md", "protocol: v0.9.1", "protocol: v0.9.0"),
         (".github/assets/architecture-light.svg", "pin: v0.9.1", "pin: v0.9.0"),
         (".github/assets/architecture-dark.svg", "pin: v0.9.1", "pin: v0.9.0"),
         ("README.md", "Edition-v0.9.1_", "Edition-v0.9.0_"),
@@ -95,12 +101,20 @@ def test_source_claims_reject_drift_across_every_versioned_surface(tmp_path, rel
     # Refresh DE mirror digest if we mutated a translated template so the pin check itself must fire.
     for source, mirror in guard.PAIRS:
         if source == relative:
+            mirror_text = (tmp_path / mirror).read_text(encoding="utf-8")
             (tmp_path / mirror).write_text(
-                f"<!-- Translation source: {source}; sha256: {guard.file_sha256(tmp_path / source)} -->\n",
+                guard.MARKER.sub(
+                    f"<!-- Translation source: {source}; sha256: {guard.file_sha256(tmp_path / source)} -->",
+                    mirror_text,
+                ),
                 encoding="utf-8",
             )
     with pytest.raises(guard.ReleaseGuardError, match=relative):
         guard.verify_source_claims(tmp_path, "v0.9.1")
+
+
+def test_verify_generated_roots_checks_both_languages():
+    guard.verify_generated_roots(ROOT, guard.project_version(ROOT))
 
 
 @pytest.mark.parametrize("section", [
